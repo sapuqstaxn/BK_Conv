@@ -1,0 +1,48 @@
+﻿# Python environments / tools
+.venv/
+venv/
+env/
+book_pipeline_env/
+Python312/
+
+# Runtime workspace / generated book data
+projects/
+workspace/
+BookPipelineWorkspace/
+00_source_pdf/
+01_plan/
+02_upload_queue/
+03_return_inbox/
+04_normalized_mineru/
+04_marked_md/
+04_text_repaired/
+05_review/
+06_assembled/
+07_reports/
+08_deferred_scope/
+99_import_buffer/
+
+# Secrets / local config
+.env
+.streamlit/secrets.toml
+launcher_config.local.json
+*.key
+*_token*
+token*.txt
+
+# Python/cache/test
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs / archives / temp
+*.log
+*.zip
+*.tmp
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
