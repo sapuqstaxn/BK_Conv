@@ -1,12 +1,12 @@
 {
-  "base_version": "3.4.5",
-  "created_at": "2026-07-04",
-  "name": "git_aware_launcher_patch",
-  "notes": "Adds a path-configured local launcher/update helper for Git-aware patch installation, smoke tests, Streamlit launch, and update history.",
+  "version": "3.4.7",
+  "name": "return_shape_autodetect_patch",
+  "base_version": "3.4.6",
+  "created_at": "2026-07-05",
+  "notes": "Classifies MinerU returns by contents rather than fixed client/web/api folder labels. Full/evidence ZIPs/folders with full.md are routed to the evidence-preserving API-style path and normalize-api-returns scans API and client inboxes by default.",
   "required_files": [
     "book_pipeline.py",
     "book_pipeline_milestone3_4_pipeline_app.py",
     "launcher.py"
-  ],
-  "version": "3.4.6"
+  ]
 }

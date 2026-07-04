@@ -530,7 +530,7 @@ with tab_queue:
 
 with tab_returns:
     st.subheader("MinerU API / returns")
-    st.write("Preferred path: submit upload_queue PDFs through the MinerU API, preserve the full ZIP evidence, then normalize only full.md + referenced images into 04_normalized_mineru. Manual web/client import remains as a fallback.")
+    st.write("Preferred path: submit upload_queue PDFs through the MinerU API, preserve the full ZIP evidence, then normalize only full.md + referenced images into 04_normalized_mineru. Full client/API evidence packages are now classified by contents, not folder labels; web Markdown remains the single-MD fallback.")
 
     st.markdown("**MinerU API-first workflow**")
     st.caption("Token can be supplied from an environment variable, or pasted for this Streamlit run only. Token values are not written to project files; only a non-secret label/hash usage estimate is tracked.")
@@ -597,7 +597,7 @@ with tab_returns:
         if st.button("Fetch API ZIP returns"):
             run_cmd(["mineru-api-fetch", "--project", str(PROJECT)])
     with api_btn5:
-        if st.button("Normalize API returns"):
+        if st.button("Normalize full/evidence returns"):
             run_cmd(["normalize-api-returns", "--project", str(PROJECT), "--overwrite"])
 
     api_btn6, api_btn7, api_btn8 = st.columns(3)

@@ -4204,11 +4204,28 @@ def command_mineru_api_fetch(args) -> None:
     print(f"Report: {mineru_api_fetch_report_path(project)}")
 
 
-def find_api_return_folders(project: Path, in_dir: str = "03_return_inbox/api") -> list[Path]:
-    base = project / in_dir
-    if not base.exists():
-        return []
-    return sorted(set(p.parent for p in base.rglob("full.md") if p.is_file()), key=lambda p: natural_key(str(p)))
+def split_return_in_dirs(project: Path, in_dir: str) -> list[Path]:
+    parts = [p.strip() for p in re.split(r"[;,]", str(in_dir or "")) if p.strip()]
+    if not parts:
+        parts = ["03_return_inbox/api", "03_return_inbox/client"]
+    out: list[Path] = []
+    for part in parts:
+        path = Path(part)
+        if not path.is_absolute():
+            path = project / path
+        out.append(path)
+    return out
+
+
+def find_api_return_folders(project: Path, in_dir: str = "03_return_inbox/api;03_return_inbox/client") -> list[Path]:
+    folders: set[Path] = set()
+    for base in split_return_in_dirs(project, in_dir):
+        if not base.exists():
+            continue
+        for full_md in base.rglob("full.md"):
+            if full_md.is_file() and "original_return" not in full_md.parts:
+                folders.add(full_md.parent)
+    return sorted(folders, key=lambda p: natural_key(str(p)))
 
 
 def api_return_data_id(project: Path, folder: Path) -> str:
@@ -4341,7 +4358,7 @@ def normalize_one_api_return(project: Path, src_folder: Path, out_dir: Path, ove
         "normalized_folder": str(chunk_dir),
         "full_md": str(full_md),
         "evidence_files": [str(p) for p in evidence_files],
-        "note": "Evidence remains in 03_return_inbox/api. 04_normalized_mineru contains only assembly assets.",
+        "note": "Evidence remains in the full/evidence inbox (api/client). 04_normalized_mineru contains only assembly assets.",
     }
     write_json_safely(chunk_dir / "_mineru_evidence.json", evidence_meta)
     status = {
@@ -4355,7 +4372,7 @@ def normalize_one_api_return(project: Path, src_folder: Path, out_dir: Path, ove
         "missing_images": len(missing_rows),
         "unused_images": len(unused_rows),
         "evidence_files": len(evidence_files),
-        "notes": "evidence_preserved_in_api_inbox",
+        "notes": "evidence_preserved_in_full_return_inbox",
     }
     return status, missing_rows, unused_rows, asset_rows
 
@@ -4379,7 +4396,7 @@ def record_return_identity_from_normalized_api(project: Path, status_rows: list[
             working_name=out.name if str(out) else data_id,
             normalized_name=out.name if str(out) else "",
             status=str(r.get("status", "normalized")),
-            extra_notes="from normalize-api-returns; evidence preserved in 03_return_inbox/api",
+            extra_notes="from normalize-api-returns; evidence preserved in full/evidence inbox",
         ))
     if rows:
         upsert_return_identity_rows(project, rows)
@@ -4389,9 +4406,9 @@ def command_normalize_api_returns(args) -> None:
     project = project_path_from_args(args)
     out_dir = project / getattr(args, "out_dir", "04_normalized_mineru")
     reports_dir = project / getattr(args, "reports_dir", "07_reports")
-    folders = find_api_return_folders(project, getattr(args, "in_dir", "03_return_inbox/api"))
+    folders = find_api_return_folders(project, getattr(args, "in_dir", "03_return_inbox/api;03_return_inbox/client"))
     if not folders:
-        raise SystemExit(f"No API return folders containing full.md found under {project / getattr(args, 'in_dir', '03_return_inbox/api')}")
+        raise SystemExit(f"No full/evidence return folders containing full.md found under {getattr(args, 'in_dir', '03_return_inbox/api;03_return_inbox/client')}")
     status_rows: list[dict] = []
     missing_rows: list[dict] = []
     unused_rows: list[dict] = []
@@ -4418,6 +4435,43 @@ def command_normalize_api_returns(args) -> None:
         update_upload_manifest_api_state(project, updates)
     print(f"Normalized {len(status_rows)} API return folder(s).")
     print(f"Report: {reports_dir / 'api_normalize_report.csv'}")
+
+
+def normalize_ingested_return_layers(project: Path, args) -> None:
+    normalized_any = False
+    try:
+        command_normalize_api_returns(argparse.Namespace(
+            project=str(project),
+            in_dir="03_return_inbox/api;03_return_inbox/client",
+            out_dir="04_normalized_mineru",
+            reports_dir="07_reports",
+            overwrite=getattr(args, "overwrite", False),
+        ))
+        normalized_any = True
+    except SystemExit as e:
+        print(f"normalize-api-returns skipped: {e}")
+    except Exception as e:
+        print(f"normalize-api-returns error: {e}")
+
+    try:
+        command_normalize_web(argparse.Namespace(
+            project=str(project),
+            in_dir="03_return_inbox/web",
+            out_dir="04_normalized_mineru",
+            reports_dir="07_reports",
+            overwrite=getattr(args, "overwrite", False),
+            sleep=getattr(args, "web_sleep", 0.1),
+            copy_original_return=getattr(args, "web_copy_original_return", False),
+            no_download_missing_remote=getattr(args, "web_no_download_missing_remote", False),
+        ))
+        normalized_any = True
+    except SystemExit as e:
+        print(f"normalize-web skipped: {e}")
+    except Exception as e:
+        print(f"normalize-web error: {e}")
+
+    if normalized_any:
+        command_register_normalized(argparse.Namespace(project=str(project), overwrite=False))
 
 
 def json_image_refs_from_value(value) -> set[str]:
@@ -7052,22 +7106,10 @@ def command_rescue_adopt_project(args) -> None:
     write_csv(report, rows, ADOPTION_REPORT_FIELDS)
 
     if args.normalize:
-        normalized_any = False
         try:
-            command_normalize_client(argparse.Namespace(project=str(project), in_dir="03_return_inbox/client", out_dir="04_normalized_mineru", reports_dir="07_reports", overwrite=args.overwrite, artifact_aspect_ratio=8.0, artifact_max_bytes=4096, operation="copy-delete", compact_scope="referenced", keep_original_images=False, copy_original_return=False, no_compact_in_place=False))
-            normalized_any = True
+            normalize_ingested_return_layers(project, args)
         except SystemExit as e:
-            print(f"normalize-client skipped: {e}")
-        try:
-            command_normalize_web(argparse.Namespace(project=str(project), in_dir="03_return_inbox/web", out_dir="04_normalized_mineru", reports_dir="07_reports", overwrite=args.overwrite, sleep=0.1))
-            normalized_any = True
-        except SystemExit as e:
-            print(f"normalize-web skipped: {e}")
-        if normalized_any:
-            try:
-                command_register_normalized(argparse.Namespace(project=str(project), overwrite=False))
-            except SystemExit as e:
-                print(f"register-normalized skipped: {e}")
+            print(f"normalize ingested returns skipped: {e}")
 
     try:
         command_discover_inbox(argparse.Namespace(project=str(project), inbox_dir="03_return_inbox", reports_dir="07_reports"))
@@ -7309,22 +7351,145 @@ def extract_zip_to_return_folder(zip_path: Path, dest_root: Path, overwrite: boo
     return dest
 
 
+def extract_full_return_zip_to_evidence_inbox(zip_path: Path, api_inbox: Path, overwrite: bool = False) -> Path:
+    """Extract a full MinerU return ZIP into the evidence-preserving inbox shape."""
+    data_id = mineru_data_id_from_upload_row({"chunk_id": zip_path.stem})
+    dest = api_inbox / data_id
+    if dest.exists() and overwrite:
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    zip_dest = dest / "original_return.zip"
+    if overwrite or not zip_dest.exists():
+        copy_file_safely(zip_path, zip_dest, overwrite=True)
+    extract_dir = dest / "extracted"
+    rows = safe_extract_zip_preserving_tree(zip_path, extract_dir, overwrite=overwrite)
+    write_csv(dest / "_zip_extract_report.csv", rows, ZIP_EXTRACT_REPORT_FIELDS)
+    full_md = find_full_md_under(extract_dir)
+    write_api_return_meta(dest, {
+        "api_batch_id": "manual_evidence_zip",
+        "data_id": data_id,
+        "file_name": zip_path.name,
+        "full_zip_url": "",
+        "zip_path": rel_to_project(api_inbox.parent.parent, zip_dest) if "03_return_inbox" in str(api_inbox) else str(zip_dest),
+        "extract_dir": str(extract_dir),
+        "full_md_path": str(full_md) if full_md else "",
+        "fetched_at": current_timestamp(),
+        "source": "ingest_full_return_zip",
+    })
+    return dest
+
+
+EVIDENCE_JSON_NAME_HINTS = {
+    "content_list",
+    "content_list_v2",
+    "middle",
+    "model",
+    "layout",
+    "block_list",
+    "blocks",
+}
+
+
+def member_has_images_dir(name: str) -> bool:
+    parts = [p.lower() for p in name.replace("\\", "/").split("/") if p]
+    return "images" in parts
+
+
+def evidence_json_hint(name: str) -> bool:
+    lower = Path(name).name.lower()
+    if not lower.endswith(".json"):
+        return False
+    stem = Path(lower).stem
+    return any(hint in stem for hint in EVIDENCE_JSON_NAME_HINTS)
+
+
+def classify_return_member_names(names: list[str]) -> dict[str, object]:
+    clean_names = [n.replace("\\", "/") for n in names if n and not n.endswith("/")]
+    md_files = [n for n in clean_names if Path(n).suffix.lower() == ".md"]
+    json_files = [n for n in clean_names if Path(n).suffix.lower() == ".json"]
+    evidence_json_files = [n for n in json_files if evidence_json_hint(n)]
+    image_files = [n for n in clean_names if Path(n).suffix.lower() in IMAGE_EXTS]
+    pdf_files = [n for n in clean_names if Path(n).suffix.lower() == ".pdf"]
+    html_files = [n for n in clean_names if Path(n).suffix.lower() in {".html", ".htm"}]
+    has_full_md = any(Path(n).name.lower() == "full.md" for n in clean_names)
+    has_images_dir = any(member_has_images_dir(n) for n in clean_names)
+
+    if has_full_md and (json_files or evidence_json_files or image_files or has_images_dir or pdf_files):
+        kind = "full_evidence_zip"
+    elif has_full_md:
+        kind = "full_md_zip"
+    elif md_files:
+        kind = "web_zip"
+    else:
+        kind = "raw_zip"
+
+    return {
+        "kind": kind,
+        "has_full_md": has_full_md,
+        "md_count": len(md_files),
+        "json_count": len(json_files),
+        "evidence_json_count": len(evidence_json_files),
+        "image_count": len(image_files),
+        "pdf_count": len(pdf_files),
+        "html_count": len(html_files),
+        "has_images_dir": has_images_dir,
+        "md_files": md_files[:20],
+        "json_files": json_files[:20],
+        "evidence_json_files": evidence_json_files[:20],
+        "error": "",
+    }
+
+
 def inspect_zip_return_kind(zip_path: Path) -> dict[str, object]:
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
             names = [n.replace("\\", "/") for n in zf.namelist() if not n.endswith("/")]
     except Exception as e:
-        return {"kind": "bad_zip", "has_full_md": False, "md_count": 0, "image_count": 0, "error": repr(e)}
-    has_full_md = any(Path(n).name.lower() == "full.md" for n in names)
-    md_count = sum(1 for n in names if Path(n).suffix.lower() == ".md")
-    image_count = sum(1 for n in names if Path(n).suffix.lower() in IMAGE_EXTS)
-    if has_full_md:
-        kind = "client_zip"
-    elif md_count:
-        kind = "web_zip"
+        return {
+            "kind": "bad_zip",
+            "has_full_md": False,
+            "md_count": 0,
+            "json_count": 0,
+            "evidence_json_count": 0,
+            "image_count": 0,
+            "pdf_count": 0,
+            "html_count": 0,
+            "has_images_dir": False,
+            "error": repr(e),
+        }
+    return classify_return_member_names(names)
+
+def inspect_folder_return_kind(folder: Path) -> dict[str, object]:
+    if not folder.exists() or not folder.is_dir():
+        return {"kind": "missing_folder", "error": "folder does not exist"}
+    try:
+        names = [str(p.relative_to(folder)).replace("\\", "/") for p in folder.rglob("*") if p.is_file()]
+    except Exception as e:
+        return {"kind": "bad_folder", "error": repr(e)}
+    info = classify_return_member_names(names)
+    kind = str(info.get("kind", "raw_zip"))
+    if kind == "full_evidence_zip":
+        info["kind"] = "full_evidence_folder"
+    elif kind == "full_md_zip":
+        info["kind"] = "full_md_folder"
+    elif kind == "web_zip":
+        info["kind"] = "web_folder"
     else:
-        kind = "raw_zip"
-    return {"kind": kind, "has_full_md": has_full_md, "md_count": md_count, "image_count": image_count, "error": ""}
+        info["kind"] = "raw_folder"
+    return info
+
+
+def is_full_return_kind(kind: str) -> bool:
+    return kind in {"full_evidence_zip", "full_md_zip", "full_evidence_folder", "full_md_folder", "client_zip"}
+
+
+def return_kind_summary(info: dict[str, object]) -> str:
+    return (
+        f"md_count={info.get('md_count','')}; json_count={info.get('json_count','')}; "
+        f"evidence_json_count={info.get('evidence_json_count','')}; image_count={info.get('image_count','')}; "
+        f"pdf_count={info.get('pdf_count','')}; html_count={info.get('html_count','')}; "
+        f"has_full_md={info.get('has_full_md','')}; error={info.get('error','')}"
+    )
 
 
 def web_package_dir_for_name(web_inbox: Path, name: str) -> Path:
@@ -7480,12 +7645,10 @@ def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto
     """
     Copy/extract arbitrary MinerU returns into the project inbox.
 
-    Supported shapes:
-      - client folders containing full.md
-      - web Markdown files .md, including local image assets
-      - client ZIPs containing full.md
-      - web ZIPs containing .md files but no full.md
-      - mixed folders containing many of the above
+    Classification is content-based:
+      - full/evidence returns contain full.md, usually images plus JSON/PDF evidence;
+      - web returns are Markdown-package returns without full.md;
+      - raw/orphan files are quarantined instead of guessed.
     """
     ensure_project_structure(project)
     rows: list[dict] = []
@@ -7494,11 +7657,15 @@ def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto
         raise SystemExit(f"Return source not found: {source}")
 
     client_inbox = project / "03_return_inbox" / "client"
+    api_inbox = project / "03_return_inbox" / "api"
     web_inbox = project / "03_return_inbox" / "web"
     raw_inbox = project / "03_return_inbox" / "raw"
     client_inbox.mkdir(parents=True, exist_ok=True)
+    api_inbox.mkdir(parents=True, exist_ok=True)
     web_inbox.mkdir(parents=True, exist_ok=True)
     raw_inbox.mkdir(parents=True, exist_ok=True)
+
+    requested_kind = (kind or "auto").strip().lower()
 
     def add_row(src, dst, detected_kind, status, note=""):
         rows.append({
@@ -7517,20 +7684,51 @@ def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto
             copy_file_safely(z, dest, overwrite=True)
             add_row(z, dest, "bad_zip", "copied_raw", str(info.get("error", "")))
             return
-        if kind == "web" or (kind in {"auto", "zip"} and detected == "web_zip"):
+
+        if requested_kind == "web" or (requested_kind in {"auto", "zip"} and detected == "web_zip"):
             rows.extend(extract_web_zip_to_inbox(z, web_inbox, overwrite=overwrite))
             return
-        if detected == "client_zip" and kind in {"auto", "client", "zip"}:
-            dest = extract_zip_to_return_folder(z, client_inbox, overwrite=overwrite)
-            add_row(z, dest, "client_zip", "extracted", "Extracted ZIP into client inbox.")
+
+        if is_full_return_kind(detected) and requested_kind in {"auto", "api", "zip"}:
+            dest = extract_full_return_zip_to_evidence_inbox(z, api_inbox, overwrite=overwrite)
+            add_row(z, dest, detected, "extracted_evidence", return_kind_summary(info))
             return
-        if detected == "web_zip" and kind == "client":
+
+        if is_full_return_kind(detected) and requested_kind == "client":
+            dest = extract_zip_to_return_folder(z, client_inbox, overwrite=overwrite)
+            add_row(z, dest, detected, "extracted_client_forced", return_kind_summary(info))
+            return
+
+        if detected == "web_zip" and requested_kind == "client":
             dest = extract_zip_to_return_folder(z, client_inbox, overwrite=overwrite)
             add_row(z, dest, "client_forced_zip", "extracted", "User forced client extraction although no full.md was detected.")
             return
+
         dest = raw_inbox / safe_filename_for_copy(z.name, max_stem_len=72, default_ext=".zip")
         copy_file_safely(z, dest, overwrite=True)
-        add_row(z, dest, detected, "copied_raw", "No supported Markdown/full.md return detected.")
+        add_row(z, dest, detected, "copied_raw", "No supported Markdown/full.md return detected; copied to raw inbox.")
+
+    def copy_full_return_folder(root: Path, info: dict[str, object]) -> None:
+        clean = shorten_name(root.name, max_len=48)
+        if requested_kind == "client":
+            dest = client_inbox / clean
+            safe_copy_tree(root, dest, overwrite=overwrite)
+            add_row(root, dest, str(info.get("kind", "full_return_folder")), "copied_client_forced", return_kind_summary(info))
+            return
+        dest = api_inbox / clean
+        safe_copy_tree(root, dest, overwrite=overwrite)
+        write_api_return_meta(dest, {
+            "api_batch_id": "manual_evidence_folder",
+            "data_id": mineru_data_id_from_upload_row({"chunk_id": clean}),
+            "file_name": root.name,
+            "full_zip_url": "",
+            "zip_path": "",
+            "extract_dir": str(dest),
+            "full_md_path": str(find_full_md_under(dest) or ""),
+            "fetched_at": current_timestamp(),
+            "source": "ingest_full_return_folder",
+        })
+        add_row(root, dest, str(info.get("kind", "full_return_folder")), "copied_evidence", return_kind_summary(info))
 
     # Single file input.
     if source.is_file():
@@ -7542,40 +7740,45 @@ def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto
             dest = raw_inbox / safe_filename_for_copy(source.name, max_stem_len=72, default_ext=source.suffix)
             if overwrite or not dest.exists():
                 copy_file_safely(source, dest, overwrite=True)
-            add_row(source, dest, "raw_file", "copied")
+            add_row(source, dest, "raw_file", "copied", "single non-MD/non-ZIP file copied to raw inbox")
         return rows
 
-    # Directory input: first copy client roots with full.md.
+    folder_info = inspect_folder_return_kind(source)
+    if is_full_return_kind(str(folder_info.get("kind", ""))) and requested_kind in {"auto", "api", "client"}:
+        copy_full_return_folder(source, folder_info)
+        return rows
+
+    # Directory input: copy full return roots by content before treating loose Markdown as web.
     client_roots = find_client_return_roots(source)
     copied_roots: set[Path] = set()
-    if kind in {"auto", "client"}:
+    if requested_kind in {"auto", "api", "client"}:
         for root in client_roots:
-            clean = shorten_name(root.name, max_len=48)
-            dest = client_inbox / clean
-            safe_copy_tree(root, dest, overwrite=overwrite)
-            copied_roots.add(root.resolve())
-            add_row(root, dest, "client_folder", "copied")
+            info = inspect_folder_return_kind(root)
+            if is_full_return_kind(str(info.get("kind", ""))):
+                copy_full_return_folder(root, info)
+                copied_roots.add(root.resolve())
 
-    # Markdown files not inside a copied client root go to web inbox with local assets.
-    if kind in {"auto", "web"}:
+    # Markdown files not inside a copied full return root go to web inbox with local assets.
+    if requested_kind in {"auto", "web"}:
         for md in sorted(source.rglob("*.md"), key=lambda p: str(p).lower()):
             if path_is_inside_any(md, copied_roots):
                 continue
             rows.extend(copy_web_markdown_package_to_inbox(md, web_inbox, overwrite=overwrite))
 
-    # ZIP files not inside copied client roots.
-    if kind in {"auto", "client", "web", "zip"}:
+    # ZIP files not inside copied full return roots.
+    if requested_kind in {"auto", "api", "client", "web", "zip"}:
         for z in sorted(source.rglob("*.zip"), key=lambda p: str(p).lower()):
             if path_is_inside_any(z, copied_roots):
                 continue
             ingest_zip(z)
 
     if not rows:
-        # Last-resort raw copy: preserve evidence rather than refusing.
+        # Last-resort raw copy: preserve evidence rather than guessing from an orphan.
         dest = raw_inbox / sanitize_name(source.name)
         safe_copy_tree(source, dest, overwrite=overwrite)
         add_row(source, dest, "raw_directory", "copied", "No full.md, .md, or .zip detected; copied to raw inbox.")
     return rows
+
 
 RETURN_INDEX_FIELDS = ["item_path", "detected_kind", "status", "normalized_candidate", "notes"]
 
@@ -7630,6 +7833,7 @@ def command_discover_inbox(args) -> None:
     rows: list[dict] = []
 
     client_inbox = inbox / "client"
+    api_inbox = inbox / "api"
     web_inbox = inbox / "web"
     raw_inbox = inbox / "raw"
     norm_dir = project / "04_normalized_mineru"
@@ -7645,12 +7849,14 @@ def command_discover_inbox(args) -> None:
 
     seen_paths: set[Path] = set()
 
-    if client_inbox.exists():
-        for root in find_client_return_roots(client_inbox):
-            key = possible_return_key(root)
-            candidate = norm_dir / key
-            add(root, "client_return_folder", normalized_status_for_candidate(candidate), candidate, "contains full.md")
-            seen_paths.add(root.resolve())
+    for area, label in [(api_inbox, "api_return_folder"), (client_inbox, "client_return_folder")]:
+        if area.exists():
+            for root in find_client_return_roots(area):
+                info = inspect_folder_return_kind(root)
+                key = api_return_data_id(project, root) if label.startswith("api") else possible_return_key(root)
+                candidate = norm_dir / key
+                add(root, label, normalized_status_for_candidate(candidate), candidate, return_kind_summary(info))
+                seen_paths.add(root.resolve())
 
     if web_inbox.exists():
         for md in sorted(web_inbox.rglob("*.md"), key=lambda p: str(p).lower()):
@@ -7669,7 +7875,7 @@ def command_discover_inbox(args) -> None:
                 continue
             info = inspect_zip_return_kind(z)
             kind = str(info.get("kind", "zip"))
-            add(z, kind, "zip_seen_not_extracted_here", "", f"md_count={info.get('md_count','')}; image_count={info.get('image_count','')}; error={info.get('error','')}")
+            add(z, kind, "zip_seen_not_extracted_here", "", return_kind_summary(info))
         for pdf in sorted(area.rglob("*.pdf"), key=lambda p: str(p).lower()):
             if "original_return" in pdf.parts:
                 continue
@@ -7702,24 +7908,30 @@ def command_return_identity_scan(args) -> None:
     rows: list[dict] = []
 
     client_inbox = project / "03_return_inbox" / "client"
+    api_inbox = project / "03_return_inbox" / "api"
     web_inbox = project / "03_return_inbox" / "web"
     norm_dir = project / "04_normalized_mineru"
 
-    if client_inbox.exists():
-        for folder in find_client_return_roots(client_inbox):
-            rows.append(make_return_identity_row(
-                project,
-                candidate_names=[folder.name],
-                return_kind="client_folder_inbox",
-                source_path=str(folder),
-                return_name=folder.name,
-                return_container=folder.name,
-                inner_name="full.md",
-                working_name=folder.name,
-                normalized_name="",
-                status="inbox_seen",
-                extra_notes="scan: client folder containing full.md",
-            ))
+    for area, return_kind, note in [
+        (api_inbox, "api_or_full_evidence_folder_inbox", "scan: full/evidence folder containing full.md"),
+        (client_inbox, "client_folder_inbox", "scan: client/full folder containing full.md"),
+    ]:
+        if area.exists():
+            for folder in find_client_return_roots(area):
+                data_id = api_return_data_id(project, folder) if area == api_inbox else folder.name
+                rows.append(make_return_identity_row(
+                    project,
+                    candidate_names=[data_id, folder.name],
+                    return_kind=return_kind,
+                    source_path=str(folder),
+                    return_name=folder.name,
+                    return_container=folder.name,
+                    inner_name="full.md",
+                    working_name=data_id,
+                    normalized_name="",
+                    status="inbox_seen",
+                    extra_notes=note,
+                ))
 
     if web_inbox.exists():
         for md in sorted(web_inbox.rglob("*.md"), key=lambda p: natural_key(str(p))):
@@ -7775,43 +7987,7 @@ def command_ingest_returns(args) -> None:
     print(f"Report: {project / '07_reports' / 'ingest_returns_report.csv'}")
 
     if args.normalize:
-        normalized_any = False
-        try:
-            command_normalize_client(argparse.Namespace(
-                project=str(project),
-                in_dir="03_return_inbox/client",
-                out_dir="04_normalized_mineru",
-                reports_dir="07_reports",
-                overwrite=args.overwrite,
-                artifact_aspect_ratio=getattr(args, "artifact_aspect_ratio", 8.0),
-                artifact_max_bytes=getattr(args, "artifact_max_bytes", 4096),
-                operation=getattr(args, "operation", "copy-delete"),
-                compact_scope=getattr(args, "compact_scope", "referenced"),
-                keep_original_images=getattr(args, "keep_original_images", False),
-                copy_original_return=getattr(args, "copy_original_return", False),
-                no_compact_in_place=False,
-            ))
-            normalized_any = True
-        except SystemExit as e:
-            print(f"normalize-client skipped: {e}")
-        try:
-            command_normalize_web(argparse.Namespace(
-                project=str(project),
-                in_dir="03_return_inbox/web",
-                out_dir="04_normalized_mineru",
-                reports_dir="07_reports",
-                overwrite=args.overwrite,
-                sleep=getattr(args, "web_sleep", 0.1),
-                copy_original_return=getattr(args, "web_copy_original_return", False),
-                no_download_missing_remote=getattr(args, "web_no_download_missing_remote", False),
-            ))
-            normalized_any = True
-        except SystemExit as e:
-            print(f"normalize-web skipped: {e}")
-        except Exception as e:
-            print(f"normalize-web error: {e}")
-        if normalized_any:
-            command_register_normalized(argparse.Namespace(project=str(project), overwrite=False))
+        normalize_ingested_return_layers(project, args)
 
 
 def parse_page_range_from_name(name: str) -> tuple[str, str]:
@@ -8734,43 +8910,7 @@ def command_ingest_selected_returns(args) -> None:
     print(f"Report: {project / '07_reports' / 'ingest_selected_returns_report.csv'}")
 
     if args.normalize:
-        normalized_any = False
-        try:
-            command_normalize_client(argparse.Namespace(
-                project=str(project),
-                in_dir="03_return_inbox/client",
-                out_dir="04_normalized_mineru",
-                reports_dir="07_reports",
-                overwrite=args.overwrite,
-                artifact_aspect_ratio=getattr(args, "artifact_aspect_ratio", 8.0),
-                artifact_max_bytes=getattr(args, "artifact_max_bytes", 4096),
-                operation=getattr(args, "operation", "copy-delete"),
-                compact_scope=getattr(args, "compact_scope", "referenced"),
-                keep_original_images=getattr(args, "keep_original_images", False),
-                copy_original_return=getattr(args, "copy_original_return", False),
-                no_compact_in_place=False,
-            ))
-            normalized_any = True
-        except SystemExit as e:
-            print(f"normalize-client skipped: {e}")
-        try:
-            command_normalize_web(argparse.Namespace(
-                project=str(project),
-                in_dir="03_return_inbox/web",
-                out_dir="04_normalized_mineru",
-                reports_dir="07_reports",
-                overwrite=args.overwrite,
-                sleep=getattr(args, "web_sleep", 0.1),
-                copy_original_return=getattr(args, "web_copy_original_return", False),
-                no_download_missing_remote=getattr(args, "web_no_download_missing_remote", False),
-            ))
-            normalized_any = True
-        except SystemExit as e:
-            print(f"normalize-web skipped: {e}")
-        except Exception as e:
-            print(f"normalize-web error: {e}")
-        if normalized_any:
-            command_register_normalized(argparse.Namespace(project=str(project)))
+        normalize_ingested_return_layers(project, args)
 
 
 # -----------------------------------------------------------------------------
@@ -9964,9 +10104,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=int, default=900)
     p.set_defaults(func=command_mineru_api_fetch)
 
-    p = sub.add_parser("normalize-api-returns", help="Normalize API returns into 04_normalized_mineru while preserving JSON/PDF evidence in 03_return_inbox/api.")
+    p = sub.add_parser("normalize-api-returns", help="Normalize full/evidence MinerU returns from API/client inboxes into 04_normalized_mineru while preserving JSON/PDF evidence.")
     p.add_argument("--project", default=".")
-    p.add_argument("--in-dir", default="03_return_inbox/api")
+    p.add_argument("--in-dir", default="03_return_inbox/api;03_return_inbox/client", help="Semicolon/comma-separated full/evidence return roots.")
     p.add_argument("--out-dir", default="04_normalized_mineru")
     p.add_argument("--reports-dir", default="07_reports")
     p.add_argument("--overwrite", action="store_true")
@@ -10207,7 +10347,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--book-id", default="")
     p.add_argument("--short-name", default="")
     p.add_argument("--display-title", default="")
-    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--kind", choices=["auto", "api", "client", "web", "zip"], default="auto")
     p.add_argument("--status", default="active")
     p.add_argument("--notes", default="")
     p.add_argument("--overwrite", action="store_true")
@@ -10241,7 +10381,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")
     p.add_argument("--project", default=".")
     p.add_argument("--source", required=True, help="Folder/file containing downloaded MinerU returns.")
-    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--kind", choices=["auto", "api", "client", "web", "zip"], default="auto")
     p.add_argument("--book-id", default=None)
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--normalize", action="store_true")
@@ -10251,7 +10391,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("adopt-returns", help="No prior setup needed: create/adopt project from MinerU returns and normalize them.")
     p.add_argument("--project", required=True)
     p.add_argument("--source", required=True)
-    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--kind", choices=["auto", "api", "client", "web", "zip"], default="auto")
     p.add_argument("--book-id", default=None)
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--copy-script", action="store_true")
@@ -10325,7 +10465,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project", required=True)
     p.add_argument("--sources", nargs="*", default=[])
     p.add_argument("--paths-file", default=None)
-    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--kind", choices=["auto", "api", "client", "web", "zip"], default="auto")
     p.add_argument("--book-id", default="adopted_book")
     p.add_argument("--copy-script", action="store_true")
     p.add_argument("--overwrite", action="store_true")
