@@ -27,7 +27,6 @@ BookPipelineWorkspace/
 .streamlit/secrets.toml
 launcher_config.local.json
 *.key
-*_token*
 token*.txt
 
 # Python/cache/test
@@ -46,3 +45,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Secret token files only
+*_token.txt
+*_token.json
+*_token.local
+token*.txt
+token*.json

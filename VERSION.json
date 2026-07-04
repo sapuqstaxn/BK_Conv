@@ -1,0 +1,12 @@
+{
+  "base_version": "3.4.5",
+  "created_at": "2026-07-04",
+  "name": "git_aware_launcher_patch",
+  "notes": "Adds a path-configured local launcher/update helper for Git-aware patch installation, smoke tests, Streamlit launch, and update history.",
+  "required_files": [
+    "book_pipeline.py",
+    "book_pipeline_milestone3_4_pipeline_app.py",
+    "launcher.py"
+  ],
+  "version": "3.4.6"
+}

@@ -1,0 +1,10361 @@
+#!/usr/bin/env python3
+"""
+book_pipeline.py
+
+Phase 2 book-to-MinerU pipeline manager.
+
+This script is intentionally beginner-safe and file-based. It can also call the
+MinerU API when explicitly requested. It prepares upload queues, normalizes MinerU returns, audits images,
+scans obvious mistakes, and assembles normalized Markdown.
+
+Only PDF inspection and PDF splitting require PyMuPDF:
+    python -m pip install pymupdf
+
+Run from the project folder unless using the `init` command.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import difflib
+import json
+import hashlib
+import html
+import mimetypes
+import os
+import re
+import shutil
+import sys
+import time
+import zipfile
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+from urllib.request import Request, urlopen
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp", ".tif", ".tiff"}
+YES_VALUES = {"yes", "y", "true", "1", "process", "now"}
+NO_VALUES = {"no", "n", "false", "0", "defer", "later", "skip"}
+
+PROJECT_FOLDERS = [
+    "00_source_pdf",
+    "01_plan",
+    "02_upload_queue",
+    "03_return_inbox/client",
+    "03_return_inbox/web",
+    "03_return_inbox/raw",
+    "04_normalized_mineru",
+    "04_marked_md",
+    "05_review/page_previews",
+    "05_review/regex",
+    "06_assembled",
+    "07_reports",
+    "07_reports/adoption",
+    "08_deferred_scope",
+    "99_import_buffer",
+]
+
+PROJECTS_CSV_FIELDS = [
+    "project_id",
+    "short_name",
+    "display_title",
+    "project_dir",
+    "status",
+    "created_at",
+    "last_stage",
+    "notes",
+]
+
+MANIFEST_FIELD_ORDER = [
+    "schema_version",
+    "project_id",
+    "book_id",
+    "short_name",
+    "display_title",
+    "source_pdf",
+    "original_pdf_name",
+    "default_quality",
+    "noisy_max_pages",
+    "moderate_max_pages",
+    "pristine_max_pages",
+    "batch_size",
+    "upload_method_default",
+]
+
+WEB_ASSET_FIELDS = [
+    "clean_name",
+    "source_file",
+    "source_ref_kind",
+    "source_ref_redacted",
+    "source_ref_hash",
+    "local_path",
+    "status",
+]
+
+WEB_FAILED_FIELDS = [
+    "clean_name",
+    "source_file",
+    "source_ref_kind",
+    "source_ref_redacted",
+    "source_ref_hash",
+    "error",
+]
+
+WEB_RETRY_FIELDS = [
+    "source_file",
+    "source_ref_redacted",
+    "source_ref_hash",
+    "status",
+    "error",
+]
+
+NORMALIZED_ASSET_COMPACT_FIELDS = [
+    "md_file",
+    "ref",
+    "source_ref_kind",
+    "source_ref_redacted",
+    "source_ref_hash",
+    "asset_path",
+    "new_ref",
+    "status",
+    "note",
+]
+
+ADOPTION_REPORT_FIELDS = [
+    "source_path",
+    "dest_path",
+    "kind",
+    "status",
+    "note",
+]
+
+ZIP_EXTRACT_REPORT_FIELDS = [
+    "zip_path",
+    "member_name",
+    "dest_path",
+    "status",
+    "note",
+]
+
+
+RETURN_IDENTITY_FIELDS = [
+    "return_id",
+    "upload_name",
+    "return_name",
+    "return_container",
+    "return_kind",
+    "inner_name",
+    "source_path",
+    "working_name",
+    "normalized_name",
+    "upload_index",
+    "unit_id",
+    "page_start",
+    "page_end",
+    "quality",
+    "match_method",
+    "confidence",
+    "status",
+    "notes",
+]
+
+RETURN_IDENTITY_RESOLUTION_FIELDS = [
+    "source_path",
+    "candidate_names",
+    "chosen_upload_name",
+    "matched_upload_manifest_row",
+    "upload_index",
+    "unit_id",
+    "page_start",
+    "page_end",
+    "quality",
+    "confidence",
+    "status",
+]
+
+CLIENT_RETURN_STORAGE_FIELDS = [
+    "source_folder",
+    "path",
+    "rel_path",
+    "category",
+    "referenced_by_md",
+    "size_bytes",
+    "action",
+    "status",
+    "note",
+]
+
+STORAGE_AUDIT_FIELDS = [
+    "rel_path",
+    "exists",
+    "file_count",
+    "total_bytes",
+]
+
+MINERU_API_JOB_FIELDS = [
+    "local_batch_id",
+    "api_batch_id",
+    "upload_index",
+    "data_id",
+    "file_name",
+    "pdf_path",
+    "file_size_bytes",
+    "estimated_pages",
+    "token_label",
+    "token_hash",
+    "model_version",
+    "language",
+    "is_ocr",
+    "enable_formula",
+    "enable_table",
+    "submit_status",
+    "upload_status",
+    "http_status",
+    "trace_id",
+    "created_at",
+    "request_json_path",
+    "response_json_path",
+    "notes",
+]
+
+MINERU_API_RESULT_FIELDS = [
+    "api_batch_id",
+    "file_name",
+    "data_id",
+    "state",
+    "err_msg",
+    "full_zip_url",
+    "extracted_pages",
+    "total_pages",
+    "start_time",
+    "poll_status",
+    "trace_id",
+    "result_json_path",
+    "polled_at",
+]
+
+MINERU_API_FETCH_FIELDS = [
+    "api_batch_id",
+    "file_name",
+    "data_id",
+    "full_zip_url",
+    "zip_path",
+    "extract_dir",
+    "full_md_path",
+    "status",
+    "bytes",
+    "notes",
+]
+
+MINERU_API_NORMALIZE_FIELDS = [
+    "source_folder",
+    "data_id",
+    "clean_name",
+    "output_folder",
+    "status",
+    "referenced_images",
+    "active_images_copied",
+    "missing_images",
+    "unused_images",
+    "evidence_files",
+    "notes",
+]
+
+MINERU_EVIDENCE_INDEX_FIELDS = [
+    "data_id",
+    "return_dir",
+    "full_md",
+    "content_list_json",
+    "middle_json",
+    "model_json",
+    "layout_pdf",
+    "span_pdf",
+    "other_json_count",
+    "image_count",
+    "referenced_image_count",
+    "json_referenced_image_count",
+    "unreferenced_image_count",
+    "total_bytes",
+    "status",
+    "notes",
+]
+
+MINERU_EVIDENCE_IMAGE_FIELDS = [
+    "data_id",
+    "return_dir",
+    "image_path",
+    "referenced_by_md",
+    "referenced_by_json",
+    "size_bytes",
+    "status",
+]
+
+MINERU_PAGE_BLOCK_FIELDS = [
+    "data_id",
+    "source_json",
+    "block_index",
+    "page_idx",
+    "type",
+    "text_level",
+    "has_image",
+    "img_path",
+    "text_preview",
+    "bbox",
+]
+
+MINERU_POSSIBLE_ISSUE_FIELDS = [
+    "data_id",
+    "return_dir",
+    "issue_type",
+    "path",
+    "severity",
+    "notes",
+]
+
+EVIDENCE_AVAILABILITY_FIELDS = [
+    "data_id",
+    "return_dir",
+    "full_md",
+    "markdown_files",
+    "image_files",
+    "pdf_files",
+    "json_files",
+    "has_markdown",
+    "has_images",
+    "has_source_pdf",
+    "has_json",
+    "has_middle_json",
+    "has_content_list_json",
+    "has_content_list_v2_json",
+    "has_model_json",
+    "has_layout_json",
+    "has_block_list_json",
+    "has_layout_pdf",
+    "has_span_pdf",
+    "has_origin_html",
+    "middle_json_files",
+    "content_list_json_files",
+    "content_list_v2_json_files",
+    "model_json_files",
+    "layout_json_files",
+    "block_list_json_files",
+    "layout_pdf_files",
+    "span_pdf_files",
+    "origin_html_files",
+    "evidence_strength",
+    "notes",
+]
+
+MINERU_TOKEN_USAGE_FIELDS = [
+    "run_id",
+    "token_label",
+    "token_hash",
+    "token_source",
+    "token_env",
+    "submitted_files",
+    "submitted_pages",
+    "tracked_page_limit",
+    "previously_tracked_pages",
+    "estimated_pages_used_for_token",
+    "estimated_remaining_pages",
+    "expires_on",
+    "created_at",
+    "notes",
+]
+
+MINERU_TOKEN_STATUS_FIELDS = [
+    "token_label",
+    "token_hash",
+    "tracked_page_limit",
+    "tracked_pages_used",
+    "estimated_remaining_pages",
+    "expires_on",
+    "latest_created_at",
+    "notes",
+]
+
+# -----------------------------------------------------------------------------
+# Basic helpers
+# -----------------------------------------------------------------------------
+
+def import_pymupdf():
+    try:
+        import pymupdf  # type: ignore
+        return pymupdf
+    except Exception:
+        try:
+            import fitz as pymupdf  # type: ignore
+            return pymupdf
+        except Exception:
+            raise SystemExit(
+                "PyMuPDF is required for this command. Install it with:\n"
+                "    python -m pip install pymupdf\n"
+                "Then run the command again."
+            )
+
+
+def read_text_safely(path: Path) -> str:
+    for enc in ("utf-8", "utf-8-sig", "cp1252"):
+        try:
+            return path.read_text(encoding=enc)
+        except UnicodeDecodeError:
+            continue
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def write_text_safely(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def write_csv(path: Path, rows: list[dict], fieldnames: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: row.get(k, "") for k in fieldnames})
+
+
+def read_csv(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def write_csv_preserve_fields(path: Path, rows: list[dict], preferred_fields: list[str] | None = None) -> None:
+    fields: list[str] = []
+    for field in preferred_fields or []:
+        if field not in fields:
+            fields.append(field)
+    for row in rows:
+        for field in row.keys():
+            if field not in fields:
+                fields.append(field)
+    write_csv(path, rows, fields)
+
+
+def read_json_safely(path: Path, default=None):
+    if not path.exists():
+        return default
+    try:
+        return json.loads(read_text_safely(path))
+    except Exception:
+        return default
+
+
+def write_json_safely(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def current_timestamp() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def workspace_projects_csv(workspace: Path) -> Path:
+    return workspace / "projects.csv"
+
+
+def read_project_registry(workspace: Path) -> list[dict]:
+    return read_csv(workspace_projects_csv(workspace))
+
+
+def write_project_registry(workspace: Path, rows: list[dict]) -> None:
+    write_csv(workspace_projects_csv(workspace), rows, PROJECTS_CSV_FIELDS)
+
+
+def next_project_id(workspace: Path) -> str:
+    rows = read_project_registry(workspace)
+    existing = {str(r.get("project_id", "")).strip() for r in rows}
+    for project_dir in (workspace / "projects").glob("b[0-9][0-9][0-9]") if (workspace / "projects").exists() else []:
+        existing.add(project_dir.name)
+    n = 1
+    while True:
+        candidate = f"b{n:03d}"
+        if candidate not in existing:
+            return candidate
+        n += 1
+
+
+def upsert_project_registry(workspace: Path, row: dict) -> None:
+    rows = read_project_registry(workspace)
+    key = str(row.get("project_id", "")).strip()
+    replaced = False
+    fixed_row = {field: row.get(field, "") for field in PROJECTS_CSV_FIELDS}
+    for i, old in enumerate(rows):
+        if key and old.get("project_id") == key:
+            rows[i] = {field: fixed_row.get(field, old.get(field, "")) for field in PROJECTS_CSV_FIELDS}
+            replaced = True
+            break
+    if not replaced:
+        rows.append(fixed_row)
+    write_project_registry(workspace, rows)
+
+
+def project_registry_row(project: Path, workspace: Path, project_id: str, short_name: str, display_title: str, status: str = "active", last_stage: str = "created", notes: str = "") -> dict:
+    try:
+        rel_project = project.resolve().relative_to(workspace.resolve()).as_posix()
+    except Exception:
+        rel_project = str(project)
+    return {
+        "project_id": project_id,
+        "short_name": short_name,
+        "display_title": display_title,
+        "project_dir": rel_project,
+        "status": status,
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "last_stage": last_stage,
+        "notes": notes,
+    }
+
+
+def default_manifest_data(project: Path, book_id: str | None = None) -> dict[str, str]:
+    safe = sanitize_name(book_id or project.name).lower()
+    return {
+        "schema_version": "2",
+        "project_id": safe,
+        "book_id": safe,
+        "short_name": safe,
+        "display_title": safe,
+        "source_pdf": "",
+        "original_pdf_name": "",
+        "default_quality": "moderate",
+        "noisy_max_pages": "20",
+        "moderate_max_pages": "40",
+        "pristine_max_pages": "200",
+        "batch_size": "20",
+        "upload_method_default": "manual",
+    }
+
+
+def write_manifest_data(project: Path, data: dict[str, str]) -> None:
+    lines = ["# Book conversion manifest", "# Display names stay here; physical paths should remain short."]
+    used = set()
+    for key in MANIFEST_FIELD_ORDER:
+        if key in data:
+            lines.append(f"{key}: {data.get(key, '')}")
+            used.add(key)
+    for key in sorted(k for k in data if k not in used):
+        lines.append(f"{key}: {data.get(key, '')}")
+    write_text_safely(manifest_path(project), "\n".join(lines).rstrip() + "\n")
+
+
+def update_manifest_fields(project: Path, updates: dict[str, str], overwrite: bool = False) -> dict[str, str]:
+    manifest = manifest_path(project)
+    data = default_manifest_data(project, updates.get("book_id"))
+    if manifest.exists():
+        old = parse_simple_manifest(project)
+        data.update(old)
+    changed = not manifest.exists()
+    for key, value in updates.items():
+        if value is None:
+            continue
+        value = str(value)
+        if overwrite or not data.get(key):
+            if data.get(key) != value:
+                data[key] = value
+                changed = True
+    # Schema 2 is backwards-compatible metadata; fill it in even for older manifests.
+    if not data.get("schema_version"):
+        data["schema_version"] = "2"
+        changed = True
+    if changed:
+        write_manifest_data(project, data)
+    return data
+
+
+def sanitize_name(name: str) -> str:
+    name = name.strip()
+    name = re.sub(r"\.pdf$", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"\.md$", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"^MinerU_markdown_", "", name, flags=re.IGNORECASE)
+    # Strip very long task IDs at the end.
+    name = re.sub(r"[_-]\d{10,}$", "", name)
+    name = name.replace(" ", "_")
+    name = re.sub(r"[^A-Za-z0-9._=-]+", "_", name)
+    name = re.sub(r"_+", "_", name).strip("._- ")
+    return name or "unnamed_chunk"
+
+
+def shorten_name(name: str, max_len: int = 48) -> str:
+    """Shorten generated chunk/folder names to avoid Windows path-length failures."""
+    clean = sanitize_name(name)
+    if len(clean) <= max_len:
+        return clean
+    digest = hashlib.sha1(clean.encode("utf-8", errors="ignore")).hexdigest()[:8]
+    keep = max(16, max_len - 9)
+    return clean[:keep].rstrip("._-") + "_" + digest
+
+
+def safe_filename_for_copy(name: str, max_stem_len: int = 56, default_ext: str = "") -> str:
+    """
+    Return a short Windows-safe filename while preserving the extension.
+
+    This is stricter than `shorten_name()` because it is used for physical
+    archive copies. MinerU web downloads can have very long names, and using
+    that original name inside original_return/ can fail on Windows even if the
+    normalized chunk folder itself is short.
+    """
+    raw = Path(str(name)).name
+    suffix = Path(raw).suffix or default_ext
+    stem = Path(raw).stem if Path(raw).suffix else raw
+    safe_stem = shorten_name(stem, max_len=max_stem_len)
+    # Avoid reserved/empty suffix weirdness.
+    if suffix and not suffix.startswith("."):
+        suffix = "." + suffix
+    return safe_stem + suffix
+
+
+def copy_file_safely(src: Path, dst: Path, overwrite: bool = True) -> None:
+    """
+    Copy one file while ensuring the destination parent exists.
+
+    This wrapper is deliberately conservative because several pipeline commands
+    operate in-place or near-in-place.  If source and destination identify the
+    same file, do nothing instead of letting shutil raise SameFileError.  Uses
+    shutil.copy2 first. If Windows CopyFile2 fails for a path issue, falls back
+    to a simple Python read/write copy. Metadata preservation is less important
+    here than preserving evidence.
+    """
+    src = Path(src)
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        try:
+            if os.path.samefile(src, dst):
+                return
+        except Exception:
+            try:
+                if src.resolve() == dst.resolve():
+                    return
+            except Exception:
+                pass
+        if not overwrite:
+            return
+    try:
+        shutil.copy2(src, dst)
+    except shutil.SameFileError:
+        return
+    except FileNotFoundError:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with src.open("rb") as fsrc, dst.open("wb") as fdst:
+            shutil.copyfileobj(fsrc, fdst)
+
+
+def boolish(value: str | None, default: bool = True) -> bool:
+    if value is None or str(value).strip() == "":
+        return default
+    v = str(value).strip().lower()
+    if v in YES_VALUES:
+        return True
+    if v in NO_VALUES:
+        return False
+    return default
+
+
+def project_path_from_args(args) -> Path:
+    return Path(getattr(args, "project", ".")).resolve()
+
+
+def manifest_path(project: Path) -> Path:
+    return project / "01_plan" / "book_manifest.yaml"
+
+
+def parse_simple_manifest(project: Path) -> dict[str, str]:
+    path = manifest_path(project)
+    data: dict[str, str] = {}
+    if not path.exists():
+        return data
+    for line in read_text_safely(path).splitlines():
+        if ":" not in line or line.strip().startswith("#"):
+            continue
+        key, val = line.split(":", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        data[key] = val
+    return data
+
+
+def get_source_pdf(project: Path, pdf_arg: str | None = None) -> Path:
+    if pdf_arg:
+        p = Path(pdf_arg)
+        if not p.is_absolute():
+            p = (project / p).resolve()
+        if not p.exists():
+            raise SystemExit(f"PDF not found: {p}")
+        return p
+
+    data = parse_simple_manifest(project)
+    pdf = data.get("source_pdf", "")
+    if pdf:
+        p = Path(pdf)
+        if not p.is_absolute():
+            p = (project / p).resolve()
+        if p.exists():
+            return p
+
+    candidates = list((project / "00_source_pdf").glob("*.pdf"))
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        raise SystemExit("No PDF found. Put one PDF in 00_source_pdf/ or pass --pdf path/to/file.pdf")
+    raise SystemExit("Multiple PDFs found in 00_source_pdf/. Please pass --pdf explicitly.")
+
+
+def rel_to_project(project: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(project.resolve()).as_posix()
+    except Exception:
+        return path.as_posix()
+
+
+def natural_key(s: str):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+# -----------------------------------------------------------------------------
+# Chapter recognition / PDF inspection
+# -----------------------------------------------------------------------------
+
+def score_toc_page(text: str) -> int:
+    lower = text.lower()
+    score = 0
+    if "contents" in lower or "table of contents" in lower:
+        score += 5
+    # Lines like "1.2 Something ........ 17"
+    dotted = len(re.findall(r"\.{3,}\s*\d+\s*$", text, flags=re.MULTILINE))
+    score += min(dotted, 10)
+    # Lines like "Chapter 1 ... 7" or "1 Title 33"
+    chapterish = len(re.findall(r"^\s*(chapter\s+\d+|\d{1,2}\s+[A-Z][^\n]{3,})[^\n]*\s+\d+\s*$", text, flags=re.MULTILINE | re.IGNORECASE))
+    score += min(chapterish, 10)
+    if lower.count("problems") >= 2:
+        score += 2
+    return score
+
+
+def get_page_text(doc, page_index: int, max_chars: int | None = None) -> str:
+    page = doc[page_index]
+    try:
+        text = page.get_text("text", sort=True)
+    except TypeError:
+        text = page.get_text("text")
+    text = text.replace("\x00", "")
+    if max_chars is not None:
+        return text[:max_chars]
+    return text
+
+
+def outline_to_rows(toc: list[list]) -> list[dict]:
+    rows = []
+    for i, item in enumerate(toc, start=1):
+        level = item[0] if len(item) > 0 else ""
+        title = item[1] if len(item) > 1 else ""
+        page = item[2] if len(item) > 2 else ""
+        rows.append({"index": i, "level": level, "title": title, "pdf_page": page})
+    return rows
+
+
+def top_level_outline_to_chapter_plan(outline_rows: list[dict], page_count: int) -> list[dict]:
+    top = []
+    for r in outline_rows:
+        try:
+            level = int(r.get("level", ""))
+            page = int(r.get("pdf_page", ""))
+        except Exception:
+            continue
+        if level == 1 and 1 <= page <= page_count:
+            top.append({"title": r.get("title", "").strip(), "page": page})
+    if len(top) < 2:
+        return []
+
+    rows = []
+    if top[0]["page"] > 1:
+        rows.append({
+            "unit_id": "front",
+            "title": "Front matter",
+            "pdf_start": 1,
+            "pdf_end": top[0]["page"] - 1,
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": "yes",
+            "quality": "moderate",
+            "notes": "auto-added before first outline entry",
+            "detection_source": "outline",
+            "confidence": "high",
+        })
+
+    for idx, entry in enumerate(top, start=1):
+        start = entry["page"]
+        end = top[idx]["page"] - 1 if idx < len(top) else page_count
+        title = entry["title"]
+        unit_id = infer_unit_id(title, fallback_index=idx)
+        rows.append({
+            "unit_id": unit_id,
+            "title": title,
+            "pdf_start": start,
+            "pdf_end": end,
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": "yes",
+            "quality": "moderate",
+            "notes": "from PDF outline; please review end page",
+            "detection_source": "outline",
+            "confidence": "high",
+        })
+    return rows
+
+
+def infer_unit_id(title: str, fallback_index: int) -> str:
+    t = title.strip()
+    m = re.search(r"\bchapter\s+(\d{1,3})\b", t, flags=re.IGNORECASE)
+    if m:
+        return f"ch{int(m.group(1)):02d}"
+    m = re.match(r"^\s*(\d{1,3})(?:\.|\s+)", t)
+    if m:
+        n = int(m.group(1))
+        if 1 <= n <= 200:
+            return f"ch{n:02d}"
+    if "reference" in t.lower():
+        return "references"
+    if "index" in t.lower():
+        return "index"
+    return f"unit{fallback_index:02d}"
+
+
+def heuristic_chapter_candidates(doc, max_pages: int | None = None) -> list[dict]:
+    page_count = len(doc)
+    n = min(page_count, max_pages or page_count)
+    candidates = []
+    chapter_regexes = [
+        re.compile(r"^\s*Chapter\s+(\d{1,3}|[IVXLCDM]+)\b\s*(.*)$", re.IGNORECASE | re.MULTILINE),
+        re.compile(r"^\s*(\d{1,3})\s+([A-Z][^\n]{4,120})$", re.MULTILINE),
+    ]
+    for page_index in range(n):
+        text = get_page_text(doc, page_index, max_chars=2000)
+        first_lines = "\n".join(text.splitlines()[:12])
+        for rx in chapter_regexes:
+            m = rx.search(first_lines)
+            if m:
+                raw = m.group(0).strip()
+                if len(raw) > 160:
+                    raw = raw[:160]
+                # Avoid many false positives in table of contents pages.
+                confidence = "medium"
+                if page_index < 12 and score_toc_page(text) >= 5:
+                    confidence = "low_toc_page"
+                candidates.append({
+                    "pdf_page": page_index + 1,
+                    "detected_title": raw,
+                    "confidence": confidence,
+                    "first_text": first_lines.replace("\n", " / ")[:250],
+                })
+                break
+    return candidates
+
+
+def candidates_to_chapter_plan(candidates: list[dict], page_count: int) -> list[dict]:
+    usable = []
+    seen_pages = set()
+    for c in candidates:
+        if c.get("confidence") == "low_toc_page":
+            continue
+        try:
+            p = int(c["pdf_page"])
+        except Exception:
+            continue
+        if p in seen_pages:
+            continue
+        seen_pages.add(p)
+        usable.append(c)
+    usable.sort(key=lambda r: int(r["pdf_page"]))
+    if not usable:
+        return []
+
+    rows = []
+    if int(usable[0]["pdf_page"]) > 1:
+        rows.append({
+            "unit_id": "front",
+            "title": "Front matter",
+            "pdf_start": 1,
+            "pdf_end": int(usable[0]["pdf_page"]) - 1,
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": "yes",
+            "quality": "moderate",
+            "notes": "auto-added before first detected chapter",
+            "detection_source": "heuristic",
+            "confidence": "medium",
+        })
+
+    for idx, c in enumerate(usable, start=1):
+        start = int(c["pdf_page"])
+        end = int(usable[idx]["pdf_page"]) - 1 if idx < len(usable) else page_count
+        title = c.get("detected_title", f"Unit {idx}")
+        rows.append({
+            "unit_id": infer_unit_id(title, idx),
+            "title": title,
+            "pdf_start": start,
+            "pdf_end": end,
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": "yes",
+            "quality": "moderate",
+            "notes": "heuristic detection; please review carefully",
+            "detection_source": "heuristic",
+            "confidence": c.get("confidence", "medium"),
+        })
+    return rows
+
+
+def render_page_preview(doc, page_num_1based: int, out_path: Path, zoom: float = 0.75) -> None:
+    pymupdf = import_pymupdf()
+    page = doc[page_num_1based - 1]
+    mat = pymupdf.Matrix(zoom, zoom)
+    pix = page.get_pixmap(matrix=mat, alpha=False)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pix.save(str(out_path))
+
+
+def make_chapter_review_html(project: Path, pdf_name: str, page_count: int, outline_rows: list[dict], toc_rows: list[dict], candidate_rows: list[dict], plan_rows: list[dict], rendered_pages: list[int]) -> None:
+    path = project / "05_review" / "chapter_review.html"
+
+    def table(rows: list[dict], cols: list[str], limit: int | None = None) -> str:
+        use_rows = rows[:limit] if limit else rows
+        if not use_rows:
+            return "<p><em>No rows.</em></p>"
+        out = ["<table>", "<thead><tr>" + "".join(f"<th>{html.escape(c)}</th>" for c in cols) + "</tr></thead><tbody>"]
+        for r in use_rows:
+            out.append("<tr>" + "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in cols) + "</tr>")
+        out.append("</tbody></table>")
+        return "\n".join(out)
+
+    preview_html = []
+    for p in rendered_pages:
+        rel = f"page_previews/page_{p:04d}.png"
+        preview_html.append(f"<h3>Page {p}</h3><img class='preview' src='{rel}' alt='page {p}'>")
+
+    body = f"""
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Chapter Review</title>
+<style>
+body {{ font-family: Arial, sans-serif; max-width: 1200px; margin: 24px auto; line-height: 1.45; }}
+table {{ border-collapse: collapse; width: 100%; margin: 12px 0 24px; }}
+th, td {{ border: 1px solid #ddd; padding: 6px; vertical-align: top; }}
+th {{ background: #f3f3f3; }}
+code {{ background: #f5f5f5; padding: 2px 4px; }}
+.preview {{ max-width: 900px; border: 1px solid #ccc; margin-bottom: 24px; }}
+.warning {{ background: #fff8dd; padding: 12px; border: 1px solid #e6d58a; }}
+</style>
+</head>
+<body>
+<h1>Chapter Review</h1>
+<p><strong>PDF:</strong> {html.escape(pdf_name)}<br><strong>Physical pages:</strong> {page_count}</p>
+<div class="warning">
+<p><strong>Your correction file is:</strong> <code>01_plan/chapter_plan.csv</code></p>
+<p>Edit that CSV if the detected chapter boundaries are wrong. The HTML is only a review page; the CSV is the control object.</p>
+</div>
+<h2>Suggested chapter plan</h2>
+{table(plan_rows, ['unit_id','title','pdf_start','pdf_end','process_now','quality','detection_source','confidence','notes'])}
+<h2>PDF outline/bookmarks detected by PyMuPDF</h2>
+{table(outline_rows, ['index','level','title','pdf_page'], limit=200)}
+<h2>Possible printed table-of-contents pages</h2>
+{table(toc_rows, ['pdf_page','score','text_preview'])}
+<h2>Heuristic chapter-start candidates</h2>
+{table(candidate_rows, ['pdf_page','detected_title','confidence','first_text'])}
+<h2>Rendered page previews</h2>
+{''.join(preview_html) if preview_html else '<p><em>No page previews rendered. Re-run inspect with --render-review-pages if needed.</em></p>'}
+</body>
+</html>
+"""
+    write_text_safely(path, body)
+
+
+def command_inspect(args) -> None:
+    pymupdf = import_pymupdf()
+    project = project_path_from_args(args)
+    pdf_path = get_source_pdf(project, args.pdf)
+    doc = pymupdf.open(str(pdf_path))
+    page_count = len(doc)
+
+    outline = doc.get_toc(simple=True)
+    outline_rows = outline_to_rows(outline)
+    write_csv(project / "01_plan" / "pdf_outline.csv", outline_rows, ["index", "level", "title", "pdf_page"])
+
+    info = [
+        f"source_pdf: {rel_to_project(project, pdf_path)}",
+        f"physical_page_count: {page_count}",
+        f"outline_entries: {len(outline_rows)}",
+        "",
+    ]
+    write_text_safely(project / "01_plan" / "pdf_info.txt", "\n".join(info))
+
+    first_n = min(page_count, args.first_pages)
+    toc_rows = []
+    toc_text_parts = [f"# Possible TOC / front-matter text\n\nPDF: `{pdf_path.name}`\n"]
+    for i in range(first_n):
+        text = get_page_text(doc, i)
+        score = score_toc_page(text)
+        if score >= args.toc_score_threshold:
+            toc_rows.append({
+                "pdf_page": i + 1,
+                "score": score,
+                "text_preview": " / ".join(text.splitlines()[:8])[:300],
+            })
+            toc_text_parts.append(f"\n\n## Physical PDF page {i+1} (TOC score {score})\n\n```text\n{text[:5000]}\n```\n")
+    write_csv(project / "01_plan" / "possible_toc_pages.csv", toc_rows, ["pdf_page", "score", "text_preview"])
+    write_text_safely(project / "01_plan" / "toc_pages_text.md", "\n".join(toc_text_parts))
+
+    candidates = heuristic_chapter_candidates(doc)
+    write_csv(project / "01_plan" / "chapter_candidates.csv", candidates, ["pdf_page", "detected_title", "confidence", "first_text"])
+
+    plan_rows = top_level_outline_to_chapter_plan(outline_rows, page_count)
+    if not plan_rows:
+        plan_rows = candidates_to_chapter_plan(candidates, page_count)
+    if not plan_rows:
+        # Minimal fallback: whole book as one unit.
+        plan_rows = [{
+            "unit_id": "whole_book",
+            "title": pdf_path.stem,
+            "pdf_start": 1,
+            "pdf_end": page_count,
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": "yes",
+            "quality": "moderate",
+            "notes": "fallback; no outline or chapter candidates detected",
+            "detection_source": "fallback",
+            "confidence": "low",
+        }]
+
+    fields = ["unit_id", "title", "pdf_start", "pdf_end", "printed_start", "printed_end", "process_now", "quality", "notes", "detection_source", "confidence"]
+    write_csv(project / "01_plan" / "chapter_plan_suggested.csv", plan_rows, fields)
+    chapter_plan = project / "01_plan" / "chapter_plan.csv"
+    if not chapter_plan.exists() or args.overwrite_chapter_plan:
+        write_csv(chapter_plan, plan_rows, fields)
+
+    rendered_pages: list[int] = []
+    if args.render_review_pages:
+        pages = set()
+        for r in toc_rows:
+            pages.add(int(r["pdf_page"]))
+        for r in plan_rows:
+            try:
+                pages.add(int(r["pdf_start"]))
+            except Exception:
+                pass
+        for p in sorted(pages):
+            if 1 <= p <= page_count:
+                out = project / "05_review" / "page_previews" / f"page_{p:04d}.png"
+                render_page_preview(doc, p, out)
+                rendered_pages.append(p)
+
+    make_chapter_review_html(project, pdf_path.name, page_count, outline_rows, toc_rows, candidates, plan_rows, rendered_pages)
+
+    print(f"Inspected PDF: {pdf_path.name}")
+    print(f"Physical pages: {page_count}")
+    print(f"Outline entries: {len(outline_rows)}")
+    print(f"Suggested chapter plan: {project / '01_plan' / 'chapter_plan.csv'}")
+    print(f"Review page: {project / '05_review' / 'chapter_review.html'}")
+
+# -----------------------------------------------------------------------------
+# Project init
+# -----------------------------------------------------------------------------
+
+def command_init(args) -> None:
+    project = Path(args.project).resolve()
+    ensure_project_structure(project)
+
+    pdf_dest = ""
+    original_pdf_name = ""
+    source_pdf_for_readme = ""
+    if args.pdf:
+        src = Path(args.pdf).resolve()
+        if not src.exists():
+            raise SystemExit(f"PDF not found: {src}")
+        original_pdf_name = src.name
+        target = project / "00_source_pdf" / "source.pdf"
+        source_pdf_for_readme = target.name
+        if target.exists() and not args.overwrite:
+            print(f"Safe source PDF already exists, not copying: {target}")
+        else:
+            copy_file_safely(src, target, overwrite=True)
+        pdf_dest = rel_to_project(project, target)
+
+    book_id = sanitize_name(args.book_id or args.short_name or (Path(args.pdf).stem if args.pdf else project.name)).lower()
+    project_id = sanitize_name(args.project_id or book_id).lower()
+    short_name = sanitize_name(args.short_name or book_id).lower()
+    display_title = args.display_title or (Path(args.pdf).stem if args.pdf else short_name)
+    manifest_data = update_manifest_fields(project, {
+        "schema_version": "2",
+        "project_id": project_id,
+        "book_id": book_id,
+        "short_name": short_name,
+        "display_title": display_title,
+        "source_pdf": pdf_dest,
+        "original_pdf_name": original_pdf_name,
+    }, overwrite=args.overwrite)
+    manifest = project / "01_plan" / "book_manifest.yaml"
+
+    if args.workspace:
+        workspace = Path(args.workspace).expanduser().resolve()
+        workspace.mkdir(parents=True, exist_ok=True)
+        upsert_project_registry(workspace, project_registry_row(
+            project=project,
+            workspace=workspace,
+            project_id=manifest_data.get("project_id", project_id),
+            short_name=manifest_data.get("short_name", short_name),
+            display_title=manifest_data.get("display_title", display_title),
+            status="active",
+            last_stage="init",
+            notes="created_or_updated_by_init",
+        ))
+
+    readme = project / "README_PIPELINE.md"
+    if not readme.exists() or args.overwrite:
+        write_text_safely(readme, f"""# {book_id} conversion project
+
+Start here:
+
+```powershell
+python book_pipeline.py inspect --project . --render-review-pages
+```
+
+Then edit:
+
+```text
+01_plan/chapter_plan.csv
+```
+
+Then create the manual upload queue:
+
+```powershell
+python book_pipeline.py make-upload-queue --project .
+```
+
+After MinerU returns files, put them into one of:
+
+```text
+03_return_inbox/client/
+03_return_inbox/web/
+```
+
+Then normalize, audit, and assemble.
+""")
+
+    # Copy this script into the project root for convenience if it is not already there.
+    here = Path(__file__).resolve()
+    target_script = project / "book_pipeline.py"
+    if here != target_script and (not target_script.exists() or args.overwrite):
+        shutil.copy2(here, target_script)
+
+    print(f"Project initialized: {project}")
+    print(f"Manifest: {manifest}")
+    if pdf_dest:
+        print(f"Copied/registered PDF: {pdf_dest}")
+
+# -----------------------------------------------------------------------------
+# Upload queue / splitting
+# -----------------------------------------------------------------------------
+
+def quality_max_pages(quality: str, args, manifest: dict[str, str]) -> int:
+    q = (quality or manifest.get("default_quality") or args.quality_default or "moderate").strip().lower()
+    if q == "noisy":
+        return int(args.noisy_pages or manifest.get("noisy_max_pages") or 20)
+    if q == "pristine":
+        return int(args.pristine_pages or manifest.get("pristine_max_pages") or 200)
+    return int(args.moderate_pages or manifest.get("moderate_max_pages") or 40)
+
+
+def split_ranges(start: int, end: int, max_pages: int) -> list[tuple[int, int]]:
+    ranges = []
+    cur = start
+    while cur <= end:
+        r_end = min(end, cur + max_pages - 1)
+        ranges.append((cur, r_end))
+        cur = r_end + 1
+    return ranges
+
+
+def split_pdf_range(doc, start_1based: int, end_1based: int, out_pdf: Path) -> None:
+    pymupdf = import_pymupdf()
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    new_doc = pymupdf.open()
+    new_doc.insert_pdf(doc, from_page=start_1based - 1, to_page=end_1based - 1)
+    new_doc.save(str(out_pdf))
+    new_doc.close()
+
+
+def command_make_upload_queue(args) -> None:
+    pymupdf = import_pymupdf()
+    project = project_path_from_args(args)
+    manifest = parse_simple_manifest(project)
+    pdf_path = get_source_pdf(project, args.pdf)
+    doc = pymupdf.open(str(pdf_path))
+    page_count = len(doc)
+
+    chapter_plan_path = project / "01_plan" / "chapter_plan.csv"
+    rows = read_csv(chapter_plan_path)
+    if not rows:
+        raise SystemExit(f"No chapter plan found. Run inspect first or create: {chapter_plan_path}")
+
+    upload_dir = project / "02_upload_queue"
+    if upload_dir.exists() and args.overwrite:
+        shutil.rmtree(upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    batch_size = int(args.batch_size or manifest.get("batch_size") or 20)
+    upload_rows: list[dict] = []
+    deferred_rows: list[dict] = []
+    upload_index = 1
+
+    for row in rows:
+        unit_id = sanitize_name(row.get("unit_id") or row.get("chapter") or f"unit{upload_index:02d}")
+        title = row.get("title", "")
+        try:
+            start = int(row.get("pdf_start", ""))
+            end = int(row.get("pdf_end", ""))
+        except Exception:
+            deferred_rows.append({**row, "defer_reason": "invalid page range"})
+            continue
+        if start < 1 or end > page_count or start > end:
+            deferred_rows.append({**row, "defer_reason": f"page range outside PDF page count {page_count}"})
+            continue
+        if not boolish(row.get("process_now"), default=True):
+            deferred_rows.append({**row, "defer_reason": row.get("notes", "marked process_now=no")})
+            continue
+
+        quality = (row.get("quality") or manifest.get("default_quality") or args.quality_default or "moderate").strip().lower()
+        max_pages = quality_max_pages(quality, args, manifest)
+        ranges = split_ranges(start, end, max_pages)
+
+        for part_num, (a, b) in enumerate(ranges, start=1):
+            batch_id = f"batch_{((upload_index - 1) // batch_size) + 1:03d}"
+            batch_folder = upload_dir / batch_id
+            batch_folder.mkdir(parents=True, exist_ok=True)
+            part_suffix = f"_part{part_num:02d}" if len(ranges) > 1 else ""
+            chunk_id = f"{unit_id}{part_suffix}"
+            expected_stem = f"{upload_index:03d}__{chunk_id}__p{a:04d}-p{b:04d}__{quality}"
+            pdf_name = expected_stem + ".pdf"
+            out_pdf = batch_folder / pdf_name
+            split_pdf_range(doc, a, b, out_pdf)
+            upload_rows.append({
+                "upload_index": f"{upload_index:03d}",
+                "batch_id": batch_id,
+                "chunk_id": expected_stem,
+                "unit_id": unit_id,
+                "title": title,
+                "pdf_start": a,
+                "pdf_end": b,
+                "page_count": b - a + 1,
+                "quality": quality,
+                "expected_pdf_name": pdf_name,
+                "process_status": "queued",
+                "upload_method": manifest.get("upload_method_default", "manual"),
+                "api_task_id": "",
+                "api_state": "",
+                "api_error": "",
+                "return_path": "",
+                "normalized_path": "",
+            })
+            upload_index += 1
+
+    fields = ["upload_index", "batch_id", "chunk_id", "unit_id", "title", "pdf_start", "pdf_end", "page_count", "quality", "expected_pdf_name", "process_status", "upload_method", "api_task_id", "api_state", "api_error", "return_path", "normalized_path"]
+    write_csv(project / "01_plan" / "upload_manifest.csv", upload_rows, fields)
+
+    deferred_md = ["# Deferred scope\n", "These units were not included in the current upload queue.\n"]
+    if deferred_rows:
+        deferred_md.append("| unit_id | title | pdf_start | pdf_end | reason |\n|---|---|---:|---:|---|\n")
+        for r in deferred_rows:
+            deferred_md.append(f"| {r.get('unit_id','')} | {r.get('title','')} | {r.get('pdf_start','')} | {r.get('pdf_end','')} | {r.get('defer_reason', r.get('notes','deferred'))} |\n")
+    else:
+        deferred_md.append("No deferred units in this pass.\n")
+    write_text_safely(project / "08_deferred_scope" / "deferred_chapters.md", "".join(deferred_md))
+
+    print(f"Created {len(upload_rows)} upload PDF chunk(s).")
+    print(f"Upload queue: {upload_dir}")
+    print(f"Upload manifest: {project / '01_plan' / 'upload_manifest.csv'}")
+    if deferred_rows:
+        print(f"Deferred units: {len(deferred_rows)}. See 08_deferred_scope/deferred_chapters.md")
+
+# -----------------------------------------------------------------------------
+# Image reference helpers
+# -----------------------------------------------------------------------------
+
+def strip_url_noise(ref: str) -> str:
+    ref = ref.strip().strip("<>").strip()
+    parsed = urlparse(ref)
+    if parsed.scheme in ("http", "https"):
+        return ref
+    return unquote(parsed.path)
+
+
+def ref_local_search_path(ref: str) -> str:
+    """Return the filesystem-like part of a Markdown image ref.
+
+    Remote URLs are volatile download handles, but their path basename often
+    matches an already-downloaded image stored beside the Markdown file. This
+    helper lets local asset lookup try that basename before attempting a fresh
+    network download.
+    """
+    ref = str(ref).strip().strip("<>").strip()
+    parsed = urlparse(ref)
+    if parsed.scheme in ("http", "https"):
+        return unquote(parsed.path or "").replace("\\", "/").lstrip("/")
+    return unquote(parsed.path or ref).replace("\\", "/").lstrip("./")
+
+
+def paths_are_same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except Exception:
+        try:
+            return a.resolve() == b.resolve()
+        except Exception:
+            return str(a) == str(b)
+
+
+def path_is_inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except Exception:
+        return False
+
+
+def is_remote_url(ref: str) -> bool:
+    return urlparse(ref.strip()).scheme in ("http", "https")
+
+
+def stable_ref_hash(ref: str, n: int = 12) -> str:
+    return hashlib.sha1(str(ref).encode("utf-8", errors="replace")).hexdigest()[:n]
+
+
+def source_ref_kind(ref: str) -> str:
+    return "remote_url" if is_remote_url(ref) else "local_path"
+
+
+def redact_source_ref(ref: str, max_len: int = 120) -> str:
+    """Return report-safe provenance without preserving volatile URL tokens.
+
+    Remote image URLs can be signed/temporary. We keep scheme/netloc/path for
+    debugging but drop query/fragment. The full reference is still used in
+    memory for downloading/rewriting during the current run.
+    """
+    ref = str(ref).strip()
+    if is_remote_url(ref):
+        parsed = urlparse(ref)
+        clean = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    else:
+        clean = strip_url_noise(ref).replace("\\", "/")
+    if len(clean) > max_len:
+        keep = max_len - 15
+        clean = clean[:keep].rstrip("/") + "..." + stable_ref_hash(ref, 10)
+    return clean
+
+
+def web_asset_row(clean_name: str, source_file: Path, ref: str, local_path: Path | str, status: str) -> dict:
+    return {
+        "clean_name": clean_name,
+        "source_file": str(source_file),
+        "source_ref_kind": source_ref_kind(ref),
+        "source_ref_redacted": redact_source_ref(ref),
+        "source_ref_hash": stable_ref_hash(ref),
+        "local_path": str(local_path),
+        "status": status,
+        # Backward-compatible report column used by old views. It is redacted.
+        "url": redact_source_ref(ref),
+    }
+
+
+def web_failed_row(clean_name: str, source_file: Path, ref: str, error: str) -> dict:
+    return {
+        "clean_name": clean_name,
+        "source_file": str(source_file),
+        "source_ref_kind": source_ref_kind(ref),
+        "source_ref_redacted": redact_source_ref(ref),
+        "source_ref_hash": stable_ref_hash(ref),
+        "error": error,
+        # Backward-compatible report column used by old views. It is redacted.
+        "url": redact_source_ref(ref),
+    }
+
+
+def find_image_refs(md: str) -> list[str]:
+    refs: list[str] = []
+    # Markdown image syntax is messy in practice. MinerU/web exports often use
+    # simple ![](path), but downloaded local assets can include spaces. This
+    # parser accepts both ![](images/a.png) and ![](<images/a b.png>), while
+    # still tolerating the optional Markdown title after the path.
+    md_img = re.compile(r"!\[[^\]]*]\(\s*(?:<([^>]+)>|([^\)\n]+?))(?:\s+['\"][^'\"]*['\"])?\s*\)")
+    for match in md_img.finditer(md):
+        ref = (match.group(1) or match.group(2) or "").strip().strip("<>").strip()
+        if ref:
+            refs.append(ref)
+    html_img = re.compile(r"<img\b[^>]*\bsrc\s*=\s*['\"]([^'\"]+)['\"][^>]*>", re.IGNORECASE)
+    for match in html_img.finditer(md):
+        refs.append(match.group(1).strip())
+    seen = set()
+    ordered = []
+    for ref in refs:
+        if ref not in seen:
+            ordered.append(ref)
+            seen.add(ref)
+    return ordered
+
+
+def all_image_files(folder: Path) -> list[Path]:
+    return [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS]
+
+
+def locate_local_asset(ref: str, base_dir: Path, image_files: list[Path]) -> Path | None:
+    """Locate an already-existing local image for a Markdown image ref.
+
+    Important: remote URL refs are not automatically downloaded here. We first
+    strip the URL down to its path/basename and look for a matching local image
+    beside the Markdown file, especially under images/. Only the caller decides
+    whether a missing remote ref should be downloaded.
+    """
+    clean_ref = ref_local_search_path(ref)
+    if not clean_ref:
+        return None
+    parts = [p for p in clean_ref.split("/") if p not in {"", ".", ".."}]
+    candidates: list[Path] = []
+    if parts:
+        candidates.append(base_dir / Path(*parts))
+    basename = Path(clean_ref).name
+    if basename:
+        candidates.append(base_dir / "images" / basename)
+
+    for exact in candidates:
+        if exact.exists() and exact.is_file():
+            return exact
+
+    if not basename:
+        return None
+    matches = [p for p in image_files if p.name == basename]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        lower = basename.lower()
+        matches = [p for p in image_files if p.name.lower() == lower]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+def rewrite_links(md: str, mapping: dict[str, str]) -> str:
+    for old, new in mapping.items():
+        md = md.replace(old, new)
+    return md
+
+
+# -----------------------------------------------------------------------------
+# Compact MinerU client image names in-place
+# -----------------------------------------------------------------------------
+
+def short_hash(text: str, n: int = 8) -> str:
+    return hashlib.sha1(str(text).encode("utf-8", errors="replace")).hexdigest()[:n]
+
+
+def compact_book_tag(project: Path, n: int = 12) -> str:
+    raw = sanitize_name(project.name).lower()
+    raw = re.sub(r"[^a-z0-9]+", "", raw)
+    return (raw[:n] or "book")
+
+
+def infer_client_chunk_tag(parent: Path) -> str:
+    name = parent.name
+    m = re.match(r"^(\d{1,4})", name)
+    if m:
+        return f"c{int(m.group(1)):03d}"
+    return f"c{short_hash(name, 4)}"
+
+
+def is_compact_direct_image_name(name: str) -> bool:
+    return re.match(r"^\d{4}_[a-z0-9]{3,20}_(?:c\d{3}|c[a-f0-9]{4})(?:_[a-f0-9]{4})?\.[A-Za-z0-9]+$", name) is not None
+
+
+def referenced_image_names_from_markdown(md_path: Path) -> set[str]:
+    if not md_path.exists():
+        return set()
+    md = read_text_safely(md_path)
+    names: set[str] = set()
+    for ref in find_image_refs(md):
+        if is_remote_url(ref):
+            continue
+        clean = strip_url_noise(ref).replace("\\", "/")
+        base = Path(clean).name
+        if base:
+            names.add(base)
+    return names
+
+
+def list_image_names_inside(images_dir: Path) -> list[str]:
+    try:
+        return sorted([p.name for p in images_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS], key=natural_key)
+    except FileNotFoundError:
+        return []
+
+
+def image_metrics_from_file(path: Path) -> tuple[str, str, str, str]:
+    """Return width, height, aspect_ratio, bytes as strings."""
+    try:
+        size_bytes = path.stat().st_size
+    except Exception:
+        size_bytes = ""
+    w, h = get_image_size(path)
+    aspect = ""
+    try:
+        if w != "" and h != "" and int(h) != 0:
+            aspect = f"{int(w) / int(h):.3f}"
+    except Exception:
+        aspect = ""
+    return str(w), str(h), str(aspect), str(size_bytes)
+
+
+def artifact_reason_from_metrics(width: str, height: str, aspect: str, size_bytes: str, aspect_threshold: float, max_bytes: int) -> str:
+    reasons = []
+    try:
+        ar = float(aspect)
+        if ar >= aspect_threshold:
+            reasons.append(f"very_flat_horizontal>={aspect_threshold:g}")
+        if ar > 0 and ar <= (1.0 / aspect_threshold):
+            reasons.append(f"very_flat_vertical<=1/{aspect_threshold:g}")
+    except Exception:
+        pass
+    try:
+        if int(size_bytes) <= int(max_bytes):
+            reasons.append(f"small_file<={int(max_bytes)}B")
+    except Exception:
+        pass
+    return ";".join(reasons)
+
+
+def make_short_image_name(counter: int, book_tag: str, chunk_tag: str, suffix: str, used: set[str]) -> str:
+    suffix = suffix.lower() if suffix else ".img"
+    base = f"{counter:04d}_{book_tag}_{chunk_tag}{suffix}"
+    if base not in used:
+        used.add(base)
+        return base
+    salt = 1
+    while True:
+        cand = f"{counter:04d}_{book_tag}_{chunk_tag}_{salt:02d}{suffix}"
+        if cand not in used:
+            used.add(cand)
+            return cand
+        salt += 1
+
+
+def replace_refs_in_text(text: str, mapping: dict[str, str]) -> str:
+    # Replace longer strings first so "images/old" is handled before bare basename.
+    for old, new in sorted(mapping.items(), key=lambda kv: len(kv[0]), reverse=True):
+        old_base = Path(old.replace("\\", "/")).name
+        new_base = Path(new.replace("\\", "/")).name
+        variants = {
+            old: new,
+            old.replace("\\", "/"): new.replace("\\", "/"),
+            f"images/{old_base}": f"images/{new_base}",
+            f"images\\{old_base}": f"images\\{new_base}",
+            old_base: new_base,
+        }
+        for src, dst in sorted(variants.items(), key=lambda kv: len(kv[0]), reverse=True):
+            if src:
+                text = text.replace(src, dst)
+    return text
+
+
+def backup_once(path: Path, suffix: str) -> None:
+    if not path.exists():
+        return
+    backup = path.with_name(path.name + suffix)
+    if not backup.exists():
+        try:
+            shutil.copy2(path, backup)
+        except Exception:
+            pass
+
+
+def compact_one_client_return_images_in_place(parent: Path, project: Path, *, artifact_aspect_ratio: float = 8.0, artifact_max_bytes: int = 4096, operation: str = "copy-delete", compact_scope: str = "referenced", keep_original_images: bool = False, dry_run: bool = False) -> tuple[list[dict], dict]:
+    """Compact image names directly inside one MinerU client return folder.
+
+    The default scope is Markdown-referenced images only. Extra MinerU debris remains untouched.
+    operation="copy-delete" is slower but safer on Windows long paths than rename.
+    """
+    images_dir = parent / "images"
+    full_md = parent / "full.md"
+    rows: list[dict] = []
+    summary = {"parent_dir": str(parent), "images_dir": str(images_dir), "status": "", "renamed": 0, "skipped": 0, "errors": 0}
+    if not images_dir.exists() or not images_dir.is_dir():
+        summary["status"] = "skipped_no_images"
+        return rows, summary
+    names = list_image_names_inside(images_dir)
+    if not names:
+        summary["status"] = "skipped_no_image_files"
+        return rows, summary
+    referenced = referenced_image_names_from_markdown(full_md)
+    if compact_scope == "referenced" and not referenced:
+        summary["status"] = "skipped_no_markdown_image_refs"
+        return rows, summary
+
+    book_tag = compact_book_tag(project)
+    chunk_tag = infer_client_chunk_tag(parent)
+    used = set(names)
+    mapping: dict[str, str] = {}
+    counter = 1
+
+    for name in names:
+        src = images_dir / name
+        referenced_by_md = name in referenced
+        if compact_scope == "referenced" and not referenced_by_md:
+            w, h, ar, b = image_metrics_from_file(src)
+            reason = artifact_reason_from_metrics(w, h, ar, b, artifact_aspect_ratio, artifact_max_bytes)
+            rows.append({
+                "parent_dir": str(parent), "images_dir": str(images_dir), "old_name": name, "new_name": "", "status": "skipped_unreferenced", "operation": operation, "referenced_by_md": "no", "width": w, "height": h, "aspect_ratio": ar, "file_size_bytes": b, "artifact_candidate": "yes" if reason else "", "artifact_reason": reason, "note": "not referenced by full.md",
+            })
+            summary["skipped"] += 1
+            continue
+        if is_compact_direct_image_name(name):
+            w, h, ar, b = image_metrics_from_file(src)
+            reason = artifact_reason_from_metrics(w, h, ar, b, artifact_aspect_ratio, artifact_max_bytes)
+            rows.append({
+                "parent_dir": str(parent), "images_dir": str(images_dir), "old_name": name, "new_name": name, "status": "skipped_already_compact", "operation": operation, "referenced_by_md": "yes" if referenced_by_md else "no", "width": w, "height": h, "aspect_ratio": ar, "file_size_bytes": b, "artifact_candidate": "yes" if reason else "", "artifact_reason": reason, "note": "",
+            })
+            summary["skipped"] += 1
+            counter += 1
+            continue
+        new_name = make_short_image_name(counter, book_tag, chunk_tag, src.suffix.lower(), used)
+        counter += 1
+        w, h, ar, b = image_metrics_from_file(src)
+        reason = artifact_reason_from_metrics(w, h, ar, b, artifact_aspect_ratio, artifact_max_bytes)
+        status = "planned" if dry_run else "ok"
+        note = ""
+        if not dry_run:
+            try:
+                dst = images_dir / new_name
+                if operation == "rename":
+                    src.replace(dst)
+                else:
+                    # copy-delete is robust against rename temp-name path failures. It also allows keeping originals.
+                    dst.write_bytes(src.read_bytes())
+                    if not keep_original_images:
+                        try:
+                            src.unlink()
+                        except Exception as e:
+                            note = f"copied_but_unlink_failed:{repr(e)}"
+                mapping[name] = new_name
+                mapping[f"images/{name}"] = f"images/{new_name}"
+            except Exception as e:
+                status = "error"
+                note = repr(e)
+                summary["errors"] += 1
+        else:
+            mapping[name] = new_name
+            mapping[f"images/{name}"] = f"images/{new_name}"
+        if status in {"ok", "planned"}:
+            summary["renamed"] += 1
+        rows.append({
+            "parent_dir": str(parent), "images_dir": str(images_dir), "old_name": name, "new_name": new_name, "status": status, "operation": operation, "referenced_by_md": "yes" if referenced_by_md else "no", "width": w, "height": h, "aspect_ratio": ar, "file_size_bytes": b, "artifact_candidate": "yes" if reason else "", "artifact_reason": reason, "note": note,
+        })
+
+    if mapping and not dry_run:
+        text_files = [full_md] + sorted([p for p in parent.glob("*.json") if p.is_file()], key=lambda p: p.name.lower())
+        for tf in text_files:
+            if not tf.exists():
+                continue
+            try:
+                original = read_text_safely(tf)
+                new_text = replace_refs_in_text(original, mapping)
+                if new_text != original:
+                    backup_once(tf, ".bak_before_image_compact")
+                    write_text_safely(tf, new_text)
+            except Exception as e:
+                rows.append({
+                    "parent_dir": str(parent), "images_dir": str(images_dir), "old_name": "", "new_name": "", "status": "rewrite_error", "operation": operation, "referenced_by_md": "", "width": "", "height": "", "aspect_ratio": "", "file_size_bytes": "", "artifact_candidate": "", "artifact_reason": "", "note": f"{tf.name}: {repr(e)}",
+                })
+                summary["errors"] += 1
+        try:
+            write_csv(parent / "_direct_image_rename_map.csv", [r for r in rows if r.get("new_name")], ["parent_dir", "images_dir", "old_name", "new_name", "status", "operation", "referenced_by_md", "width", "height", "aspect_ratio", "file_size_bytes", "artifact_candidate", "artifact_reason", "note"])
+        except Exception:
+            pass
+    summary["status"] = "ok" if summary["errors"] == 0 else "partial_error"
+    return rows, summary
+
+
+def write_client_compact_review_html(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parts = ["<!doctype html><meta charset='utf-8'><title>Client Image Compact Review</title>",
+             "<style>body{font-family:Arial;margin:24px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border:1px solid #ddd;padding:5px;vertical-align:top}.artifact{background:#fff2cc}.error{background:#ffd8d8}.ok{background:#e8ffe8}</style>",
+             "<h1>Client Image Compact Review</h1>",
+             "<p>Produced by <code>compact-client-images</code>. Artifact flags are diagnostic only. Use the normal image audit later as a second check.</p>",
+             "<table><tr><th>status</th><th>referenced</th><th>old</th><th>new</th><th>size</th><th>artifact</th><th>note</th><th>folder</th></tr>"]
+    for r in rows:
+        cls = "error" if "error" in str(r.get("status", "")) else ("artifact" if r.get("artifact_candidate") == "yes" else "ok")
+        size = f"{html.escape(str(r.get('width','')))}×{html.escape(str(r.get('height','')))} / {html.escape(str(r.get('file_size_bytes','')))}B"
+        parts.append(f"<tr class='{cls}'><td>{html.escape(str(r.get('status','')))}</td><td>{html.escape(str(r.get('referenced_by_md','')))}</td><td>{html.escape(str(r.get('old_name','')))}</td><td>{html.escape(str(r.get('new_name','')))}</td><td>{size}</td><td>{html.escape(str(r.get('artifact_reason','')))}</td><td>{html.escape(str(r.get('note','')))}</td><td>{html.escape(str(r.get('parent_dir','')))}</td></tr>")
+    parts.append("</table>")
+    write_text_safely(path, "\n".join(parts))
+
+
+def command_compact_client_images(args) -> None:
+    project = project_path_from_args(args)
+    base = project / getattr(args, "in_dir", "03_return_inbox/client")
+    folders = find_return_folders(base) if base.exists() else []
+    rows: list[dict] = []
+    summaries: list[dict] = []
+    for folder in folders:
+        rs, sm = compact_one_client_return_images_in_place(
+            folder,
+            project,
+            artifact_aspect_ratio=float(getattr(args, "artifact_aspect_ratio", 8.0)),
+            artifact_max_bytes=int(getattr(args, "artifact_max_bytes", 4096)),
+            operation=getattr(args, "operation", "copy-delete"),
+            compact_scope=getattr(args, "compact_scope", "referenced"),
+            keep_original_images=bool(getattr(args, "keep_original_images", False)),
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+        rows.extend(rs)
+        summaries.append(sm)
+    fields = ["parent_dir", "images_dir", "old_name", "new_name", "status", "operation", "referenced_by_md", "width", "height", "aspect_ratio", "file_size_bytes", "artifact_candidate", "artifact_reason", "note"]
+    write_csv(project / "07_reports" / "client_image_inplace_compact_report.csv", rows, fields)
+    write_csv(project / "07_reports" / "client_image_inplace_compact_summary.csv", summaries, ["parent_dir", "images_dir", "status", "renamed", "skipped", "errors"])
+    write_client_compact_review_html(project / "05_review" / "client_image_compact_review.html", rows)
+    print(f"Client image compact scanned {len(folders)} folder(s). Rows: {len(rows)}. Renamed/planned: {sum(int(s.get('renamed') or 0) for s in summaries)}. Errors: {sum(int(s.get('errors') or 0) for s in summaries)}")
+
+# -----------------------------------------------------------------------------
+# Normalize client returns
+# -----------------------------------------------------------------------------
+
+def find_return_folders(in_dir: Path) -> list[Path]:
+    return sorted(set(p.parent for p in in_dir.rglob("full.md") if p.is_file()), key=lambda x: str(x).lower())
+
+
+def output_client_image_name(found: Path, counter: int, book_tag: str, chunk_tag: str, used: set[str]) -> tuple[str, str]:
+    """Return a safe final image filename for 04_normalized_mineru.
+
+    The client in-place compactor may already have produced a compact name in
+    03_return_inbox/client.  In that case, preserve the compact name when copying
+    to 04.  Otherwise create a compact output name here so normalize-client is
+    safe even when pre-compaction was skipped or failed.
+    """
+    src_name = found.name
+    suffix = found.suffix.lower()
+    if is_compact_direct_image_name(src_name) and src_name not in used:
+        used.add(src_name)
+        return src_name, "preserved_compact"
+    new_name = make_short_image_name(counter, book_tag, chunk_tag, suffix, used)
+    if is_compact_direct_image_name(src_name):
+        return new_name, "preserved_compact_collision_renamed"
+    return new_name, "compacted_on_copy"
+
+
+def normalize_one_client_folder(src_folder: Path, out_dir: Path, overwrite: bool, copy_original_return: bool = False) -> tuple[dict, list[dict], list[dict], list[dict]]:
+    full_md = src_folder / "full.md"
+    clean_name = shorten_name(src_folder.name)
+    chunk_dir = out_dir / clean_name
+    active_img_dir = chunk_dir / "images"
+    original_return_dir = chunk_dir / "original_return"
+    clean_md_path = chunk_dir / f"{clean_name}.md"
+
+    if chunk_dir.exists() and not overwrite:
+        return {
+            "source_folder": str(src_folder),
+            "clean_name": clean_name,
+            "output_folder": str(chunk_dir),
+            "status": "skipped_exists",
+            "referenced_images": "",
+            "active_images_copied": "",
+            "preserved_compact_images": "",
+            "compacted_on_copy_images": "",
+            "missing_images": "",
+            "unused_images": "",
+        }, [], [], []
+    if chunk_dir.exists() and overwrite:
+        shutil.rmtree(chunk_dir)
+
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    active_img_dir.mkdir(parents=True, exist_ok=True)
+    md = read_text_safely(full_md)
+    refs = find_image_refs(md)
+    image_files = all_image_files(src_folder)
+
+    mapping: dict[str, str] = {}
+    source_to_new: dict[Path, str] = {}
+    asset_rows: list[dict] = []
+    missing_rows: list[dict] = []
+    counter = 1
+    used_output_names: set[str] = set()
+    book_tag = compact_book_tag(out_dir.parent)
+    chunk_tag = infer_client_chunk_tag(src_folder)
+
+    for ref in refs:
+        if is_remote_url(ref):
+            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "remote_url_in_client_md", "reference": ref})
+            continue
+        found = locate_local_asset(ref, src_folder, image_files)
+        if found is None:
+            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "missing_image", "reference": ref})
+            continue
+        if found in source_to_new:
+            mapping[ref] = source_to_new[found]
+            asset_rows.append({
+                "clean_name": clean_name,
+                "source_folder": str(src_folder),
+                "old_ref": ref,
+                "source_image": str(found),
+                "final_ref": source_to_new[found],
+                "final_image": str(active_img_dir / Path(source_to_new[found]).name),
+                "status": "reused_existing_mapping",
+                "note": "same source image was referenced more than once",
+            })
+            continue
+
+        new_img_name, naming_status = output_client_image_name(found, counter, book_tag, chunk_tag, used_output_names)
+        counter += 1
+        new_rel = f"images/{new_img_name}"
+        dest = active_img_dir / new_img_name
+        copy_note = ""
+        try:
+            copy_file_safely(found, dest, overwrite=True)
+        except Exception as e:
+            copy_note = repr(e)
+            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "copy_failed", "reference": ref})
+            asset_rows.append({
+                "clean_name": clean_name,
+                "source_folder": str(src_folder),
+                "old_ref": ref,
+                "source_image": str(found),
+                "final_ref": new_rel,
+                "final_image": str(dest),
+                "status": "copy_failed",
+                "note": copy_note,
+            })
+            continue
+
+        mapping[ref] = new_rel
+        source_to_new[found] = new_rel
+        asset_rows.append({
+            "clean_name": clean_name,
+            "source_folder": str(src_folder),
+            "old_ref": ref,
+            "source_image": str(found),
+            "final_ref": new_rel,
+            "final_image": str(dest),
+            "status": naming_status,
+            "note": copy_note,
+        })
+
+    rewritten = rewrite_links(md, mapping)
+    write_text_safely(clean_md_path, rewritten)
+    if copy_original_return:
+        if original_return_dir.exists():
+            shutil.rmtree(original_return_dir)
+        shutil.copytree(src_folder, original_return_dir)
+
+    active_sources = set(source_to_new.keys())
+    unused_rows = [{"clean_name": clean_name, "source_folder": str(src_folder), "unused_image": str(img)} for img in image_files if img not in active_sources]
+    preserved = sum(1 for r in asset_rows if str(r.get("status", "")).startswith("preserved_compact"))
+    compacted = sum(1 for r in asset_rows if r.get("status") == "compacted_on_copy")
+    status = {
+        "source_folder": str(src_folder),
+        "clean_name": clean_name,
+        "output_folder": str(chunk_dir),
+        "status": "ok",
+        "referenced_images": len(refs),
+        "active_images_copied": len(active_sources),
+        "preserved_compact_images": preserved,
+        "compacted_on_copy_images": compacted,
+        "missing_images": len(missing_rows),
+        "unused_images": len(unused_rows),
+    }
+    return status, missing_rows, unused_rows, asset_rows
+
+
+def command_normalize_client(args) -> None:
+    project = project_path_from_args(args)
+    in_dir = project / args.in_dir
+    out_dir = project / args.out_dir
+    reports_dir = project / args.reports_dir
+    folders = find_return_folders(in_dir)
+    if not folders:
+        raise SystemExit(f"No folders containing full.md found under: {in_dir}")
+    if not bool(getattr(args, "no_compact_in_place", False)):
+        compact_rows: list[dict] = []
+        compact_summaries: list[dict] = []
+        for folder in folders:
+            rs, sm = compact_one_client_return_images_in_place(
+                folder,
+                project,
+                artifact_aspect_ratio=float(getattr(args, "artifact_aspect_ratio", 8.0)),
+                artifact_max_bytes=int(getattr(args, "artifact_max_bytes", 4096)),
+                operation=getattr(args, "operation", "copy-delete"),
+                compact_scope=getattr(args, "compact_scope", "referenced"),
+                keep_original_images=bool(getattr(args, "keep_original_images", False)),
+                dry_run=False,
+            )
+            compact_rows.extend(rs)
+            compact_summaries.append(sm)
+        write_csv(project / "07_reports" / "client_image_inplace_compact_report.csv", compact_rows, ["parent_dir", "images_dir", "old_name", "new_name", "status", "operation", "referenced_by_md", "width", "height", "aspect_ratio", "file_size_bytes", "artifact_candidate", "artifact_reason", "note"])
+        write_csv(project / "07_reports" / "client_image_inplace_compact_summary.csv", compact_summaries, ["parent_dir", "images_dir", "status", "renamed", "skipped", "errors"])
+        write_client_compact_review_html(project / "05_review" / "client_image_compact_review.html", compact_rows)
+    status_rows, missing_rows, unused_rows, asset_rows = [], [], [], []
+    for folder in folders:
+        status, missing, unused, assets = normalize_one_client_folder(folder, out_dir, args.overwrite, copy_original_return=bool(getattr(args, "copy_original_return", False)))
+        status_rows.append(status)
+        missing_rows.extend(missing)
+        unused_rows.extend(unused)
+        asset_rows.extend(assets)
+    write_csv(reports_dir / "client_normalize_report.csv", status_rows, ["source_folder", "clean_name", "output_folder", "status", "referenced_images", "active_images_copied", "preserved_compact_images", "compacted_on_copy_images", "missing_images", "unused_images"])
+    write_csv(reports_dir / "client_asset_map.csv", asset_rows, ["clean_name", "source_folder", "old_ref", "source_image", "final_ref", "final_image", "status", "note"])
+    write_csv(reports_dir / "client_missing_images.csv", missing_rows, ["clean_name", "source_folder", "problem", "reference"])
+    write_csv(reports_dir / "client_unused_images.csv", unused_rows, ["clean_name", "source_folder", "unused_image"])
+    record_return_identity_from_normalized_client(project, status_rows)
+    print(f"Normalized {len(status_rows)} client return folder(s). Asset rows: {len(asset_rows)}.")
+
+
+# -----------------------------------------------------------------------------
+# Client return storage cleanup
+# -----------------------------------------------------------------------------
+
+def path_identity_key(path: Path) -> str:
+    try:
+        return str(path.resolve())
+    except Exception:
+        return str(path)
+
+
+def client_return_referenced_image_paths(folder: Path) -> set[str]:
+    full_md = folder / "full.md"
+    if not full_md.exists():
+        return set()
+    md = read_text_safely(full_md)
+    image_files = all_image_files(folder)
+    referenced: set[str] = set()
+    for ref in find_image_refs(md):
+        if is_remote_url(ref):
+            continue
+        found = locate_local_asset(ref, folder, image_files)
+        if found is not None:
+            referenced.add(path_identity_key(found))
+    return referenced
+
+
+def client_return_cleanup_candidates(
+    folder: Path,
+    *,
+    remove_pdf_json: bool = False,
+    prune_unreferenced_images: bool = True,
+) -> list[dict]:
+    rows: list[dict] = []
+    if not (folder / "full.md").exists():
+        return rows
+
+    def add_candidate(path: Path, category: str, referenced_by_md: str, note: str) -> None:
+        try:
+            size = path.stat().st_size
+        except Exception:
+            size = 0
+        try:
+            rel = str(path.relative_to(folder))
+        except Exception:
+            rel = path.name
+        rows.append({
+            "source_folder": str(folder),
+            "path": str(path),
+            "rel_path": rel,
+            "category": category,
+            "referenced_by_md": referenced_by_md,
+            "size_bytes": size,
+            "action": "delete",
+            "status": "candidate",
+            "note": note,
+        })
+
+    if remove_pdf_json:
+        for path in sorted(folder.rglob("*"), key=lambda p: natural_key(str(p.relative_to(folder)) if p.is_relative_to(folder) else str(p))):
+            if not path.is_file():
+                continue
+            suffix = path.suffix.lower()
+            if suffix == ".pdf":
+                add_candidate(path, "evidence_pdf", "no", "Evidence PDF is useful for debugging; delete only if --remove-pdf-json was explicitly requested.")
+            elif suffix == ".json":
+                add_candidate(path, "evidence_json", "no", "Structured JSON is useful for debugging/secondary processing; delete only if --remove-pdf-json was explicitly requested.")
+
+    if prune_unreferenced_images:
+        referenced = client_return_referenced_image_paths(folder)
+        for image in sorted(all_image_files(folder), key=lambda p: natural_key(str(p.relative_to(folder)) if p.is_relative_to(folder) else str(p))):
+            if path_identity_key(image) not in referenced:
+                add_candidate(image, "unreferenced_image", "no", "Image file is not referenced by full.md.")
+
+    # De-duplicate when an image also has a .json-like extension in odd exports.
+    seen: set[str] = set()
+    deduped: list[dict] = []
+    for row in rows:
+        key = str(row.get("path", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(row)
+    return deduped
+
+
+def cleanup_client_return_storage(
+    project: Path,
+    *,
+    in_dir: str = "03_return_inbox/client",
+    reports_dir: str = "07_reports",
+    apply: bool = False,
+    remove_pdf_json: bool = False,
+    prune_unreferenced_images: bool = True,
+) -> tuple[list[dict], list[dict]]:
+    base = project / in_dir
+    folders = find_return_folders(base) if base.exists() else []
+    rows: list[dict] = []
+    for folder in folders:
+        candidates = client_return_cleanup_candidates(
+            folder,
+            remove_pdf_json=remove_pdf_json,
+            prune_unreferenced_images=prune_unreferenced_images,
+        )
+        for row in candidates:
+            path = Path(str(row.get("path", "")))
+            row = dict(row)
+            if apply:
+                try:
+                    if path.exists() and path.is_file():
+                        path.unlink()
+                    row["status"] = "deleted"
+                    row["action"] = "deleted"
+                except Exception as e:
+                    row["status"] = "error"
+                    row["action"] = "delete_failed"
+                    row["note"] = (str(row.get("note", "")) + f" | unlink failed: {repr(e)}").strip()
+            else:
+                row["status"] = "would_delete"
+                row["action"] = "dry_run"
+            rows.append(row)
+
+    summary_by_folder: dict[str, dict] = {}
+    for row in rows:
+        folder = str(row.get("source_folder", ""))
+        item = summary_by_folder.setdefault(folder, {
+            "source_folder": folder,
+            "candidate_files": 0,
+            "candidate_bytes": 0,
+            "deleted_files": 0,
+            "deleted_bytes": 0,
+            "error_files": 0,
+            "mode": "apply" if apply else "dry_run",
+        })
+        size = int(row.get("size_bytes") or 0)
+        item["candidate_files"] = int(item["candidate_files"]) + 1
+        item["candidate_bytes"] = int(item["candidate_bytes"]) + size
+        if row.get("status") == "deleted":
+            item["deleted_files"] = int(item["deleted_files"]) + 1
+            item["deleted_bytes"] = int(item["deleted_bytes"]) + size
+        elif row.get("status") == "error":
+            item["error_files"] = int(item["error_files"]) + 1
+    summaries = list(summary_by_folder.values())
+
+    report_base = project / reports_dir
+    write_csv(report_base / "client_return_storage_cleanup_report.csv", rows, CLIENT_RETURN_STORAGE_FIELDS)
+    write_csv(report_base / "client_return_storage_cleanup_summary.csv", summaries, ["source_folder", "candidate_files", "candidate_bytes", "deleted_files", "deleted_bytes", "error_files", "mode"])
+    return rows, summaries
+
+
+def command_cleanup_client_returns(args) -> None:
+    project = project_path_from_args(args)
+    rows, summaries = cleanup_client_return_storage(
+        project,
+        in_dir=getattr(args, "in_dir", "03_return_inbox/client"),
+        reports_dir=getattr(args, "reports_dir", "07_reports"),
+        apply=bool(getattr(args, "apply", False)),
+        remove_pdf_json=bool(getattr(args, "remove_pdf_json", False)) and not bool(getattr(args, "keep_pdf_json", False)),
+        prune_unreferenced_images=not bool(getattr(args, "keep_unreferenced_images", False)),
+    )
+    candidate_bytes = sum(int(r.get("size_bytes") or 0) for r in rows)
+    deleted_bytes = sum(int(r.get("size_bytes") or 0) for r in rows if r.get("status") == "deleted")
+    mode = "APPLY" if bool(getattr(args, "apply", False)) else "DRY RUN"
+    print(f"{mode}: client return cleanup scanned {len(summaries)} folder(s), {len(rows)} candidate file(s), {candidate_bytes} reclaimable byte(s).")
+    if bool(getattr(args, "apply", False)):
+        print(f"Deleted {deleted_bytes} byte(s).")
+    print(f"Report: {project / getattr(args, 'reports_dir', '07_reports') / 'client_return_storage_cleanup_report.csv'}")
+
+
+def dir_size_summary(path: Path) -> tuple[int, int]:
+    count = 0
+    total = 0
+    if not path.exists():
+        return count, total
+    for item in path.rglob("*"):
+        if not item.is_file():
+            continue
+        count += 1
+        try:
+            total += item.stat().st_size
+        except Exception:
+            pass
+    return count, total
+
+
+def command_audit_storage(args) -> None:
+    project = project_path_from_args(args)
+    rows: list[dict] = []
+    top_level = ["00_source_pdf", "01_plan", "02_upload_queue", "03_return_inbox", "04_normalized_mineru", "04_marked_md", "05_review", "06_assembled", "07_reports", "08_deferred_scope", "99_import_buffer"]
+    for rel in top_level:
+        path = project / rel
+        count, total = dir_size_summary(path)
+        rows.append({"rel_path": rel, "exists": "yes" if path.exists() else "no", "file_count": count, "total_bytes": total})
+    write_csv(project / "07_reports" / "storage_audit_summary.csv", rows, STORAGE_AUDIT_FIELDS)
+    cleanup_client_return_storage(
+        project,
+        in_dir=getattr(args, "client_in_dir", "03_return_inbox/client"),
+        reports_dir="07_reports",
+        apply=False,
+        remove_pdf_json=False,
+        prune_unreferenced_images=True,
+    )
+    print(f"Wrote storage audit summary: {project / '07_reports' / 'storage_audit_summary.csv'}")
+    print(f"Wrote client cleanup dry-run: {project / '07_reports' / 'client_return_storage_cleanup_report.csv'}")
+
+# -----------------------------------------------------------------------------
+# Normalize web returns
+# -----------------------------------------------------------------------------
+
+def extension_from_url_or_headers(url: str, headers) -> str:
+    parsed = urlparse(url)
+    ext = Path(parsed.path).suffix.lower()
+    if ext in IMAGE_EXTS:
+        return ext
+    content_type = headers.get("Content-Type", "").split(";")[0].strip().lower()
+    guessed = mimetypes.guess_extension(content_type) if content_type else None
+    if guessed:
+        return ".jpg" if guessed == ".jpe" else guessed
+    return ".png"
+
+
+def download_url(url: str, dest_without_ext: Path, timeout: int = 60) -> Path:
+    dest_without_ext.parent.mkdir(parents=True, exist_ok=True)
+    req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urlopen(req, timeout=timeout) as response:
+        data = response.read()
+        ext = extension_from_url_or_headers(url, response.headers)
+    # Do NOT use Path.with_suffix() here. Web chunk names often contain dots
+    # from section numbers, e.g. ``002_16_2._simplicial..._001``.
+    # with_suffix('.jpg') treats everything after the final dot as a suffix
+    # and collapses all counters to the same name such as ``002_16_2.jpg``.
+    if not ext.startswith("."):
+        ext = "." + ext
+    dest = dest_without_ext.parent / f"{dest_without_ext.name}{ext}"
+    dest.write_bytes(data)
+    return dest
+
+
+def make_web_image_name(counter: int, clean_name: str, suffix: str, ref: str = "") -> str:
+    if not suffix:
+        suffix = ".png"
+    if not suffix.startswith("."):
+        suffix = "." + suffix
+    suffix = suffix.lower()
+    return f"{counter:04d}_{short_hash(clean_name, 6)}_{short_hash(ref, 4)}{suffix}"
+
+
+def normalize_one_web_md(
+    md_file: Path,
+    out_dir: Path,
+    overwrite: bool,
+    sleep_seconds: float,
+    copy_original_return: bool = False,
+    download_missing_remote: bool = True,
+    clean_name_override: str | None = None,
+) -> tuple[dict, list[dict], list[dict]]:
+    clean_name = shorten_name(clean_name_override or md_file.name)
+    chunk_dir = out_dir / clean_name
+    active_img_dir = chunk_dir / "images"
+    original_return_dir = chunk_dir / "original_return"
+    clean_md_path = chunk_dir / f"{clean_name}.md"
+
+    # Guard against accidentally normalizing an already-normalized chunk into
+    # itself. That operation must use compact-normalized-web-assets, otherwise
+    # overwrite=True can delete the source Markdown/images before reading them.
+    if chunk_dir.exists() and path_is_inside(md_file, chunk_dir):
+        raise SystemExit(
+            "Refusing to normalize a Markdown file into its own output folder. "
+            "Use compact-normalized-web-assets for existing 04_normalized_mineru chunks."
+        )
+
+    if chunk_dir.exists() and not overwrite:
+        return {
+            "source_file": str(md_file),
+            "clean_name": clean_name,
+            "output_folder": str(chunk_dir),
+            "status": "skipped_exists",
+            "image_refs_found": "",
+            "remote_images_downloaded": "",
+            "local_images_copied": "",
+            "failed_downloads": "",
+        }, [], []
+    if chunk_dir.exists() and overwrite:
+        shutil.rmtree(chunk_dir)
+
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    active_img_dir.mkdir(parents=True, exist_ok=True)
+
+    md = read_text_safely(md_file)
+    refs = find_image_refs(md)
+    image_files = all_image_files(md_file.parent)
+    mapping: dict[str, str] = {}
+    asset_rows, failed_rows = [], []
+    counter = 1
+    remote_count = 0
+    local_count = 0
+
+    for ref in refs:
+        # Prefer already-downloaded local assets for BOTH local refs and remote
+        # URL refs. Remote URLs are often temporary; if images/<basename> is
+        # already present, do not redownload.
+        asset = locate_local_asset(ref, md_file.parent, image_files)
+        if asset is not None:
+            try:
+                suffix = asset.suffix.lower() if asset.suffix else ".png"
+                dest = active_img_dir / make_web_image_name(counter, clean_name, suffix, ref)
+                if not paths_are_same_file(asset, dest):
+                    copy_file_safely(asset, dest, overwrite=True)
+                mapping[ref] = f"images/{dest.name}"
+                status = "local_copied_for_remote_ref" if is_remote_url(ref) else "local_copied"
+                asset_rows.append(web_asset_row(clean_name, md_file, ref, dest, status))
+                counter += 1
+                local_count += 1
+            except Exception as e:
+                failed_rows.append(web_failed_row(clean_name, md_file, ref, repr(e)))
+            continue
+
+        if is_remote_url(ref):
+            if not download_missing_remote:
+                failed_rows.append(web_failed_row(clean_name, md_file, ref, "remote_missing_local_asset_download_disabled"))
+                continue
+            try:
+                dest = download_url(ref, active_img_dir / f"{clean_name}_{counter:03d}")
+                mapping[ref] = f"images/{dest.name}"
+                asset_rows.append(web_asset_row(clean_name, md_file, ref, dest, "remote_downloaded"))
+                counter += 1
+                remote_count += 1
+                if sleep_seconds > 0:
+                    time.sleep(sleep_seconds)
+            except Exception as e:
+                failed_rows.append(web_failed_row(clean_name, md_file, ref, repr(e)))
+            continue
+
+        failed_rows.append(web_failed_row(clean_name, md_file, ref, "local_asset_not_found"))
+
+    rewritten = rewrite_links(md, mapping)
+    write_text_safely(clean_md_path, rewritten)
+    if copy_original_return:
+        original_return_dir.mkdir(parents=True, exist_ok=True)
+        archive_name = safe_filename_for_copy(md_file.name, max_stem_len=56, default_ext=".md")
+        copy_file_safely(md_file, original_return_dir / archive_name, overwrite=True)
+        write_text_safely(original_return_dir / "original_filename.txt", md_file.name + "\n")
+    status = {
+        "source_file": str(md_file),
+        "clean_name": clean_name,
+        "output_folder": str(chunk_dir),
+        "status": "ok",
+        "image_refs_found": len(refs),
+        "remote_images_downloaded": remote_count,
+        "local_images_copied": local_count,
+        "failed_downloads": len(failed_rows),
+    }
+    return status, asset_rows, failed_rows
+
+
+def next_available_web_image_dest(images_dir: Path, counter: int, clean_name: str, suffix: str, ref: str, planned: set[str]) -> tuple[Path, int]:
+    while True:
+        name = make_web_image_name(counter, clean_name, suffix, ref)
+        dest = images_dir / name
+        if name not in planned and not dest.exists():
+            planned.add(name)
+            return dest, counter + 1
+        counter += 1
+
+
+def compact_one_normalized_web_md(
+    md_file: Path,
+    operation: str = "rename",
+    download_missing_remote: bool = False,
+    sleep_seconds: float = 0.1,
+) -> tuple[list[dict], list[dict]]:
+    """Rename/copy existing images inside one already-normalized chunk.
+
+    This is the in-place repair for 04_normalized_mineru/<chunk>/*.md plus
+    04_normalized_mineru/<chunk>/images/*. It rewrites Markdown links and
+    prefers local images even when the Markdown still contains remote URLs.
+    """
+    md = read_text_safely(md_file)
+    refs = find_image_refs(md)
+    chunk_dir = md_file.parent
+    images_dir = chunk_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    image_files = all_image_files(chunk_dir)
+    clean_name = shorten_name(chunk_dir.name or md_file.stem)
+
+    mapping: dict[str, str] = {}
+    rows: list[dict] = []
+    failed_rows: list[dict] = []
+    planned_names: set[str] = set()
+    planned_by_asset: dict[str, tuple[Path, str]] = {}
+    operations: list[tuple[Path, Path, str, str]] = []
+    counter = 1
+
+    for ref in refs:
+        asset = locate_local_asset(ref, chunk_dir, image_files)
+        if asset is not None:
+            try:
+                key = str(asset.resolve())
+            except Exception:
+                key = str(asset)
+            if key not in planned_by_asset:
+                suffix = asset.suffix.lower() if asset.suffix else ".png"
+                dest, counter = next_available_web_image_dest(images_dir, counter, clean_name, suffix, ref, planned_names)
+                new_ref = f"images/{dest.name}"
+                planned_by_asset[key] = (dest, new_ref)
+                operations.append((asset, dest, ref, new_ref))
+            mapping[ref] = planned_by_asset[key][1]
+            rows.append({
+                "md_file": str(md_file),
+                "ref": ref,
+                "source_ref_kind": source_ref_kind(ref),
+                "source_ref_redacted": redact_source_ref(ref),
+                "source_ref_hash": stable_ref_hash(ref),
+                "asset_path": str(asset),
+                "new_ref": mapping[ref],
+                "status": "planned_local_for_remote_ref" if is_remote_url(ref) else "planned_local_ref",
+                "note": "",
+            })
+            continue
+
+        if is_remote_url(ref) and download_missing_remote:
+            try:
+                dest = download_url(ref, images_dir / f"{clean_name}_{counter:03d}")
+                mapping[ref] = f"images/{dest.name}"
+                rows.append({
+                    "md_file": str(md_file),
+                    "ref": ref,
+                    "source_ref_kind": source_ref_kind(ref),
+                    "source_ref_redacted": redact_source_ref(ref),
+                    "source_ref_hash": stable_ref_hash(ref),
+                    "asset_path": str(dest),
+                    "new_ref": mapping[ref],
+                    "status": "remote_downloaded_missing_local",
+                    "note": "",
+                })
+                counter += 1
+                if sleep_seconds > 0:
+                    time.sleep(sleep_seconds)
+            except Exception as e:
+                failed_rows.append(web_failed_row(clean_name, md_file, ref, repr(e)))
+            continue
+
+        failed_rows.append(web_failed_row(clean_name, md_file, ref, "local_asset_not_found" if not is_remote_url(ref) else "remote_missing_local_asset_download_disabled"))
+
+    for asset, dest, ref, new_ref in operations:
+        try:
+            if paths_are_same_file(asset, dest):
+                status = "already_safe"
+            elif operation == "rename" and path_is_inside(asset, images_dir):
+                asset.replace(dest)
+                status = "renamed"
+            elif operation == "copy-delete" and path_is_inside(asset, images_dir):
+                copy_file_safely(asset, dest, overwrite=True)
+                try:
+                    asset.unlink()
+                except Exception:
+                    pass
+                status = "copied_deleted_old"
+            else:
+                copy_file_safely(asset, dest, overwrite=True)
+                status = "copied"
+            rows.append({
+                "md_file": str(md_file),
+                "ref": ref,
+                "source_ref_kind": source_ref_kind(ref),
+                "source_ref_redacted": redact_source_ref(ref),
+                "source_ref_hash": stable_ref_hash(ref),
+                "asset_path": str(dest),
+                "new_ref": new_ref,
+                "status": status,
+                "note": f"operation={operation}",
+            })
+        except Exception as e:
+            failed_rows.append(web_failed_row(clean_name, md_file, ref, repr(e)))
+
+    rewritten = rewrite_links(md, mapping)
+    if rewritten != md:
+        write_text_safely(md_file, rewritten)
+    return rows, failed_rows
+
+
+def command_compact_normalized_web_assets(args) -> None:
+    project = project_path_from_args(args)
+    norm_dir = project / args.normalized_dir
+    reports_dir = project / args.reports_dir
+    if not norm_dir.exists():
+        raise SystemExit(f"Normalized directory not found: {norm_dir}")
+    md_files = sorted([
+        p for p in norm_dir.rglob("*.md")
+        if p.is_file() and "original_return" not in p.parts
+    ], key=lambda p: str(p).lower())
+    if not md_files:
+        raise SystemExit(f"No .md files found under: {norm_dir}")
+
+    rows: list[dict] = []
+    failed_rows: list[dict] = []
+    for md_file in md_files:
+        try:
+            one_rows, one_failed = compact_one_normalized_web_md(
+                md_file,
+                operation=args.operation,
+                download_missing_remote=args.download_missing_remote,
+                sleep_seconds=args.sleep,
+            )
+            rows.extend(one_rows)
+            failed_rows.extend(one_failed)
+        except Exception as e:
+            failed_rows.append(web_failed_row(shorten_name(md_file.name), md_file, "", repr(e)))
+            print(f"compact-normalized-web-assets error for {md_file}: {e}")
+
+    write_csv(reports_dir / "normalized_asset_compact_report.csv", rows, NORMALIZED_ASSET_COMPACT_FIELDS)
+    write_csv(reports_dir / "normalized_asset_compact_failed.csv", failed_rows, WEB_FAILED_FIELDS)
+    retry_rows = []
+    for r in failed_rows:
+        if r.get("source_ref_kind") == "remote_url":
+            retry_rows.append({
+                "source_file": r.get("source_file", ""),
+                "source_ref_redacted": r.get("source_ref_redacted", ""),
+                "source_ref_hash": r.get("source_ref_hash", ""),
+                "status": "needs_fresh_source_or_rerun",
+                "error": r.get("error", ""),
+            })
+    # Refresh the visible retry queue after repair/download. If repair succeeded,
+    # this intentionally clears stale expired-URL rows.
+    write_csv(reports_dir / "web_download_retry_queue.csv", retry_rows, WEB_RETRY_FIELDS)
+    print(f"Repaired/compacted {len(md_files)} normalized Markdown file(s).")
+
+
+
+def web_normalize_clean_name_for_md(md_file: Path, in_dir: Path, parent_counts: dict[Path, int]) -> str | None:
+    """Choose stable normalized chunk ID for web inbox packages.
+
+    For uploaded web ZIPs, the useful ordering identity is usually the ZIP/upload
+    package folder name, e.g. 011_ch08_p0177-p0196_moderate.  Earlier code used
+    the internal Markdown filename such as wz0001_full, which destroyed assembly
+    order evidence.
+    """
+    try:
+        rel = md_file.parent.resolve().relative_to(in_dir.resolve())
+    except Exception:
+        return None
+    if not rel.parts:
+        return None
+    parent_name = md_file.parent.name
+    if not parent_name or parent_name in {"images", "original_return"}:
+        return None
+    count = parent_counts.get(md_file.parent, 1)
+    if count <= 1:
+        return parent_name
+    return f"{parent_name}_{Path(md_file.name).stem}"
+
+
+
+def command_normalize_web(args) -> None:
+    project = project_path_from_args(args)
+    in_dir = project / args.in_dir
+    out_dir = project / args.out_dir
+    reports_dir = project / args.reports_dir
+    md_files = sorted([p for p in in_dir.rglob("*.md") if p.is_file() and "original_return" not in p.parts], key=lambda p: natural_key(str(p.relative_to(in_dir))) if path_is_inside(p, in_dir) else natural_key(str(p)))
+    if not md_files:
+        raise SystemExit(f"No .md files found under: {in_dir}")
+    parent_counts: dict[Path, int] = {}
+    for p in md_files:
+        parent_counts[p.parent] = parent_counts.get(p.parent, 0) + 1
+    status_rows, asset_rows, failed_rows = [], [], []
+    for md_file in md_files:
+        try:
+            clean_override = web_normalize_clean_name_for_md(md_file, in_dir, parent_counts)
+            status, assets, failed = normalize_one_web_md(
+                md_file,
+                out_dir,
+                args.overwrite,
+                args.sleep,
+                copy_original_return=getattr(args, "copy_original_return", False),
+                download_missing_remote=not getattr(args, "no_download_missing_remote", False),
+                clean_name_override=clean_override,
+            )
+            status_rows.append(status)
+            asset_rows.extend(assets)
+            failed_rows.extend(failed)
+        except Exception as e:
+            status_rows.append({
+                "source_file": str(md_file),
+                "clean_name": shorten_name(md_file.name),
+                "output_folder": "",
+                "status": "error",
+                "image_refs_found": "",
+                "remote_images_downloaded": "",
+                "local_images_copied": "",
+                "failed_downloads": "",
+            })
+            failed_rows.append({
+                "clean_name": shorten_name(md_file.name),
+                "source_file": str(md_file),
+                "source_ref_kind": "internal_error",
+                "source_ref_redacted": "",
+                "source_ref_hash": "",
+                "url": "",
+                "error": repr(e),
+            })
+            print(f"normalize-web error for {md_file}: {e}")
+    write_csv(reports_dir / "web_normalize_report.csv", status_rows, ["source_file", "clean_name", "output_folder", "status", "image_refs_found", "remote_images_downloaded", "local_images_copied", "failed_downloads"])
+    # Backwards-compatible filename: rows can now be remote downloads or local copies.
+    # The legacy `url` column is redacted; full signed/temporary URLs are not persisted.
+    write_csv(reports_dir / "web_downloaded_images.csv", asset_rows, ["clean_name", "source_file", "url", "local_path", "status"])
+    write_csv(reports_dir / "web_asset_map.csv", asset_rows, WEB_ASSET_FIELDS)
+    write_csv(reports_dir / "web_failed_image_downloads.csv", failed_rows, WEB_FAILED_FIELDS)
+    retry_rows = []
+    for r in failed_rows:
+        if r.get("source_ref_kind") == "remote_url":
+            retry_rows.append({
+                "source_file": r.get("source_file", ""),
+                "source_ref_redacted": r.get("source_ref_redacted", ""),
+                "source_ref_hash": r.get("source_ref_hash", ""),
+                "status": "needs_fresh_source_or_rerun",
+                "error": r.get("error", ""),
+            })
+    write_csv(reports_dir / "web_download_retry_queue.csv", retry_rows, WEB_RETRY_FIELDS)
+    record_return_identity_from_normalized_web(project, status_rows)
+    print(f"Normalized {len(status_rows)} web Markdown file(s).")
+
+# -----------------------------------------------------------------------------
+# Image audit and actions
+# -----------------------------------------------------------------------------
+
+def get_image_size(path: Path) -> tuple[int | str, int | str]:
+    try:
+        data = path.read_bytes()
+        if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
+            w = int.from_bytes(data[16:20], "big")
+            h = int.from_bytes(data[20:24], "big")
+            return w, h
+        if data.startswith(b"GIF") and len(data) >= 10:
+            w = int.from_bytes(data[6:8], "little")
+            h = int.from_bytes(data[8:10], "little")
+            return w, h
+        if data.startswith(b"\xff\xd8"):
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = data[i + 1]
+                length = int.from_bytes(data[i + 2:i + 4], "big")
+                if marker in {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}:
+                    h = int.from_bytes(data[i + 5:i + 7], "big")
+                    w = int.from_bytes(data[i + 7:i + 9], "big")
+                    return w, h
+                i += 2 + max(length, 1)
+    except Exception:
+        pass
+    return "", ""
+
+
+def command_audit_images(args) -> None:
+    project = project_path_from_args(args)
+    norm_dir = project / args.normalized_dir
+    review_dir = project / "05_review"
+    rows = []
+    html_parts = ["<!doctype html><meta charset='utf-8'><title>Image Audit</title><style>body{font-family:Arial;margin:24px} table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px;vertical-align:top}img{max-width:240px;max-height:160px}.tiny{background:#fff4dd}</style><h1>Image Audit</h1><p>Edit <code>05_review/image_audit.csv</code> and fill the <code>action</code> column with <code>keep</code>, <code>replace_square</code>, or <code>delete</code>. Then run <code>apply-image-actions</code>.</p><table><tr><th>chunk</th><th>image</th><th>size</th><th>file bytes</th><th>preview</th><th>action</th></tr>"]
+
+    for chunk_dir in sorted([p for p in norm_dir.iterdir() if p.is_dir()], key=lambda p: natural_key(p.name)):
+        image_dir = chunk_dir / "images"
+        if not image_dir.exists():
+            continue
+        for img in sorted(image_dir.iterdir(), key=lambda p: natural_key(p.name)):
+            if not img.is_file() or img.suffix.lower() not in IMAGE_EXTS:
+                continue
+            w, h = get_image_size(img)
+            size_bytes = img.stat().st_size
+            possible_tiny = False
+            try:
+                possible_tiny = (w != "" and h != "" and int(w) <= args.tiny_px and int(h) <= args.tiny_px) or size_bytes <= args.tiny_bytes
+            except Exception:
+                possible_tiny = size_bytes <= args.tiny_bytes
+            rel = os.path.relpath(img, review_dir).replace("\\", "/")
+            row = {"chunk_name": chunk_dir.name, "image_file": img.name, "relative_path": rel, "width": w, "height": h, "file_size_bytes": size_bytes, "possible_tiny_or_qed": "yes" if possible_tiny else "", "action": "", "notes": ""}
+            rows.append(row)
+            cls = " class='tiny'" if possible_tiny else ""
+            html_parts.append(f"<tr{cls}><td>{html.escape(chunk_dir.name)}</td><td>{html.escape(img.name)}</td><td>{w}×{h}</td><td>{size_bytes}</td><td><img src='{html.escape(rel)}'></td><td></td></tr>")
+    html_parts.append("</table>")
+    fields = ["chunk_name", "image_file", "relative_path", "width", "height", "file_size_bytes", "possible_tiny_or_qed", "action", "notes"]
+    write_csv(review_dir / "image_audit.csv", rows, fields)
+    write_text_safely(review_dir / "image_audit.html", "\n".join(html_parts))
+    print(f"Image audit rows: {len(rows)}")
+    print(f"Open: {review_dir / 'image_audit.html'}")
+    print(f"Edit: {review_dir / 'image_audit.csv'}")
+
+
+def replace_image_ref_in_md(md: str, image_file: str, replacement: str) -> tuple[str, int]:
+    count = 0
+    # Replace Markdown links whose path ends with image_file.
+    pattern = re.compile(r"!\[[^\]]*]\(([^)]*" + re.escape(image_file) + r"[^)]*)\)")
+    md, n1 = pattern.subn(lambda _m: replacement, md)
+    count += n1
+    # Replace HTML img tags containing image_file.
+    pattern2 = re.compile(r"<img\b[^>]*" + re.escape(image_file) + r"[^>]*>", re.IGNORECASE)
+    md, n2 = pattern2.subn(lambda _m: replacement, md)
+    count += n2
+    return md, count
+
+
+def command_apply_image_actions(args) -> None:
+    project = project_path_from_args(args)
+    audit_csv = project / "05_review" / "image_audit.csv"
+    rows = read_csv(audit_csv)
+    if not rows:
+        raise SystemExit(f"No image audit CSV found or it is empty: {audit_csv}")
+    norm_dir = project / args.normalized_dir
+    report_rows = []
+    by_chunk: dict[str, list[dict]] = {}
+    for r in rows:
+        action = (r.get("action") or "").strip().lower()
+        if action in {"replace_square", "square", "delete", "remove"}:
+            by_chunk.setdefault(r["chunk_name"], []).append(r)
+    for chunk_name, actions in by_chunk.items():
+        md_path = norm_dir / chunk_name / f"{chunk_name}.md"
+        if not md_path.exists():
+            candidates = list((norm_dir / chunk_name).glob("*.md"))
+            md_path = candidates[0] if candidates else md_path
+        if not md_path.exists():
+            for a in actions:
+                report_rows.append({"chunk_name": chunk_name, "image_file": a.get("image_file", ""), "action": a.get("action", ""), "status": "md_not_found", "replacements": 0})
+            continue
+        md = read_text_safely(md_path)
+        original = md
+        for a in actions:
+            action = (a.get("action") or "").strip().lower()
+            replacement = "$\\square$" if action in {"replace_square", "square"} else ""
+            md, count = replace_image_ref_in_md(md, a.get("image_file", ""), replacement)
+            report_rows.append({"chunk_name": chunk_name, "image_file": a.get("image_file", ""), "action": action, "status": "ok" if count else "no_reference_found", "replacements": count})
+        if md != original:
+            backup = md_path.with_suffix(md_path.suffix + ".bak")
+            if not backup.exists():
+                shutil.copy2(md_path, backup)
+            if args.dry_run:
+                pass
+            else:
+                write_text_safely(md_path, md)
+    write_csv(project / "07_reports" / "apply_image_actions_report.csv", report_rows, ["chunk_name", "image_file", "action", "status", "replacements"])
+    print(f"Processed {len(report_rows)} image action row(s).")
+    if args.dry_run:
+        print("Dry run only: no Markdown files were modified.")
+    else:
+        print("Markdown files updated. Backups end with .md.bak")
+
+# -----------------------------------------------------------------------------
+# Obvious scan
+# -----------------------------------------------------------------------------
+
+def command_scan_obvious(args) -> None:
+    project = project_path_from_args(args)
+    norm_dir = project / args.normalized_dir
+    rows = []
+    for chunk_dir in sorted([p for p in norm_dir.iterdir() if p.is_dir()], key=lambda p: natural_key(p.name)):
+        md_path = chunk_dir / f"{chunk_dir.name}.md"
+        if not md_path.exists():
+            candidates = list(chunk_dir.glob("*.md"))
+            md_path = candidates[0] if candidates else md_path
+        if not md_path.exists():
+            rows.append({"chunk_name": chunk_dir.name, "problem": "missing_md", "detail": "no md file found"})
+            continue
+        md = read_text_safely(md_path)
+        if len(md.strip()) < args.min_chars:
+            rows.append({"chunk_name": chunk_dir.name, "problem": "very_short_md", "detail": f"{len(md.strip())} chars"})
+        if "�" in md:
+            rows.append({"chunk_name": chunk_dir.name, "problem": "replacement_character", "detail": "contains �"})
+        remote_refs = [r for r in find_image_refs(md) if is_remote_url(r)]
+        if remote_refs:
+            rows.append({"chunk_name": chunk_dir.name, "problem": "remote_image_links_remaining", "detail": len(remote_refs)})
+        # Missing local images.
+        image_files = all_image_files(chunk_dir)
+        for ref in find_image_refs(md):
+            if is_remote_url(ref):
+                continue
+            if locate_local_asset(ref, chunk_dir, image_files) is None:
+                rows.append({"chunk_name": chunk_dir.name, "problem": "missing_local_image", "detail": ref})
+        long_lines = sum(1 for line in md.splitlines() if len(line) > args.long_line_chars)
+        if long_lines:
+            rows.append({"chunk_name": chunk_dir.name, "problem": "long_lines", "detail": long_lines})
+    write_csv(project / "07_reports" / "obvious_mistakes.csv", rows, ["chunk_name", "problem", "detail"])
+    print(f"Obvious scan produced {len(rows)} row(s). See 07_reports/obvious_mistakes.csv")
+
+
+# -----------------------------------------------------------------------------
+# Assembly-first book layer and regex handle layer
+# -----------------------------------------------------------------------------
+
+def sort_key_for_name(name: str):
+    m = re.match(r"^(\d{1,5})__", name)
+    if m:
+        return (0, int(m.group(1)), name)
+    m = re.search(r"p?(\d{1,5})\s*-\s*p?(\d{1,5})", name, flags=re.IGNORECASE)
+    if m:
+        return (1, int(m.group(1)), name)
+    return (9, natural_key(name), name)
+
+
+def manifest_order(project: Path) -> dict[str, int]:
+    rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+    order = {}
+    for i, r in enumerate(rows):
+        aliases = upload_manifest_aliases(r)
+        for alias in aliases:
+            if alias:
+                order[alias] = i
+    return order
+
+
+def strip_uuid_suffix(name: str) -> str:
+    # MinerU/client returns sometimes append UUID-like suffixes after the original upload filename.
+    return re.sub(r"[-_][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", "", name)
+
+
+def strip_task_suffix(name: str) -> str:
+    # MinerU web returns often append very long numeric task IDs.
+    return re.sub(r"[_-]\d{10,}$", "", name)
+
+
+def name_aliases(name: str) -> set[str]:
+    raw = str(name or "")
+    base = Path(raw).name
+    stem = Path(base).stem if Path(base).suffix else base
+    candidates = {raw, base, stem, strip_uuid_suffix(base), strip_uuid_suffix(stem), strip_task_suffix(base), strip_task_suffix(stem)}
+    out: set[str] = set()
+    for c in candidates:
+        if not c:
+            continue
+        out.add(sanitize_name(c))
+        out.add(shorten_name(c))
+        # If the name contains .pdf inside a returned folder name, strip everything after .pdf.
+        m = re.search(r"(.+?\.pdf)", c, flags=re.IGNORECASE)
+        if m:
+            out.add(sanitize_name(m.group(1)))
+            out.add(shorten_name(m.group(1)))
+            out.add(sanitize_name(Path(m.group(1)).stem))
+            out.add(shorten_name(Path(m.group(1)).stem))
+    return {x for x in out if x}
+
+
+def upload_manifest_aliases(row: dict) -> set[str]:
+    aliases: set[str] = set()
+    for key in ["expected_pdf_name", "chunk_id", "unit_id", "title", "normalized_path", "return_path"]:
+        value = row.get(key, "")
+        if value:
+            aliases |= name_aliases(value)
+    # Also index by upload prefix if present.
+    ui = str(row.get("upload_index", "")).strip()
+    if ui:
+        try:
+            aliases.add(f"{int(float(ui)):03d}")
+        except Exception:
+            aliases.add(ui)
+    return aliases
+
+
+def extract_upload_index(text: str) -> int | None:
+    s = sanitize_name(text)
+    # Canonical upload names use 001__unit__quality, but web wrappers often
+    # carry simplified variants such as 012_ch09_p0266-p0283_moderate.
+    m = re.match(r"^(\d{1,6})(?:__|_)(?=[A-Za-z0-9])", s)
+    if m:
+        try:
+            return int(m.group(1))
+        except Exception:
+            return None
+    return None
+
+
+def extract_page_range(text: str) -> tuple[int, int] | None:
+    s = sanitize_name(text)
+    # Common generated form: p0426-p0465, also accept 426-465.
+    patterns = [
+        r"p(\d{1,6})[-_]p(\d{1,6})",
+        r"pdf[_-]?pages?[_-]?(\d{1,6})[-_](\d{1,6})",
+        r"(^|[^0-9])(\d{1,6})[-_](\d{1,6})([^0-9]|$)",
+    ]
+    for pat in patterns:
+        m = re.search(pat, s, flags=re.IGNORECASE)
+        if not m:
+            continue
+        nums = [g for g in m.groups() if g and re.fullmatch(r"\d{1,6}", g)]
+        if len(nums) >= 2:
+            a, b = int(nums[0]), int(nums[1])
+            if a <= b:
+                return a, b
+    return None
+
+
+def best_upload_manifest_match(project: Path, chunk_name: str, md_path: Path) -> tuple[int | None, int, str]:
+    """Return (manifest_index, score, reason)."""
+    rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+    if not rows:
+        return None, 0, "no_upload_manifest"
+    text = " ".join([chunk_name, md_path.name, str(md_path.parent.name)])
+    aliases = name_aliases(chunk_name) | name_aliases(md_path.name) | name_aliases(md_path.parent.name)
+    page_range = extract_page_range(text)
+    upload_index = extract_upload_index(text)
+    best: tuple[int | None, int, str] = (None, 0, "no_match")
+    for i, row in enumerate(rows):
+        score = 0
+        reasons = []
+        row_aliases = upload_manifest_aliases(row)
+        if aliases & row_aliases:
+            score += 400
+            reasons.append("alias")
+        ui = str(row.get("upload_index", "")).strip()
+        try:
+            row_ui = int(float(ui)) if ui else None
+        except Exception:
+            row_ui = None
+        if upload_index is not None and row_ui is not None and upload_index == row_ui:
+            score += 500
+            reasons.append("upload_index")
+        try:
+            a, b = int(float(row.get("pdf_start", ""))), int(float(row.get("pdf_end", "")))
+        except Exception:
+            a = b = -1
+        if page_range is not None and a == page_range[0] and b == page_range[1]:
+            score += 350
+            reasons.append("page_range_exact")
+        elif page_range is not None and a == page_range[0]:
+            score += 160
+            reasons.append("page_start")
+        # Prefix matching catches shortened normalized names.
+        expected = sanitize_name(row.get("expected_pdf_name", ""))
+        if expected and any(expected.startswith(alias[:20]) or alias.startswith(expected[:20]) for alias in aliases if len(alias) >= 20):
+            score += 120
+            reasons.append("prefix")
+        if score > best[1]:
+            best = (i, score, "+".join(reasons) if reasons else "score")
+    return best
+
+
+def strip_known_return_wrappers(name: str) -> str:
+    """Strip MinerU/web/client wrappers while preserving our upload name.
+
+    These wrappers are not identity; they are transport noise around the upload
+    name created by make-upload-queue / make-page-upload-queue.
+    """
+    raw = Path(str(name or "")).name
+    stem = Path(raw).stem if Path(raw).suffix else raw
+    candidates = [raw, stem, strip_uuid_suffix(raw), strip_uuid_suffix(stem), strip_task_suffix(raw), strip_task_suffix(stem)]
+    out: list[str] = []
+    for c in candidates:
+        if not c:
+            continue
+        x = c
+        # Client folder form: 001__pages_p0001-p0200__pristine.pdf-<uuid>
+        m = re.search(r"(.+?)\.pdf(?:[-_].*)?$", x, flags=re.IGNORECASE)
+        if m:
+            x = m.group(1)
+        for prefix in ["web_MinerU_markdown_", "MinerU_markdown_", "web_mineru_markdown_", "mineru_markdown_"]:
+            if x.startswith(prefix):
+                x = x[len(prefix):]
+                break
+        # Batch export: MinerU_Batch_Export_0002_004_pages_p0301-p0400_pristine
+        m = re.match(r"MinerU_Batch_Export_\d{3,6}[_-](.+)$", x, flags=re.IGNORECASE)
+        if m:
+            x = m.group(1)
+        x = strip_task_suffix(strip_uuid_suffix(x))
+        if x:
+            out.append(x)
+    # Prefer longer/more informative strings first while preserving order.
+    seen = set()
+    cleaned = []
+    for x in sorted(out, key=len, reverse=True):
+        if x not in seen:
+            cleaned.append(x)
+            seen.add(x)
+    return cleaned[0] if cleaned else stem
+
+
+def upload_name_dialect_aliases(name: str) -> set[str]:
+    """Generate upload-name dialect aliases seen in web/client returns."""
+    s = sanitize_name(name)
+    out = {s}
+    # Single-underscore return style -> canonical double-underscore style.
+    # 012_ch09_p0266-p0283_moderate -> 012__ch09_p0266-p0283__moderate
+    m = re.match(r"^(\d{1,6})_([A-Za-z][A-Za-z0-9._=-]*?_p\d{1,6}[-_]p?\d{1,6})_(noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
+    if m:
+        out.add(f"{int(m.group(1)):03d}__{m.group(2)}__{m.group(3).lower()}")
+    # 004_pages_p0301-p0400_pristine -> 004__pages_p0301-p0400__pristine
+    m = re.match(r"^(\d{1,6})_(pages?_p\d{1,6}[-_]p?\d{1,6})_(noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
+    if m:
+        out.add(f"{int(m.group(1)):03d}__{m.group(2)}__{m.group(3).lower()}")
+    # Canonical style -> simplified style, for matching web names.
+    m = re.match(r"^(\d{1,6})__(.+?)__(noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
+    if m:
+        out.add(f"{int(m.group(1)):03d}_{m.group(2)}_{m.group(3).lower()}")
+    return {x for x in out if x}
+
+
+def return_identity_candidate_names(*names: str) -> set[str]:
+    candidates: set[str] = set()
+    for name in names:
+        if not name:
+            continue
+        raw = Path(str(name)).name
+        stripped = strip_known_return_wrappers(raw)
+        for x in [raw, Path(raw).stem, stripped, Path(stripped).stem if Path(stripped).suffix else stripped]:
+            if not x:
+                continue
+            candidates.add(x)
+            candidates |= name_aliases(x)
+            for y in upload_name_dialect_aliases(x):
+                candidates.add(y)
+                candidates |= name_aliases(y)
+    return {sanitize_name(x) for x in candidates if x}
+
+
+def extract_quality_from_text(text: str) -> str:
+    m = re.search(r"(?:^|[_-])(noisy|moderate|pristine)(?:$|[_-])", sanitize_name(text), flags=re.IGNORECASE)
+    return m.group(1).lower() if m else ""
+
+
+def fallback_unit_id_from_upload_name(name: str) -> str:
+    s = sanitize_name(strip_known_return_wrappers(name))
+    m = re.match(r"^\d{1,6}__(.+?)__(?:noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
+    if m:
+        return m.group(1)
+    m = re.match(r"^\d{1,6}_(.+?)_(?:noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
+    if m:
+        return m.group(1)
+    return s
+
+
+def best_upload_manifest_match_from_names(project: Path, names: list[str]) -> tuple[int | None, int, str, set[str]]:
+    rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+    candidates = return_identity_candidate_names(*names)
+    text = " ".join(sorted(candidates))
+    page_range = extract_page_range(text)
+    upload_index = extract_upload_index(text)
+    quality = extract_quality_from_text(text)
+    best: tuple[int | None, int, str, set[str]] = (None, 0, "no_match", candidates)
+    for i, row in enumerate(rows):
+        score = 0
+        reasons = []
+        row_aliases = upload_manifest_aliases(row)
+        if candidates & row_aliases:
+            score += 700
+            reasons.append("alias")
+        ui = str(row.get("upload_index", "")).strip()
+        try:
+            row_ui = int(float(ui)) if ui else None
+        except Exception:
+            row_ui = None
+        if upload_index is not None and row_ui is not None and upload_index == row_ui:
+            score += 500
+            reasons.append("upload_index")
+        try:
+            a, b = int(float(row.get("pdf_start", ""))), int(float(row.get("pdf_end", "")))
+        except Exception:
+            a = b = -1
+        if page_range is not None and a == page_range[0] and b == page_range[1]:
+            score += 450
+            reasons.append("page_range_exact")
+        elif page_range is not None and a == page_range[0]:
+            score += 150
+            reasons.append("page_start")
+        row_quality = str(row.get("quality", "")).strip().lower()
+        if quality and row_quality and quality == row_quality:
+            score += 80
+            reasons.append("quality")
+        unit_id = sanitize_name(row.get("unit_id", ""))
+        if unit_id and any(unit_id in c for c in candidates):
+            score += 200
+            reasons.append("unit_id")
+        if score > best[1]:
+            best = (i, score, "+".join(reasons) if reasons else "score", candidates)
+    return best
+
+
+def return_identity_manifest_path(project: Path) -> Path:
+    return project / "01_plan" / "return_identity_manifest.csv"
+
+
+def return_identity_report_path(project: Path) -> Path:
+    return project / "07_reports" / "return_identity_resolution.csv"
+
+
+def read_return_identity_rows(project: Path) -> list[dict]:
+    return read_csv(return_identity_manifest_path(project))
+
+
+def write_return_identity_rows(project: Path, rows: list[dict]) -> None:
+    write_csv(return_identity_manifest_path(project), rows, RETURN_IDENTITY_FIELDS)
+    report_rows = []
+    for r in rows:
+        report_rows.append({
+            "source_path": r.get("source_path", ""),
+            "candidate_names": r.get("notes", ""),
+            "chosen_upload_name": r.get("upload_name", ""),
+            "matched_upload_manifest_row": r.get("match_method", ""),
+            "upload_index": r.get("upload_index", ""),
+            "unit_id": r.get("unit_id", ""),
+            "page_start": r.get("page_start", ""),
+            "page_end": r.get("page_end", ""),
+            "quality": r.get("quality", ""),
+            "confidence": r.get("confidence", ""),
+            "status": r.get("status", ""),
+        })
+    write_csv(return_identity_report_path(project), report_rows, RETURN_IDENTITY_RESOLUTION_FIELDS)
+
+
+def upsert_return_identity_rows(project: Path, new_rows: list[dict]) -> None:
+    rows = read_return_identity_rows(project)
+    def key(r: dict) -> tuple[str, str, str]:
+        return (str(r.get("source_path", "")), str(r.get("inner_name", "")), str(r.get("return_kind", "")))
+    by_key = {key(r): r for r in rows}
+    for r in new_rows:
+        fixed = {field: r.get(field, "") for field in RETURN_IDENTITY_FIELDS}
+        k = key(fixed)
+        if k in by_key:
+            old = by_key[k]
+            old.update({field: value for field, value in fixed.items() if value not in {"", None}})
+            old["status"] = fixed.get("status") or old.get("status", "")
+        else:
+            rows.append(fixed)
+            by_key[k] = fixed
+    write_return_identity_rows(project, rows)
+
+
+
+def to_int_or_none(value) -> int | None:
+    try:
+        s = str(value).strip()
+        if not s:
+            return None
+        return int(float(s))
+    except Exception:
+        return None
+
+
+def normalized_quality(value: str) -> str:
+    return str(value or "").strip().lower()
+
+
+def upload_row_primary_name(row: dict) -> str:
+    return sanitize_name(row.get("chunk_id", "") or row.get("expected_pdf_name", "") or row.get("unit_id", ""))
+
+
+def upload_row_page_range(row: dict) -> tuple[int, int] | None:
+    a = to_int_or_none(row.get("pdf_start", ""))
+    b = to_int_or_none(row.get("pdf_end", ""))
+    if a is None or b is None or a > b:
+        return None
+    return a, b
+
+
+def identity_row_page_range(row: dict) -> tuple[int, int] | None:
+    a = to_int_or_none(row.get("page_start", ""))
+    b = to_int_or_none(row.get("page_end", ""))
+    if a is None or b is None or a > b:
+        return None
+    return a, b
+
+
+def upload_row_candidate_names(row: dict) -> list[str]:
+    return [
+        str(row.get("chunk_id", "")),
+        str(row.get("expected_pdf_name", "")),
+        str(row.get("unit_id", "")),
+        str(row.get("title", "")),
+        upload_row_primary_name(row),
+    ]
+
+
+def identity_row_candidate_names(row: dict) -> list[str]:
+    return [
+        str(row.get("upload_name", "")),
+        str(row.get("return_name", "")),
+        str(row.get("return_container", "")),
+        str(row.get("inner_name", "")),
+        str(row.get("source_path", "")),
+        str(row.get("working_name", "")),
+        str(row.get("normalized_name", "")),
+        str(row.get("return_id", "")),
+    ]
+
+
+def score_identity_against_upload(identity_row: dict, upload_row: dict) -> tuple[int, str]:
+    aliases = return_identity_candidate_names(*identity_row_candidate_names(identity_row))
+    upload_aliases = return_identity_candidate_names(*upload_row_candidate_names(upload_row))
+    score = 0
+    reasons: list[str] = []
+    if aliases & upload_aliases:
+        score += 800
+        reasons.append("alias")
+    rid_ui = to_int_or_none(identity_row.get("upload_index", ""))
+    up_ui = to_int_or_none(upload_row.get("upload_index", ""))
+    if rid_ui is not None and up_ui is not None and rid_ui == up_ui:
+        score += 500
+        reasons.append("upload_index")
+    rid_range = identity_row_page_range(identity_row)
+    up_range = upload_row_page_range(upload_row)
+    if rid_range is not None and up_range is not None:
+        if rid_range == up_range:
+            score += 450
+            reasons.append("page_range_exact")
+        elif rid_range[0] == up_range[0]:
+            score += 150
+            reasons.append("page_start")
+    rid_quality = normalized_quality(identity_row.get("quality", ""))
+    up_quality = normalized_quality(upload_row.get("quality", ""))
+    if rid_quality and up_quality and rid_quality == up_quality:
+        score += 80
+        reasons.append("quality")
+    rid_unit = sanitize_name(identity_row.get("unit_id", "")).lower()
+    up_unit = sanitize_name(upload_row.get("unit_id", "")).lower()
+    if rid_unit and up_unit and (rid_unit == up_unit or rid_unit in up_unit or up_unit in rid_unit):
+        score += 120
+        reasons.append("unit_id")
+    return score, "+".join(reasons) if reasons else "no_match"
+
+
+def resolve_project_path(project: Path, value: str) -> Path | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    if not p.is_absolute():
+        p = project / p
+    return p
+
+
+def markdown_chunk_dir_from_path(path: Path) -> Path | None:
+    if path.is_dir():
+        md = path / f"{path.name}.md"
+        if md.exists() or any(path.glob("*.md")):
+            return path
+    if path.is_file() and path.suffix.lower() == ".md":
+        return path.parent
+    return None
+
+
+def normalized_chunk_dir_exists(project: Path, candidate: str | Path) -> Path | None:
+    norm = project / "04_normalized_mineru"
+    if not norm.exists():
+        return None
+    values = []
+    if isinstance(candidate, Path):
+        values.extend([candidate, Path(candidate.name)])
+    else:
+        raw = str(candidate or "").strip()
+        if raw:
+            values.extend([Path(raw), Path(sanitize_name(raw))])
+            stripped = strip_known_return_wrappers(raw)
+            if stripped:
+                values.extend([Path(stripped), Path(sanitize_name(stripped))])
+    for value in values:
+        if str(value) in {"", "."}:
+            continue
+        paths: list[Path] = []
+        if value.is_absolute():
+            paths.append(value)
+        else:
+            paths.append(project / value)
+            paths.append(norm / value.name)
+        for p in paths:
+            chunk_dir = markdown_chunk_dir_from_path(p)
+            if chunk_dir is not None and path_is_inside(chunk_dir, norm):
+                return chunk_dir
+    return None
+
+
+def return_source_path_exists(project: Path, candidate: str | Path) -> Path | None:
+    if isinstance(candidate, Path):
+        paths = [candidate]
+    else:
+        p = resolve_project_path(project, str(candidate or ""))
+        paths = [p] if p is not None else []
+    for p in paths:
+        if p.exists():
+            return p
+    return None
+
+
+class IdentityAuthority:
+    """Project-local resolver that treats return_identity_manifest.csv as semantic authority."""
+
+    def __init__(self, project: Path):
+        self.project = project
+        self.upload_rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+        self.identity_rows = read_return_identity_rows(project)
+
+    def rows_for_upload(self, upload_row: dict, min_score: int = 200) -> list[tuple[dict, int, str]]:
+        matches: list[tuple[dict, int, str]] = []
+        for row in self.identity_rows:
+            score, reason = score_identity_against_upload(row, upload_row)
+            if score >= min_score:
+                matches.append((row, score, reason))
+        matches.sort(key=lambda item: (-item[1], natural_key(str(item[0].get("normalized_name") or item[0].get("source_path") or ""))))
+        return matches
+
+    def best_upload_row_for_identity(self, identity_row: dict, min_score: int = 200) -> tuple[int | None, dict | None, int, str]:
+        best_idx: int | None = None
+        best_row: dict | None = None
+        best_score = 0
+        best_reason = "no_match"
+        for i, row in enumerate(self.upload_rows):
+            score, reason = score_identity_against_upload(identity_row, row)
+            if score > best_score:
+                best_idx, best_row, best_score, best_reason = i, row, score, reason
+        if best_idx is None or best_score < min_score:
+            return None, None, best_score, best_reason
+        return best_idx, best_row, best_score, best_reason
+
+    def normalized_dir_for_identity_row(self, identity_row: dict) -> Path | None:
+        candidates: list[str | Path] = []
+        for key in ["normalized_name", "working_name", "upload_name", "return_id"]:
+            value = str(identity_row.get(key, "")).strip()
+            if value:
+                candidates.append(value)
+        source = resolve_project_path(self.project, str(identity_row.get("source_path", "")))
+        if source is not None:
+            candidates.append(source)
+            candidates.append(source.parent)
+        for candidate in candidates:
+            found = normalized_chunk_dir_exists(self.project, candidate)
+            if found is not None:
+                return found
+        return None
+
+    def normalized_for_upload(self, upload_row: dict) -> tuple[str, str, dict | None, int, str]:
+        for row, score, reason in self.rows_for_upload(upload_row):
+            found = self.normalized_dir_for_identity_row(row)
+            if found is not None:
+                return "found", rel_to_project(self.project, found), row, score, reason
+
+        norm = self.project / "04_normalized_mineru"
+        if norm.exists():
+            aliases = return_identity_candidate_names(*upload_row_candidate_names(upload_row))
+            scored: list[tuple[int, Path, str]] = []
+            for chunk_name, chunk_dir, md_path in find_chunk_markdowns(norm):
+                chunk_aliases = return_identity_candidate_names(chunk_name, md_path.name, chunk_dir.name)
+                score = 0
+                reasons: list[str] = []
+                if aliases & chunk_aliases:
+                    score += 700
+                    reasons.append("alias")
+                pr = upload_row_page_range(upload_row)
+                cr = extract_page_range(" ".join(chunk_aliases))
+                if pr is not None and cr is not None:
+                    if pr == cr:
+                        score += 350
+                        reasons.append("page_range")
+                    elif pr[0] == cr[0]:
+                        score += 120
+                        reasons.append("page_start")
+                ui = to_int_or_none(upload_row.get("upload_index", ""))
+                cui = extract_upload_index(" ".join(chunk_aliases))
+                if ui is not None and cui is not None and ui == cui:
+                    score += 300
+                    reasons.append("upload_index")
+                if score > 0:
+                    scored.append((score, chunk_dir, "+".join(reasons) if reasons else "score"))
+            if scored:
+                scored.sort(key=lambda item: (-item[0], natural_key(str(item[1]))))
+                top_score = scored[0][0]
+                top = [item for item in scored if item[0] == top_score]
+                if len(top) > 1:
+                    return "ambiguous", "; ".join(rel_to_project(self.project, item[1]) for item in top[:5]), None, top_score, "normalized_scan_ambiguous"
+                return "found", rel_to_project(self.project, scored[0][1]), None, scored[0][0], "normalized_scan:" + scored[0][2]
+        return "missing", "", None, 0, "no_match"
+
+    def return_for_upload(self, upload_row: dict) -> tuple[str, str, dict | None, int, str]:
+        found_paths: list[tuple[int, Path, dict, str]] = []
+        for row, score, reason in self.rows_for_upload(upload_row):
+            source = return_source_path_exists(self.project, row.get("source_path", ""))
+            if source is not None and not path_is_inside(source, self.project / "04_normalized_mineru"):
+                found_paths.append((score, source, row, reason))
+        if found_paths:
+            found_paths.sort(key=lambda item: (-item[0], natural_key(str(item[1]))))
+            top_score = found_paths[0][0]
+            top = [item for item in found_paths if item[0] == top_score]
+            if len(top) > 1:
+                return "ambiguous", "; ".join(rel_to_project(self.project, item[1]) for item in top[:5]), top[0][2], top_score, "return_identity_ambiguous"
+            score, path, row, reason = found_paths[0]
+            return "found", rel_to_project(self.project, path), row, score, "return_identity:" + reason
+        return "missing", "", None, 0, "no_identity_return_path"
+
+    def best_identity_for_chunk(self, chunk_name: str, md_path: Path, min_score: int = 200) -> tuple[dict | None, int, str]:
+        aliases = return_identity_candidate_names(chunk_name, md_path.name, md_path.parent.name, rel_to_project(self.project, md_path))
+        page_range = extract_page_range(" ".join(sorted(aliases)))
+        upload_index = extract_upload_index(" ".join(sorted(aliases)))
+        best_row: dict | None = None
+        best_score = 0
+        best_reason = "no_match"
+        for row in self.identity_rows:
+            row_aliases = return_identity_candidate_names(*identity_row_candidate_names(row))
+            score = 0
+            reasons: list[str] = []
+            if aliases & row_aliases:
+                score += 800
+                reasons.append("alias")
+            row_range = identity_row_page_range(row)
+            if page_range is not None and row_range is not None:
+                if page_range == row_range:
+                    score += 300
+                    reasons.append("page_range")
+                elif page_range[0] == row_range[0]:
+                    score += 120
+                    reasons.append("page_start")
+            row_ui = to_int_or_none(row.get("upload_index", ""))
+            if upload_index is not None and row_ui is not None and upload_index == row_ui:
+                score += 300
+                reasons.append("upload_index")
+            found = self.normalized_dir_for_identity_row(row)
+            if found is not None and found == md_path.parent:
+                score += 250
+                reasons.append("normalized_path")
+            if score > best_score:
+                best_row, best_score, best_reason = row, score, "+".join(reasons) if reasons else "score"
+        if best_row is None or best_score < min_score:
+            return None, best_score, best_reason
+        return best_row, best_score, best_reason
+
+    def normalized_for_return_source(self, source: Path) -> Path | None:
+        names = [source.name, source.stem if source.is_file() else source.name, strip_known_return_wrappers(source.name)]
+        idx, score, _reason, _candidates = best_upload_manifest_match_from_names(self.project, names)
+        if idx is not None and score >= 200 and 0 <= idx < len(self.upload_rows):
+            status, path, _row, _score, _reason = self.normalized_for_upload(self.upload_rows[idx])
+            if status == "found":
+                found = resolve_project_path(self.project, path)
+                if found is not None and found.exists():
+                    return found
+
+        source_aliases = return_identity_candidate_names(*names)
+        scored: list[tuple[int, Path]] = []
+        for row in self.identity_rows:
+            row_aliases = return_identity_candidate_names(*identity_row_candidate_names(row))
+            score = 0
+            if source_aliases & row_aliases:
+                score += 800
+            source_range = extract_page_range(" ".join(sorted(source_aliases)))
+            row_range = identity_row_page_range(row)
+            if source_range is not None and row_range is not None and source_range == row_range:
+                score += 300
+            source_ui = extract_upload_index(" ".join(sorted(source_aliases)))
+            row_ui = to_int_or_none(row.get("upload_index", ""))
+            if source_ui is not None and row_ui is not None and source_ui == row_ui:
+                score += 300
+            if score <= 0:
+                continue
+            found = self.normalized_dir_for_identity_row(row)
+            if found is not None:
+                scored.append((score, found))
+        if scored:
+            scored.sort(key=lambda item: (-item[0], natural_key(str(item[1]))))
+            return scored[0][1]
+
+        fallback = normalized_chunk_dir_exists(self.project, possible_return_key(source))
+        if fallback is not None:
+            return fallback
+        return None
+
+
+def make_return_identity_row(
+    project: Path,
+    *,
+    candidate_names: list[str],
+    return_kind: str,
+    source_path: str,
+    return_name: str = "",
+    return_container: str = "",
+    inner_name: str = "",
+    working_name: str = "",
+    normalized_name: str = "",
+    status: str = "seen",
+    extra_notes: str = "",
+) -> dict:
+    idx, score, reason, candidates = best_upload_manifest_match_from_names(project, candidate_names)
+    upload_rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+    if idx is not None and 0 <= idx < len(upload_rows):
+        row = upload_rows[idx]
+        upload_name = row.get("chunk_id", "") or row.get("expected_pdf_name", "")
+        return {
+            "return_id": upload_name or working_name or return_name,
+            "upload_name": upload_name,
+            "return_name": return_name,
+            "return_container": return_container,
+            "return_kind": return_kind,
+            "inner_name": inner_name,
+            "source_path": source_path,
+            "working_name": working_name,
+            "normalized_name": normalized_name,
+            "upload_index": row.get("upload_index", ""),
+            "unit_id": row.get("unit_id", ""),
+            "page_start": row.get("pdf_start", ""),
+            "page_end": row.get("pdf_end", ""),
+            "quality": row.get("quality", ""),
+            "match_method": f"upload_manifest:{reason}",
+            "confidence": str(score),
+            "status": status,
+            "notes": "; ".join([x for x in [extra_notes, "candidates=" + "|".join(sorted(candidates)[:40])] if x]),
+        }
+
+    joined = " ".join(candidate_names)
+    candidate = strip_known_return_wrappers(candidate_names[0] if candidate_names else working_name or return_name)
+    page_range = extract_page_range(joined)
+    upload_index = extract_upload_index(joined)
+    quality = extract_quality_from_text(joined)
+    page_start, page_end = (page_range if page_range else ("", ""))
+    return {
+        "return_id": candidate or working_name or return_name,
+        "upload_name": candidate,
+        "return_name": return_name,
+        "return_container": return_container,
+        "return_kind": return_kind,
+        "inner_name": inner_name,
+        "source_path": source_path,
+        "working_name": working_name,
+        "normalized_name": normalized_name,
+        "upload_index": f"{upload_index:03d}" if isinstance(upload_index, int) else "",
+        "unit_id": fallback_unit_id_from_upload_name(candidate),
+        "page_start": page_start,
+        "page_end": page_end,
+        "quality": quality,
+        "match_method": "parsed_without_upload_manifest" if candidate else "unresolved",
+        "confidence": "120" if page_range else "20",
+        "status": status,
+        "notes": "; ".join([x for x in [extra_notes, "candidates=" + "|".join(sorted(candidates)[:40])] if x]),
+    }
+
+
+def record_return_identity_from_ingest_rows(project: Path, rows: list[dict]) -> None:
+    identity_rows = []
+    for r in rows:
+        source_path = str(r.get("source_path", ""))
+        dest_path = str(r.get("dest_path", ""))
+        kind = str(r.get("kind", ""))
+        if not source_path and not dest_path:
+            continue
+        outer = source_path.split("!", 1)[0] if "!" in source_path else source_path
+        inner = source_path.split("!", 1)[1] if "!" in source_path else ""
+        names = [Path(outer).name, Path(dest_path).name if dest_path else "", Path(dest_path).parent.name if dest_path else "", Path(inner).name if inner else ""]
+        working = Path(dest_path).name if dest_path else ""
+        identity_rows.append(make_return_identity_row(
+            project,
+            candidate_names=[n for n in names if n],
+            return_kind=kind,
+            source_path=source_path,
+            return_name=Path(outer).name if outer else source_path,
+            return_container=Path(outer).name if outer else "",
+            inner_name=Path(inner).name if inner else "",
+            working_name=working,
+            normalized_name="",
+            status=str(r.get("status", "seen")),
+            extra_notes=str(r.get("note", "")),
+        ))
+    if identity_rows:
+        upsert_return_identity_rows(project, identity_rows)
+
+
+def record_return_identity_from_normalized_web(project: Path, status_rows: list[dict]) -> None:
+    rows = []
+    for r in status_rows:
+        src = Path(str(r.get("source_file", "")))
+        out = Path(str(r.get("output_folder", ""))) if r.get("output_folder") else Path("")
+        names = [src.name, src.parent.name, out.name if str(out) else ""]
+        rows.append(make_return_identity_row(
+            project,
+            candidate_names=[n for n in names if n],
+            return_kind="web_normalized",
+            source_path=str(src),
+            return_name=src.name,
+            return_container=src.parent.name,
+            inner_name=src.name,
+            working_name=out.name if str(out) else str(r.get("clean_name", "")),
+            normalized_name=out.name if str(out) else "",
+            status=str(r.get("status", "normalized")),
+            extra_notes="from normalize-web",
+        ))
+    if rows:
+        upsert_return_identity_rows(project, rows)
+
+
+def record_return_identity_from_normalized_client(project: Path, status_rows: list[dict]) -> None:
+    rows = []
+    for r in status_rows:
+        src = Path(str(r.get("source_folder", "")))
+        out = Path(str(r.get("output_folder", ""))) if r.get("output_folder") else Path("")
+        names = [src.name, out.name if str(out) else ""]
+        rows.append(make_return_identity_row(
+            project,
+            candidate_names=[n for n in names if n],
+            return_kind="client_normalized",
+            source_path=str(src),
+            return_name=src.name,
+            return_container=src.name,
+            inner_name="full.md",
+            working_name=out.name if str(out) else str(r.get("clean_name", "")),
+            normalized_name=out.name if str(out) else "",
+            status=str(r.get("status", "normalized")),
+            extra_notes="from normalize-client",
+        ))
+    if rows:
+        upsert_return_identity_rows(project, rows)
+
+
+def best_return_identity_match(project: Path, chunk_name: str, md_path: Path) -> tuple[dict | None, int, str]:
+    authority = IdentityAuthority(project)
+    if not authority.identity_rows:
+        return None, 0, "no_return_identity_manifest"
+    return authority.best_identity_for_chunk(chunk_name, md_path)
+
+
+
+# -----------------------------------------------------------------------------
+# MinerU API + evidence preservation
+# -----------------------------------------------------------------------------
+
+MINERU_API_BASE_URL = "https://mineru.net"
+
+
+def mineru_data_id_from_upload_row(row: dict) -> str:
+    raw = str(row.get("chunk_id") or Path(str(row.get("expected_pdf_name", ""))).stem or row.get("upload_index") or "").strip()
+    raw = re.sub(r"\.pdf$", "", raw, flags=re.IGNORECASE)
+    data_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._-")
+    if not data_id:
+        data_id = f"upload_{str(row.get('upload_index') or '000').strip()}"
+    if len(data_id) > 128:
+        digest = hashlib.sha1(data_id.encode("utf-8", errors="ignore")).hexdigest()[:10]
+        data_id = data_id[:117].rstrip("._-") + "_" + digest
+    return data_id
+
+
+def mineru_api_jobs_path(project: Path) -> Path:
+    return project / "07_reports" / "mineru_api_jobs.csv"
+
+
+def mineru_api_results_path(project: Path) -> Path:
+    return project / "07_reports" / "mineru_api_results.csv"
+
+
+def mineru_api_fetch_report_path(project: Path) -> Path:
+    return project / "07_reports" / "mineru_api_fetch_report.csv"
+
+
+def mineru_api_root(project: Path) -> Path:
+    return project / "03_return_inbox" / "api"
+
+
+def looks_like_token_value(value: str) -> bool:
+    value = str(value or "").strip()
+    if len(value) < 40:
+        return False
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+        return False
+    return True
+
+
+def token_fingerprint(token: str) -> str:
+    return hashlib.sha256(str(token).encode("utf-8", errors="replace")).hexdigest()[:12]
+
+
+def mineru_token_usage_path(project: Path) -> Path:
+    return project / "07_reports" / "mineru_token_usage.csv"
+
+
+def mineru_token_status_path(project: Path) -> Path:
+    return project / "07_reports" / "mineru_token_status.csv"
+
+
+def require_mineru_token(args) -> str:
+    token_value = str(getattr(args, "token_value", "") or "").strip()
+    if token_value:
+        return token_value
+    token_file_value = str(getattr(args, "token_file", "") or "").strip()
+    if token_file_value:
+        token_file = Path(token_file_value).expanduser()
+        if token_file.exists():
+            return read_text_safely(token_file).strip()
+        raise SystemExit(f"MinerU token file not found: {token_file}")
+    env_name = str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN").strip()
+    token = os.environ.get(env_name, "").strip()
+    if not token:
+        if looks_like_token_value(env_name):
+            raise SystemExit(
+                "It looks like the token value was entered where an environment variable name was expected. "
+                "Use --token-value for a one-off CLI run, or set an environment variable named MINERU_API_TOKEN. "
+                "PowerShell current session example: $env:MINERU_API_TOKEN = 'paste_token_here'."
+            )
+        raise SystemExit(
+            f"MinerU API token not found in environment variable {env_name}. "
+            "Set it outside the project, then rerun. PowerShell current session example: "
+            "$env:MINERU_API_TOKEN = 'paste_token_here'. The token is never written to project files."
+        )
+    return token
+
+
+def mineru_token_source(args) -> str:
+    if str(getattr(args, "token_value", "") or "").strip():
+        return "token_value_runtime"
+    if str(getattr(args, "token_file", "") or "").strip():
+        return "token_file"
+    return "environment"
+
+
+def mineru_token_label(args, token: str) -> str:
+    explicit = str(getattr(args, "token_label", "") or "").strip()
+    if explicit:
+        return sanitize_name(explicit)
+    if mineru_token_source(args) == "environment":
+        return sanitize_name(str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN"))
+    return "token_" + token_fingerprint(token)[:8]
+
+
+def safe_int(value, default: int = 0) -> int:
+    try:
+        return int(float(str(value).strip()))
+    except Exception:
+        return default
+
+
+def estimate_pages_from_job_rows(job_rows: list[dict]) -> int:
+    return sum(safe_int(row.get("estimated_pages", row.get("page_count", 0)), 0) for row in job_rows)
+
+
+def write_token_usage_row(project: Path, args, token: str, job_rows: list[dict]) -> None:
+    submitted = [
+        row for row in job_rows
+        if str(row.get("submit_status", "")) != "dry_run" and str(row.get("upload_status", "")).startswith("uploaded")
+    ]
+    if not submitted:
+        return
+    token_hash = token_fingerprint(token)
+    token_label = mineru_token_label(args, token)
+    existing = read_csv(mineru_token_usage_path(project))
+    previous = sum(safe_int(row.get("submitted_pages", 0), 0) for row in existing if row.get("token_hash") == token_hash)
+    pages = estimate_pages_from_job_rows(submitted)
+    limit = safe_int(getattr(args, "token_page_limit", 1000), 1000)
+    used = previous + pages
+    remaining = max(0, limit - used)
+    expires_on = str(getattr(args, "token_expires_on", "") or "").strip()
+    row = {
+        "run_id": f"token_usage_{time.strftime('%Y%m%d_%H%M%S')}",
+        "token_label": token_label,
+        "token_hash": token_hash,
+        "token_source": mineru_token_source(args),
+        "token_env": str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN"),
+        "submitted_files": len(submitted),
+        "submitted_pages": pages,
+        "tracked_page_limit": limit,
+        "previously_tracked_pages": previous,
+        "estimated_pages_used_for_token": used,
+        "estimated_remaining_pages": remaining,
+        "expires_on": expires_on,
+        "created_at": current_timestamp(),
+        "notes": "Local estimate only. MinerU docs describe a 1000-page high-priority quota per account/day; check MinerU dashboard for authoritative remaining quota.",
+    }
+    write_csv(mineru_token_usage_path(project), existing + [row], MINERU_TOKEN_USAGE_FIELDS)
+    write_token_status(project)
+
+
+def write_token_status(project: Path) -> list[dict]:
+    usage = read_csv(mineru_token_usage_path(project))
+    grouped: dict[str, dict] = {}
+    for row in usage:
+        key = row.get("token_hash", "") or row.get("token_label", "")
+        if not key:
+            continue
+        item = grouped.setdefault(key, {
+            "token_label": row.get("token_label", ""),
+            "token_hash": row.get("token_hash", ""),
+            "tracked_page_limit": safe_int(row.get("tracked_page_limit", 1000), 1000),
+            "tracked_pages_used": 0,
+            "estimated_remaining_pages": "",
+            "expires_on": row.get("expires_on", ""),
+            "latest_created_at": "",
+            "notes": "Local estimate only; official MinerU dashboard/API management page is authoritative.",
+        })
+        item["tracked_pages_used"] = safe_int(item.get("tracked_pages_used", 0), 0) + safe_int(row.get("submitted_pages", 0), 0)
+        if row.get("created_at", "") >= item.get("latest_created_at", ""):
+            item["latest_created_at"] = row.get("created_at", "")
+            if row.get("expires_on"):
+                item["expires_on"] = row.get("expires_on", "")
+            item["tracked_page_limit"] = safe_int(row.get("tracked_page_limit", item["tracked_page_limit"]), item["tracked_page_limit"])
+    rows = []
+    for item in grouped.values():
+        limit = safe_int(item.get("tracked_page_limit", 1000), 1000)
+        used = safe_int(item.get("tracked_pages_used", 0), 0)
+        item["estimated_remaining_pages"] = max(0, limit - used)
+        rows.append(item)
+    rows.sort(key=lambda r: (r.get("token_label", ""), r.get("token_hash", "")))
+    write_csv(mineru_token_status_path(project), rows, MINERU_TOKEN_STATUS_FIELDS)
+    return rows
+
+
+def command_mineru_api_token_status(args) -> None:
+    project = project_path_from_args(args)
+    rows = write_token_status(project)
+    print(f"Token status rows: {len(rows)}")
+    print(f"Status: {mineru_token_status_path(project)}")
+    for row in rows:
+        print(f"- {row.get('token_label')}: used {row.get('tracked_pages_used')}/{row.get('tracked_page_limit')}, estimated remaining {row.get('estimated_remaining_pages')}")
+
+
+def mineru_api_headers(token: str, content_type: str = "application/json") -> dict[str, str]:
+    headers = {"Authorization": f"Bearer {token}", "Accept": "*/*"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    return headers
+
+
+def http_json_request(method: str, url: str, token: str, payload: dict | None = None, timeout: int = 90) -> tuple[int, dict]:
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req = Request(url, data=data, headers=mineru_api_headers(token), method=method.upper())
+    try:
+        with urlopen(req, timeout=timeout) as response:
+            body = response.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(body) if body.strip() else {}
+            except Exception:
+                parsed = {"raw_body": body}
+            return int(getattr(response, "status", 200)), parsed
+    except Exception as e:
+        status = int(getattr(e, "code", 0) or 0)
+        body = ""
+        try:
+            body = e.read().decode("utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        try:
+            parsed = json.loads(body) if body.strip() else {}
+        except Exception:
+            parsed = {"raw_body": body}
+        parsed.setdefault("error", repr(e))
+        return status, parsed
+
+
+def http_put_file(upload_url: str, file_path: Path, timeout: int = 900) -> tuple[int, str]:
+    try:
+        import requests  # type: ignore
+        with file_path.open("rb") as f:
+            response = requests.put(upload_url, data=f, timeout=timeout)
+        return int(response.status_code), response.text[:500]
+    except ImportError:
+        try:
+            data = file_path.read_bytes()
+            req = Request(upload_url, data=data, method="PUT", headers={})
+            with urlopen(req, timeout=timeout) as response:
+                body = response.read().decode("utf-8", errors="replace")
+                return int(getattr(response, "status", 200)), body[:500]
+        except Exception as e:
+            return int(getattr(e, "code", 0) or 0), repr(e)
+    except Exception as e:
+        return int(getattr(e, "response", None).status_code) if getattr(e, "response", None) is not None else 0, repr(e)
+
+
+def upload_pdf_path_for_manifest_row(project: Path, row: dict) -> Path | None:
+    expected = str(row.get("expected_pdf_name") or "").strip()
+    batch_id = str(row.get("batch_id") or "").strip()
+    if expected:
+        direct = project / "02_upload_queue" / batch_id / expected if batch_id else project / "02_upload_queue" / expected
+        if direct.exists():
+            return direct
+        matches = list((project / "02_upload_queue").rglob(expected))
+        if matches:
+            return sorted(matches, key=lambda p: natural_key(str(p)))[0]
+    chunk_id = str(row.get("chunk_id") or "").strip()
+    if chunk_id:
+        matches = list((project / "02_upload_queue").rglob(chunk_id + ".pdf"))
+        if matches:
+            return sorted(matches, key=lambda p: natural_key(str(p)))[0]
+    return None
+
+
+def bool_payload_value(value: str) -> bool | None:
+    text = str(value or "").strip().lower()
+    if text in {"", "auto", "none"}:
+        return None
+    return text in YES_VALUES
+
+
+def mineru_api_payload_from_args(args, files: list[dict]) -> dict:
+    payload: dict = {"files": files, "model_version": getattr(args, "model_version", "vlm")}
+    for key in ["language"]:
+        value = str(getattr(args, key, "") or "").strip()
+        if value:
+            payload[key] = value
+    for arg_name, payload_name in [("is_ocr", "is_ocr"), ("enable_formula", "enable_formula"), ("enable_table", "enable_table")]:
+        value = bool_payload_value(getattr(args, arg_name, ""))
+        if value is not None:
+            payload[payload_name] = value
+    extra_formats = str(getattr(args, "extra_formats", "") or "").strip()
+    if extra_formats:
+        payload["extra_formats"] = [x.strip() for x in re.split(r"[,;]", extra_formats) if x.strip()]
+    return payload
+
+
+def selected_upload_rows_for_mineru_api(project: Path, args) -> list[tuple[int, dict, Path, str]]:
+    rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+    if not rows:
+        raise SystemExit("No upload_manifest.csv found. Create the upload queue first.")
+    selected: list[tuple[int, dict, Path, str]] = []
+    only_missing = bool(getattr(args, "only_missing", False))
+    limit = int(getattr(args, "limit", 0) or 0)
+    start_index = str(getattr(args, "start_index", "") or "").strip()
+    end_index = str(getattr(args, "end_index", "") or "").strip()
+
+    def in_range(row: dict) -> bool:
+        if not start_index and not end_index:
+            return True
+        try:
+            value = int(str(row.get("upload_index") or "0"))
+            start = int(start_index) if start_index else value
+            end = int(end_index) if end_index else value
+            return start <= value <= end
+        except Exception:
+            return True
+
+    for idx, row in enumerate(rows):
+        if not in_range(row):
+            continue
+        if only_missing:
+            state = str(row.get("api_state") or row.get("process_status") or "").lower()
+            if state in {"done", "normalized", "api_fetched"} or row.get("normalized_path"):
+                continue
+        pdf_path = upload_pdf_path_for_manifest_row(project, row)
+        if pdf_path is None:
+            continue
+        selected.append((idx, row, pdf_path, mineru_data_id_from_upload_row(row)))
+        if limit and len(selected) >= limit:
+            break
+    if not selected:
+        raise SystemExit("No upload queue PDFs selected/found for MinerU API submission.")
+    return selected
+
+
+def update_upload_manifest_api_state(project: Path, updates_by_data_id: dict[str, dict]) -> None:
+    path = project / "01_plan" / "upload_manifest.csv"
+    rows = read_csv(path)
+    if not rows:
+        return
+    for row in rows:
+        data_id = mineru_data_id_from_upload_row(row)
+        update = updates_by_data_id.get(data_id)
+        if not update:
+            continue
+        for key, value in update.items():
+            row[key] = value
+    preferred = ["upload_index", "batch_id", "chunk_id", "unit_id", "title", "pdf_start", "pdf_end", "page_count", "quality", "expected_pdf_name", "process_status", "upload_method", "api_task_id", "api_state", "api_error", "return_path", "normalized_path", "api_batch_id", "api_full_zip_url"]
+    write_csv_preserve_fields(path, rows, preferred)
+
+
+def command_mineru_api_submit(args) -> None:
+    project = project_path_from_args(args)
+    selected = selected_upload_rows_for_mineru_api(project, args)
+    max_files = max(1, min(50, int(getattr(args, "max_files", 50) or 50)))
+    token = "" if bool(getattr(args, "dry_run", False)) else require_mineru_token(args)
+    token_label = mineru_token_label(args, token) if token else str(getattr(args, "token_label", "") or getattr(args, "token_env", "MINERU_API_TOKEN"))
+    token_hash = token_fingerprint(token) if token else ""
+    existing_jobs = read_csv(mineru_api_jobs_path(project))
+    job_rows: list[dict] = []
+    updates: dict[str, dict] = {}
+
+    for batch_no, start in enumerate(range(0, len(selected), max_files), start=1):
+        group = selected[start:start + max_files]
+        local_batch_id = f"api_submit_{time.strftime('%Y%m%d_%H%M%S')}_{batch_no:03d}"
+        files = []
+        file_paths: list[Path] = []
+        for _idx, row, pdf_path, data_id in group:
+            files.append({"name": str(row.get("expected_pdf_name") or pdf_path.name), "data_id": data_id})
+            file_paths.append(pdf_path)
+        payload = mineru_api_payload_from_args(args, files)
+        request_path = mineru_api_root(project) / local_batch_id / "api_batch_request.json"
+        response_path = mineru_api_root(project) / local_batch_id / "api_batch_response.json"
+        write_json_safely(request_path, payload)
+
+        api_batch_id = ""
+        response_json: dict = {}
+        http_status = ""
+        trace_id = ""
+        notes = ""
+        submit_status = "dry_run" if bool(getattr(args, "dry_run", False)) else "pending"
+        file_urls: list[str] = []
+
+        if bool(getattr(args, "dry_run", False)):
+            response_json = {"dry_run": True, "data": {"batch_id": "", "file_urls": []}}
+            write_json_safely(response_path, response_json)
+        else:
+            url = f"{MINERU_API_BASE_URL}/api/v4/file-urls/batch"
+            status, response_json = http_json_request("POST", url, token, payload, timeout=int(getattr(args, "timeout", 90) or 90))
+            http_status = str(status)
+            write_json_safely(response_path, response_json)
+            trace_id = str(response_json.get("trace_id", ""))
+            if status == 200 and response_json.get("code") == 0:
+                data = response_json.get("data") or {}
+                api_batch_id = str(data.get("batch_id") or "")
+                file_urls = list(data.get("file_urls") or [])
+                submit_status = "submitted"
+            else:
+                submit_status = "submit_failed"
+                notes = str(response_json.get("msg") or response_json.get("error") or response_json)[:500]
+
+        for item_no, (_idx, row, pdf_path, data_id) in enumerate(group, start=1):
+            upload_url = file_urls[item_no - 1] if item_no - 1 < len(file_urls) else ""
+            upload_status = "dry_run" if bool(getattr(args, "dry_run", False)) else "not_uploaded"
+            upload_note = notes
+            if api_batch_id and upload_url and not bool(getattr(args, "dry_run", False)):
+                put_status, put_body = http_put_file(upload_url, pdf_path, timeout=int(getattr(args, "upload_timeout", 900) or 900))
+                upload_status = "uploaded" if put_status in {200, 201, 204} else f"upload_failed:{put_status}"
+                upload_note = put_body[:500] if put_status not in {200, 201, 204} else ""
+            size = pdf_path.stat().st_size if pdf_path.exists() else 0
+            job_rows.append({
+                "local_batch_id": local_batch_id,
+                "api_batch_id": api_batch_id,
+                "upload_index": row.get("upload_index", ""),
+                "data_id": data_id,
+                "file_name": row.get("expected_pdf_name", pdf_path.name),
+                "pdf_path": rel_to_project(project, pdf_path),
+                "file_size_bytes": size,
+                "estimated_pages": row.get("page_count", ""),
+                "token_label": token_label,
+                "token_hash": token_hash,
+                "model_version": getattr(args, "model_version", "vlm"),
+                "language": getattr(args, "language", ""),
+                "is_ocr": getattr(args, "is_ocr", ""),
+                "enable_formula": getattr(args, "enable_formula", ""),
+                "enable_table": getattr(args, "enable_table", ""),
+                "submit_status": submit_status,
+                "upload_status": upload_status,
+                "http_status": http_status,
+                "trace_id": trace_id,
+                "created_at": current_timestamp(),
+                "request_json_path": rel_to_project(project, request_path),
+                "response_json_path": rel_to_project(project, response_path),
+                "notes": upload_note,
+            })
+            if api_batch_id:
+                updates[data_id] = {
+                    "upload_method": "api",
+                    "api_task_id": api_batch_id,
+                    "api_batch_id": api_batch_id,
+                    "api_state": "waiting-file" if upload_status == "uploaded" else upload_status,
+                    "api_error": upload_note if upload_status.startswith("upload_failed") else "",
+                    "process_status": "api_submitted" if upload_status == "uploaded" else row.get("process_status", "queued"),
+                }
+
+    write_csv(mineru_api_jobs_path(project), existing_jobs + job_rows, MINERU_API_JOB_FIELDS)
+    if updates:
+        update_upload_manifest_api_state(project, updates)
+    if token:
+        write_token_usage_row(project, args, token, job_rows)
+    print(f"MinerU API submit {'dry-run planned' if bool(getattr(args, 'dry_run', False)) else 'processed'} {len(job_rows)} file(s).")
+    print(f"Jobs: {mineru_api_jobs_path(project)}")
+
+
+def command_mineru_api_poll(args) -> None:
+    project = project_path_from_args(args)
+    token = require_mineru_token(args)
+    jobs = read_csv(mineru_api_jobs_path(project))
+    api_batch_ids = [str(r.get("api_batch_id", "")).strip() for r in jobs if str(r.get("api_batch_id", "")).strip()]
+    if getattr(args, "batch_id", ""):
+        api_batch_ids = [str(getattr(args, "batch_id")).strip()]
+    api_batch_ids = sorted(set(api_batch_ids), key=natural_key)
+    if not api_batch_ids:
+        raise SystemExit("No API batch ids found. Run mineru-api-submit first, or pass --batch-id.")
+
+    result_rows: list[dict] = []
+    updates: dict[str, dict] = {}
+    for api_batch_id in api_batch_ids:
+        url = f"{MINERU_API_BASE_URL}/api/v4/extract-results/batch/{api_batch_id}"
+        status, response_json = http_json_request("GET", url, token, payload=None, timeout=int(getattr(args, "timeout", 90) or 90))
+        result_path = mineru_api_root(project) / api_batch_id / "api_batch_result.json"
+        write_json_safely(result_path, response_json)
+        trace_id = str(response_json.get("trace_id", ""))
+        data = response_json.get("data") or {}
+        extract_results = data.get("extract_result") or []
+        if not isinstance(extract_results, list):
+            extract_results = []
+        if status != 200 or response_json.get("code") != 0:
+            result_rows.append({
+                "api_batch_id": api_batch_id,
+                "file_name": "",
+                "data_id": "",
+                "state": "poll_failed",
+                "err_msg": str(response_json.get("msg") or response_json.get("error") or response_json)[:500],
+                "full_zip_url": "",
+                "extracted_pages": "",
+                "total_pages": "",
+                "start_time": "",
+                "poll_status": str(status),
+                "trace_id": trace_id,
+                "result_json_path": rel_to_project(project, result_path),
+                "polled_at": current_timestamp(),
+            })
+            continue
+        for item in extract_results:
+            progress = item.get("extract_progress") or {}
+            data_id = str(item.get("data_id") or Path(str(item.get("file_name", ""))).stem)
+            state = str(item.get("state") or "")
+            err_msg = str(item.get("err_msg") or "")
+            full_zip_url = str(item.get("full_zip_url") or "")
+            result_rows.append({
+                "api_batch_id": api_batch_id,
+                "file_name": item.get("file_name", ""),
+                "data_id": data_id,
+                "state": state,
+                "err_msg": err_msg,
+                "full_zip_url": full_zip_url,
+                "extracted_pages": progress.get("extracted_pages", ""),
+                "total_pages": progress.get("total_pages", ""),
+                "start_time": progress.get("start_time", ""),
+                "poll_status": "ok",
+                "trace_id": trace_id,
+                "result_json_path": rel_to_project(project, result_path),
+                "polled_at": current_timestamp(),
+            })
+            if data_id:
+                update = {"api_state": state, "api_error": err_msg, "api_batch_id": api_batch_id}
+                if full_zip_url:
+                    update["api_full_zip_url"] = full_zip_url
+                if state == "done":
+                    update["process_status"] = "api_done"
+                elif state == "failed":
+                    update["process_status"] = "api_failed"
+                updates[data_id] = update
+    write_csv(mineru_api_results_path(project), result_rows, MINERU_API_RESULT_FIELDS)
+    if updates:
+        update_upload_manifest_api_state(project, updates)
+    done = sum(1 for r in result_rows if r.get("state") == "done")
+    failed = sum(1 for r in result_rows if r.get("state") == "failed")
+    print(f"Polled {len(api_batch_ids)} API batch(es). Results: {len(result_rows)}, done={done}, failed={failed}.")
+    print(f"Results: {mineru_api_results_path(project)}")
+
+
+def local_or_remote_download_to_file(url: str, dest: Path, timeout: int = 900) -> int:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    candidate = Path(url)
+    if candidate.exists():
+        shutil.copy2(candidate, dest)
+        return dest.stat().st_size
+    if url.startswith("file://"):
+        parsed = urlparse(url)
+        source = Path(unquote(parsed.path))
+        shutil.copy2(source, dest)
+        return dest.stat().st_size
+    req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    total = 0
+    with urlopen(req, timeout=timeout) as response, dest.open("wb") as f:
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+            total += len(chunk)
+    return total
+
+
+def safe_extract_zip(zip_path: Path, dest_dir: Path, overwrite: bool = False) -> list[dict]:
+    rows: list[dict] = []
+    if dest_dir.exists() and overwrite:
+        shutil.rmtree(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as z:
+        for member in z.infolist():
+            name = member.filename
+            if not name or name.endswith("/"):
+                continue
+            target = dest_dir / name
+            try:
+                resolved = target.resolve()
+                if not path_is_inside(resolved, dest_dir.resolve()) and resolved != dest_dir.resolve():
+                    rows.append({"member_name": name, "dest_path": "", "status": "blocked", "note": "zip path traversal blocked"})
+                    continue
+            except Exception:
+                rows.append({"member_name": name, "dest_path": "", "status": "blocked", "note": "zip path resolution failed"})
+                continue
+            if target.exists() and not overwrite:
+                rows.append({"member_name": name, "dest_path": str(target), "status": "skipped_exists", "note": ""})
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(member, "r") as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            rows.append({"member_name": name, "dest_path": str(target), "status": "extracted", "note": ""})
+    return rows
+
+
+def find_full_md_under(path: Path) -> Path | None:
+    matches = sorted([p for p in path.rglob("full.md") if p.is_file()], key=lambda p: (len(p.parts), natural_key(str(p))))
+    return matches[0] if matches else None
+
+
+def write_api_return_meta(folder: Path, meta: dict) -> None:
+    write_json_safely(folder / "_mineru_api_meta.json", meta)
+
+
+def find_api_return_meta(path: Path) -> dict:
+    current = path if path.is_dir() else path.parent
+    for folder in [current] + list(current.parents):
+        meta = read_json_safely(folder / "_mineru_api_meta.json", default=None)
+        if isinstance(meta, dict):
+            return meta
+    return {}
+
+
+def command_mineru_api_fetch(args) -> None:
+    project = project_path_from_args(args)
+    results = read_csv(mineru_api_results_path(project))
+    if getattr(args, "results_csv", ""):
+        results = read_csv(resolve_project_path(project, getattr(args, "results_csv")) or Path(getattr(args, "results_csv")))
+    if not results:
+        raise SystemExit("No MinerU API results found. Run mineru-api-poll first.")
+    rows: list[dict] = []
+    identity_rows: list[dict] = []
+    updates: dict[str, dict] = {}
+    for r in results:
+        if str(r.get("state", "")).lower() != "done" and not bool(getattr(args, "include_not_done", False)):
+            continue
+        full_zip_url = str(r.get("full_zip_url", "")).strip()
+        if not full_zip_url:
+            continue
+        api_batch_id = str(r.get("api_batch_id") or "unknown_batch").strip()
+        data_id = str(r.get("data_id") or Path(str(r.get("file_name", ""))).stem).strip()
+        data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
+        return_dir = mineru_api_root(project) / api_batch_id / data_id
+        zip_path = return_dir / "original_return.zip"
+        extract_dir = return_dir / "extracted"
+        status = "ok"
+        notes = ""
+        bytes_written = 0
+        try:
+            if not zip_path.exists() or bool(getattr(args, "overwrite", False)):
+                bytes_written = local_or_remote_download_to_file(full_zip_url, zip_path, timeout=int(getattr(args, "timeout", 900) or 900))
+            else:
+                bytes_written = zip_path.stat().st_size
+                notes = "zip_exists"
+            safe_extract_zip(zip_path, extract_dir, overwrite=bool(getattr(args, "overwrite", False)))
+        except Exception as e:
+            status = "error"
+            notes = repr(e)
+        full_md = find_full_md_under(extract_dir) if extract_dir.exists() else None
+        meta = {
+            "api_batch_id": api_batch_id,
+            "data_id": data_id,
+            "file_name": r.get("file_name", ""),
+            "full_zip_url": full_zip_url,
+            "zip_path": rel_to_project(project, zip_path),
+            "extract_dir": rel_to_project(project, extract_dir),
+            "full_md_path": rel_to_project(project, full_md) if full_md else "",
+            "fetched_at": current_timestamp(),
+        }
+        write_api_return_meta(return_dir, meta)
+        rows.append({
+            "api_batch_id": api_batch_id,
+            "file_name": r.get("file_name", ""),
+            "data_id": data_id,
+            "full_zip_url": full_zip_url,
+            "zip_path": rel_to_project(project, zip_path),
+            "extract_dir": rel_to_project(project, extract_dir),
+            "full_md_path": rel_to_project(project, full_md) if full_md else "",
+            "status": status if full_md else ("missing_full_md" if status == "ok" else status),
+            "bytes": bytes_written,
+            "notes": notes,
+        })
+        if full_md:
+            identity_rows.append(make_return_identity_row(
+                project,
+                candidate_names=[data_id, str(r.get("file_name", "")), full_md.name, full_md.parent.name],
+                return_kind="api_fetched",
+                source_path=rel_to_project(project, full_md),
+                return_name=str(r.get("file_name", "")),
+                return_container=api_batch_id,
+                inner_name=rel_to_project(project, full_md),
+                working_name=data_id,
+                normalized_name="",
+                status="api_fetched",
+                extra_notes=f"MinerU API full_zip_url preserved at {rel_to_project(project, zip_path)}",
+            ))
+            updates[data_id] = {
+                "upload_method": "api",
+                "api_batch_id": api_batch_id,
+                "api_state": "done",
+                "return_path": rel_to_project(project, full_md),
+                "process_status": "api_fetched",
+            }
+    write_csv(mineru_api_fetch_report_path(project), rows, MINERU_API_FETCH_FIELDS)
+    if identity_rows:
+        upsert_return_identity_rows(project, identity_rows)
+    if updates:
+        update_upload_manifest_api_state(project, updates)
+    print(f"Fetched/extracted {len(rows)} MinerU API return(s).")
+    print(f"Report: {mineru_api_fetch_report_path(project)}")
+
+
+def find_api_return_folders(project: Path, in_dir: str = "03_return_inbox/api") -> list[Path]:
+    base = project / in_dir
+    if not base.exists():
+        return []
+    return sorted(set(p.parent for p in base.rglob("full.md") if p.is_file()), key=lambda p: natural_key(str(p)))
+
+
+def api_return_data_id(project: Path, folder: Path) -> str:
+    meta = find_api_return_meta(folder)
+    data_id = str(meta.get("data_id", "")).strip()
+    if data_id:
+        return mineru_data_id_from_upload_row({"chunk_id": data_id})
+    for part in reversed(folder.parts):
+        if re.search(r"\d{3}.*p\d{3,4}", part):
+            return mineru_data_id_from_upload_row({"chunk_id": part})
+    try:
+        rel = folder.relative_to(mineru_api_root(project))
+        if len(rel.parts) >= 2:
+            return mineru_data_id_from_upload_row({"chunk_id": rel.parts[1]})
+    except Exception:
+        pass
+    return mineru_data_id_from_upload_row({"chunk_id": folder.name})
+
+
+def evidence_files_for_return(folder: Path) -> list[Path]:
+    exts = {".json", ".pdf"}
+    return sorted([p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in exts], key=lambda p: natural_key(str(p)))
+
+
+def normalize_one_api_return(project: Path, src_folder: Path, out_dir: Path, overwrite: bool) -> tuple[dict, list[dict], list[dict], list[dict]]:
+    full_md = src_folder / "full.md"
+    if not full_md.exists():
+        found = find_full_md_under(src_folder)
+        if found is None:
+            return {
+                "source_folder": str(src_folder),
+                "data_id": api_return_data_id(project, src_folder),
+                "clean_name": "",
+                "output_folder": "",
+                "status": "missing_full_md",
+                "referenced_images": "",
+                "active_images_copied": "",
+                "missing_images": "",
+                "unused_images": "",
+                "evidence_files": "",
+                "notes": "",
+            }, [], [], []
+        full_md = found
+        src_folder = full_md.parent
+
+    data_id = api_return_data_id(project, src_folder)
+    clean_name = mineru_data_id_from_upload_row({"chunk_id": data_id})
+    chunk_dir = out_dir / clean_name
+    active_img_dir = chunk_dir / "images"
+    clean_md_path = chunk_dir / f"{clean_name}.md"
+    if chunk_dir.exists() and not overwrite:
+        return {
+            "source_folder": str(src_folder),
+            "data_id": data_id,
+            "clean_name": clean_name,
+            "output_folder": str(chunk_dir),
+            "status": "skipped_exists",
+            "referenced_images": "",
+            "active_images_copied": "",
+            "missing_images": "",
+            "unused_images": "",
+            "evidence_files": "",
+            "notes": "",
+        }, [], [], []
+    if chunk_dir.exists() and overwrite:
+        shutil.rmtree(chunk_dir)
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    active_img_dir.mkdir(parents=True, exist_ok=True)
+
+    md = read_text_safely(full_md)
+    refs = find_image_refs(md)
+    image_files = all_image_files(src_folder)
+    mapping: dict[str, str] = {}
+    source_to_new: dict[Path, str] = {}
+    asset_rows: list[dict] = []
+    missing_rows: list[dict] = []
+    used_names: set[str] = set()
+    book_tag = compact_book_tag(project)
+    chunk_tag = infer_client_chunk_tag(src_folder)
+
+    for counter, ref in enumerate(refs, start=1):
+        if is_remote_url(ref):
+            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "remote_url_in_api_md", "reference": ref})
+            continue
+        found = locate_local_asset(ref, src_folder, image_files)
+        if found is None:
+            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "missing_image", "reference": ref})
+            continue
+        if found in source_to_new:
+            mapping[ref] = source_to_new[found]
+            continue
+        new_img_name, naming_status = output_client_image_name(found, counter, book_tag, chunk_tag, used_names)
+        new_rel = f"images/{new_img_name}"
+        dest = active_img_dir / new_img_name
+        try:
+            copy_file_safely(found, dest, overwrite=True)
+            mapping[ref] = new_rel
+            source_to_new[found] = new_rel
+            asset_rows.append({
+                "clean_name": clean_name,
+                "source_folder": str(src_folder),
+                "old_ref": ref,
+                "source_image": str(found),
+                "final_ref": new_rel,
+                "final_image": str(dest),
+                "status": naming_status,
+                "note": "api_return",
+            })
+        except Exception as e:
+            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "copy_failed", "reference": ref})
+            asset_rows.append({
+                "clean_name": clean_name,
+                "source_folder": str(src_folder),
+                "old_ref": ref,
+                "source_image": str(found),
+                "final_ref": new_rel,
+                "final_image": str(dest),
+                "status": "copy_failed",
+                "note": repr(e),
+            })
+
+    rewritten = rewrite_links(md, mapping)
+    write_text_safely(clean_md_path, rewritten)
+    active_sources = set(source_to_new.keys())
+    unused_rows = [{"clean_name": clean_name, "source_folder": str(src_folder), "unused_image": str(img)} for img in image_files if img not in active_sources]
+    evidence_files = evidence_files_for_return(src_folder)
+    evidence_meta = {
+        "data_id": data_id,
+        "source_folder": str(src_folder),
+        "normalized_folder": str(chunk_dir),
+        "full_md": str(full_md),
+        "evidence_files": [str(p) for p in evidence_files],
+        "note": "Evidence remains in 03_return_inbox/api. 04_normalized_mineru contains only assembly assets.",
+    }
+    write_json_safely(chunk_dir / "_mineru_evidence.json", evidence_meta)
+    status = {
+        "source_folder": str(src_folder),
+        "data_id": data_id,
+        "clean_name": clean_name,
+        "output_folder": str(chunk_dir),
+        "status": "ok",
+        "referenced_images": len(refs),
+        "active_images_copied": len(active_sources),
+        "missing_images": len(missing_rows),
+        "unused_images": len(unused_rows),
+        "evidence_files": len(evidence_files),
+        "notes": "evidence_preserved_in_api_inbox",
+    }
+    return status, missing_rows, unused_rows, asset_rows
+
+
+def record_return_identity_from_normalized_api(project: Path, status_rows: list[dict]) -> None:
+    rows = []
+    for r in status_rows:
+        if r.get("status") not in {"ok", "skipped_exists"}:
+            continue
+        src = Path(str(r.get("source_folder", "")))
+        out = Path(str(r.get("output_folder", ""))) if r.get("output_folder") else Path("")
+        data_id = str(r.get("data_id") or src.name)
+        rows.append(make_return_identity_row(
+            project,
+            candidate_names=[data_id, src.name, out.name if str(out) else ""],
+            return_kind="api_normalized",
+            source_path=str(src / "full.md" if src else ""),
+            return_name=data_id,
+            return_container=find_api_return_meta(src).get("api_batch_id", ""),
+            inner_name="full.md",
+            working_name=out.name if str(out) else data_id,
+            normalized_name=out.name if str(out) else "",
+            status=str(r.get("status", "normalized")),
+            extra_notes="from normalize-api-returns; evidence preserved in 03_return_inbox/api",
+        ))
+    if rows:
+        upsert_return_identity_rows(project, rows)
+
+
+def command_normalize_api_returns(args) -> None:
+    project = project_path_from_args(args)
+    out_dir = project / getattr(args, "out_dir", "04_normalized_mineru")
+    reports_dir = project / getattr(args, "reports_dir", "07_reports")
+    folders = find_api_return_folders(project, getattr(args, "in_dir", "03_return_inbox/api"))
+    if not folders:
+        raise SystemExit(f"No API return folders containing full.md found under {project / getattr(args, 'in_dir', '03_return_inbox/api')}")
+    status_rows: list[dict] = []
+    missing_rows: list[dict] = []
+    unused_rows: list[dict] = []
+    asset_rows: list[dict] = []
+    updates: dict[str, dict] = {}
+    for folder in folders:
+        status, missing, unused, assets = normalize_one_api_return(project, folder, out_dir, overwrite=bool(getattr(args, "overwrite", False)))
+        status_rows.append(status)
+        missing_rows.extend(missing)
+        unused_rows.extend(unused)
+        asset_rows.extend(assets)
+        if status.get("status") in {"ok", "skipped_exists"} and status.get("data_id"):
+            updates[str(status.get("data_id"))] = {
+                "normalized_path": rel_to_project(project, Path(str(status.get("output_folder")))),
+                "process_status": "normalized",
+                "api_state": "normalized",
+            }
+    write_csv(reports_dir / "api_normalize_report.csv", status_rows, MINERU_API_NORMALIZE_FIELDS)
+    write_csv(reports_dir / "api_asset_map.csv", asset_rows, ["clean_name", "source_folder", "old_ref", "source_image", "final_ref", "final_image", "status", "note"])
+    write_csv(reports_dir / "api_missing_images.csv", missing_rows, ["clean_name", "source_folder", "problem", "reference"])
+    write_csv(reports_dir / "api_unused_images.csv", unused_rows, ["clean_name", "source_folder", "unused_image"])
+    record_return_identity_from_normalized_api(project, status_rows)
+    if updates:
+        update_upload_manifest_api_state(project, updates)
+    print(f"Normalized {len(status_rows)} API return folder(s).")
+    print(f"Report: {reports_dir / 'api_normalize_report.csv'}")
+
+
+def json_image_refs_from_value(value) -> set[str]:
+    refs: set[str] = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if str(key).lower() in {"img_path", "image_path", "path"} and isinstance(item, str):
+                if item.lower().endswith(tuple(IMAGE_EXTS)) or "images/" in item.replace("\\", "/"):
+                    refs.add(item)
+            refs |= json_image_refs_from_value(item)
+    elif isinstance(value, list):
+        for item in value:
+            refs |= json_image_refs_from_value(item)
+    return refs
+
+
+def text_preview_from_block(block: dict) -> str:
+    for key in ["text", "content", "paragraph_content", "title_content", "table_body", "code_body"]:
+        value = block.get(key)
+        if isinstance(value, str):
+            text_value = re.sub(r"\s+", " ", value).strip()
+            if text_value:
+                return text_value[:180]
+        if isinstance(value, list):
+            joined = " ".join(str(x.get("content", x)) if isinstance(x, dict) else str(x) for x in value)
+            joined = re.sub(r"\s+", " ", joined).strip()
+            if joined:
+                return joined[:180]
+        if isinstance(value, dict):
+            nested = text_preview_from_block(value)
+            if nested:
+                return nested
+    return ""
+
+
+def flatten_content_list_blocks(data) -> list[dict]:
+    if isinstance(data, list):
+        if data and all(isinstance(x, list) for x in data):
+            rows: list[dict] = []
+            for page_idx, page_blocks in enumerate(data):
+                for item in page_blocks:
+                    if isinstance(item, dict):
+                        item = dict(item)
+                        item.setdefault("page_idx", page_idx)
+                        rows.append(item)
+            return rows
+        return [x for x in data if isinstance(x, dict)]
+    return []
+
+
+def collect_mineru_evidence_for_folder(project: Path, folder: Path) -> tuple[dict, list[dict], list[dict], list[dict]]:
+    data_id = api_return_data_id(project, folder)
+    full_md = folder / "full.md"
+    if not full_md.exists():
+        found = find_full_md_under(folder)
+        full_md = found if found else full_md
+    md_refs: set[str] = set(find_image_refs(read_text_safely(full_md))) if full_md.exists() else set()
+    image_files = all_image_files(folder)
+    md_ref_paths: set[str] = set()
+    for ref in md_refs:
+        found = locate_local_asset(ref, folder, image_files)
+        if found is not None:
+            md_ref_paths.add(path_identity_key(found))
+
+    json_files = sorted(folder.rglob("*.json"), key=lambda p: natural_key(str(p)))
+    pdf_files = sorted(folder.rglob("*.pdf"), key=lambda p: natural_key(str(p)))
+    content_jsons = [p for p in json_files if "content_list" in p.name.lower()]
+    middle_jsons = [p for p in json_files if "middle" in p.name.lower() or "layout" in p.name.lower()]
+    model_jsons = [p for p in json_files if "model" in p.name.lower()]
+    layout_pdfs = [p for p in pdf_files if "layout" in p.name.lower()]
+    span_pdfs = [p for p in pdf_files if "span" in p.name.lower()]
+
+    json_refs: set[str] = set()
+    block_rows: list[dict] = []
+    issues: list[dict] = []
+    for json_file in content_jsons:
+        data = read_json_safely(json_file, default=None)
+        json_refs |= json_image_refs_from_value(data)
+        for i, block in enumerate(flatten_content_list_blocks(data), start=1):
+            img_path = str(block.get("img_path") or block.get("image_path") or "")
+            block_rows.append({
+                "data_id": data_id,
+                "source_json": rel_to_project(project, json_file),
+                "block_index": i,
+                "page_idx": block.get("page_idx", ""),
+                "type": block.get("type", ""),
+                "text_level": block.get("text_level", block.get("level", "")),
+                "has_image": "yes" if img_path else "no",
+                "img_path": img_path,
+                "text_preview": text_preview_from_block(block),
+                "bbox": json.dumps(block.get("bbox", ""), ensure_ascii=False),
+            })
+
+    json_ref_paths: set[str] = set()
+    for ref in json_refs:
+        found = locate_local_asset(ref, folder, image_files)
+        if found is not None:
+            json_ref_paths.add(path_identity_key(found))
+        else:
+            issues.append({
+                "data_id": data_id,
+                "return_dir": rel_to_project(project, folder),
+                "issue_type": "json_referenced_image_missing",
+                "path": ref,
+                "severity": "warning",
+                "notes": "Image path appears in JSON evidence but was not found on disk.",
+            })
+
+    image_rows: list[dict] = []
+    for image in image_files:
+        key = path_identity_key(image)
+        by_md = "yes" if key in md_ref_paths else "no"
+        by_json = "yes" if key in json_ref_paths else "no"
+        if by_md == "no" and by_json == "no":
+            status = "unreferenced_by_md_or_json"
+            issues.append({
+                "data_id": data_id,
+                "return_dir": rel_to_project(project, folder),
+                "issue_type": "unreferenced_image",
+                "path": rel_to_project(project, image),
+                "severity": "info",
+                "notes": "Image is present in return folder but not referenced by full.md or parsed JSON evidence.",
+            })
+        else:
+            status = "referenced"
+        image_rows.append({
+            "data_id": data_id,
+            "return_dir": rel_to_project(project, folder),
+            "image_path": rel_to_project(project, image),
+            "referenced_by_md": by_md,
+            "referenced_by_json": by_json,
+            "size_bytes": image.stat().st_size if image.exists() else "",
+            "status": status,
+        })
+
+    for label, files, severity in [("content_list_json_missing", content_jsons, "warning"), ("middle_json_missing", middle_jsons, "info"), ("model_json_missing", model_jsons, "info"), ("layout_pdf_missing", layout_pdfs, "info"), ("span_pdf_missing", span_pdfs, "info")]:
+        if not files:
+            issues.append({
+                "data_id": data_id,
+                "return_dir": rel_to_project(project, folder),
+                "issue_type": label,
+                "path": "",
+                "severity": severity,
+                "notes": "Expected MinerU evidence file not found in this return folder.",
+            })
+
+    total_bytes = sum((p.stat().st_size if p.exists() else 0) for p in folder.rglob("*") if p.is_file())
+    index_row = {
+        "data_id": data_id,
+        "return_dir": rel_to_project(project, folder),
+        "full_md": rel_to_project(project, full_md) if full_md.exists() else "",
+        "content_list_json": rel_to_project(project, content_jsons[0]) if content_jsons else "",
+        "middle_json": rel_to_project(project, middle_jsons[0]) if middle_jsons else "",
+        "model_json": rel_to_project(project, model_jsons[0]) if model_jsons else "",
+        "layout_pdf": rel_to_project(project, layout_pdfs[0]) if layout_pdfs else "",
+        "span_pdf": rel_to_project(project, span_pdfs[0]) if span_pdfs else "",
+        "other_json_count": max(0, len(json_files) - len(content_jsons) - len(middle_jsons) - len(model_jsons)),
+        "image_count": len(image_files),
+        "referenced_image_count": len(md_ref_paths),
+        "json_referenced_image_count": len(json_ref_paths),
+        "unreferenced_image_count": sum(1 for r in image_rows if r.get("status") == "unreferenced_by_md_or_json"),
+        "total_bytes": total_bytes,
+        "status": "ok" if full_md.exists() else "missing_full_md",
+        "notes": "",
+    }
+    return index_row, image_rows, block_rows, issues
+
+
+def command_index_mineru_evidence(args) -> None:
+    project = project_path_from_args(args)
+    base_rel = getattr(args, "in_dir", "03_return_inbox/api")
+    folders = find_api_return_folders(project, base_rel)
+    if bool(getattr(args, "include_client", False)):
+        folders.extend(find_return_folders(project / "03_return_inbox" / "client"))
+    folders = sorted(set(folders), key=lambda p: natural_key(str(p)))
+    index_rows: list[dict] = []
+    image_rows: list[dict] = []
+    block_rows: list[dict] = []
+    issue_rows: list[dict] = []
+    for folder in folders:
+        index, images, blocks, issues = collect_mineru_evidence_for_folder(project, folder)
+        index_rows.append(index)
+        image_rows.extend(images)
+        block_rows.extend(blocks)
+        issue_rows.extend(issues)
+    reports = project / getattr(args, "reports_dir", "07_reports")
+    write_csv(reports / "mineru_evidence_index.csv", index_rows, MINERU_EVIDENCE_INDEX_FIELDS)
+    write_csv(reports / "mineru_image_inventory.csv", image_rows, MINERU_EVIDENCE_IMAGE_FIELDS)
+    write_csv(reports / "mineru_page_block_inventory.csv", block_rows, MINERU_PAGE_BLOCK_FIELDS)
+    write_csv(reports / "mineru_possible_issues.csv", issue_rows, MINERU_POSSIBLE_ISSUE_FIELDS)
+    print(f"Indexed MinerU evidence folders: {len(index_rows)}")
+    print(f"Evidence index: {reports / 'mineru_evidence_index.csv'}")
+
+
+def command_inspect_mineru_evidence(args) -> None:
+    project = project_path_from_args(args)
+    chunk = str(getattr(args, "chunk", "") or "").strip()
+    if not chunk:
+        raise SystemExit("Pass --chunk <data_id-or-upload-name>.")
+    folders = [f for f in find_api_return_folders(project, getattr(args, "in_dir", "03_return_inbox/api")) if chunk in str(f)]
+    if not folders:
+        raise SystemExit(f"No API evidence folder matched chunk: {chunk}")
+    folder = folders[0]
+    index, images, blocks, issues = collect_mineru_evidence_for_folder(project, folder)
+    out = project / "07_reports" / f"MINERU_EVIDENCE_{mineru_data_id_from_upload_row({'chunk_id': chunk})}.md"
+    lines = [
+        f"# MinerU Evidence: {index.get('data_id', chunk)}",
+        "",
+        f"Return folder: `{index.get('return_dir', '')}`",
+        f"Full Markdown: `{index.get('full_md', '')}`",
+        f"Content list: `{index.get('content_list_json', '')}`",
+        f"Middle/layout JSON: `{index.get('middle_json', '')}`",
+        f"Model JSON: `{index.get('model_json', '')}`",
+        f"Layout PDF: `{index.get('layout_pdf', '')}`",
+        f"Span PDF: `{index.get('span_pdf', '')}`",
+        "",
+        f"Images: {index.get('image_count', 0)} total; {index.get('unreferenced_image_count', 0)} unreferenced by Markdown/JSON.",
+        "",
+        "## Possible issues",
+        "",
+    ]
+    if issues:
+        for issue in issues[:200]:
+            lines.append(f"- **{issue.get('severity','')}** `{issue.get('issue_type','')}`: {issue.get('path','')} {issue.get('notes','')}")
+    else:
+        lines.append("No obvious issues found.")
+    lines.extend(["", "## First content-list blocks", ""])
+    for block in blocks[:50]:
+        lines.append(f"- p{block.get('page_idx','?')} `{block.get('type','')}` level={block.get('text_level','')} image={block.get('img_path','')} — {block.get('text_preview','')}")
+    write_text_safely(out, "\n".join(lines) + "\n")
+    print(f"Wrote: {out}")
+
+
+
+def best_chapter_plan_match(project: Path, chunk_name: str, md_path: Path) -> tuple[int | None, int, str]:
+    rows = read_csv(project / "01_plan" / "chapter_plan.csv")
+    if not rows:
+        return None, 0, "no_chapter_plan"
+    text_aliases = name_aliases(chunk_name) | name_aliases(md_path.name) | name_aliases(md_path.parent.name)
+    text = " ".join(text_aliases).lower()
+    page_range = extract_page_range(" ".join([chunk_name, md_path.name, md_path.parent.name]))
+    best: tuple[int | None, int, str] = (None, 0, "no_match")
+    for i, row in enumerate(rows):
+        score = 0
+        reasons = []
+        for key in ["unit_id", "chapter_id", "title"]:
+            value = sanitize_name(row.get(key, "")).lower()
+            if value and value in text:
+                score += 150
+                reasons.append(key)
+        try:
+            a, b = int(float(row.get("pdf_start", ""))), int(float(row.get("pdf_end", "")))
+        except Exception:
+            a = b = -1
+        if page_range is not None:
+            if a == page_range[0] and b == page_range[1]:
+                score += 250
+                reasons.append("page_range_exact")
+            elif a <= page_range[0] <= b:
+                score += 100
+                reasons.append("page_start_inside")
+        if score > best[1]:
+            best = (i, score, "+".join(reasons) if reasons else "score")
+    return best
+
+
+def assembly_order_info(project: Path, chunk_name: str, md_path: Path) -> tuple[tuple, str, int]:
+    """Return (sort_key, order_source, score). Preference: return identity, upload manifest, page range, chapter plan, natural."""
+    rid_row, rid_score, rid_reason = best_return_identity_match(project, chunk_name, md_path)
+    if rid_row is not None and rid_score >= 200:
+        try:
+            ui = int(float(rid_row.get("upload_index", ""))) if rid_row.get("upload_index") else None
+        except Exception:
+            ui = None
+        try:
+            ps = int(float(rid_row.get("page_start", ""))) if rid_row.get("page_start") else None
+        except Exception:
+            ps = None
+        try:
+            pe = int(float(rid_row.get("page_end", ""))) if rid_row.get("page_end") else None
+        except Exception:
+            pe = None
+        if ui is not None:
+            return (0, ui, chunk_name), f"return_identity:{rid_reason}", rid_score
+        if ps is not None:
+            return (0, 999999, ps, pe or ps, chunk_name), f"return_identity:{rid_reason}", rid_score
+
+    upload_index = extract_upload_index(chunk_name) or extract_upload_index(md_path.name) or extract_upload_index(md_path.parent.name)
+    if upload_index is not None:
+        return (1, upload_index, chunk_name), "upload_index_prefix", 999
+
+    manifest_idx, manifest_score, manifest_reason = best_upload_manifest_match(project, chunk_name, md_path)
+    if manifest_idx is not None and manifest_score >= 200:
+        return (1, manifest_idx, chunk_name), f"upload_manifest:{manifest_reason}", manifest_score
+
+    page_range = extract_page_range(" ".join([chunk_name, md_path.name, md_path.parent.name]))
+    if page_range is not None:
+        return (2, page_range[0], page_range[1], chunk_name), "filename_page_range", 800
+
+    chapter_idx, chapter_score, chapter_reason = best_chapter_plan_match(project, chunk_name, md_path)
+    if chapter_idx is not None and chapter_score >= 100:
+        return (3, chapter_idx, chunk_name), f"chapter_plan:{chapter_reason}", chapter_score
+
+    return (9, natural_key(chunk_name), chunk_name), "natural_filename", 0
+
+
+def find_chunk_markdowns(base_dir: Path) -> list[tuple[str, Path, Path]]:
+    """Find chunk-like Markdown files under a normalised/repaired/marked layer."""
+    chunks: list[tuple[str, Path, Path]] = []
+    if not base_dir.exists():
+        return chunks
+    for child in sorted(base_dir.iterdir(), key=lambda p: natural_key(p.name)):
+        if child.is_dir():
+            md = child / f"{child.name}.md"
+            if not md.exists():
+                candidates = sorted([p for p in child.glob("*.md") if p.is_file()], key=lambda p: p.name.lower())
+                md = candidates[0] if candidates else md
+            if md.exists():
+                chunks.append((child.name, child, md))
+        elif child.is_file() and child.suffix.lower() == ".md":
+            stem = sanitize_name(child.stem)
+            chunks.append((stem, child.parent, child))
+    return chunks
+
+
+
+ASSEMBLY_ORDER_FIELDS = [
+    "order", "include", "detected_kind", "detected_number", "display_title", "chunk_name",
+    "md_path", "source_layer", "confidence", "evidence", "notes"
+]
+
+ASSEMBLY_ORDER_STALENESS_FIELDS = [
+    "row_kind", "order", "chunk_name", "md_path", "source_layer", "status",
+    "identity_status", "identity_upload_name", "identity_normalized_name", "identity_score", "note"
+]
+
+ASSEMBLY_REPORT_FIELDS = [
+    "order", "chunk_name", "md_path", "assembled_chunk_start_line", "assembled_content_start_line",
+    "assembled_content_end_line", "assembled_chunk_end_line", "images_copied", "order_source", "order_score",
+    "identity_upload_name", "identity_upload_index", "identity_page_start", "identity_page_end",
+    "identity_confidence", "stale_order_warning", "problems"
+]
+
+NUMBER_WORDS = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+# These regexes are deliberately broad because this layer is only a draft-order detector.
+# The user can still edit/save the final assembly_order.csv before assembly.
+NUMERIC_TOKEN = r"(?:\d+(?:[._-]\d+)*|[ivxlcdm]{1,12}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s_-]+(?:one|two|three|four|five|six|seven|eight|nine))?)"
+ORDER_SEP = r"(?:[\s_.\-:#]*|[\s_.\-:#]*(?:no|num|number|nr|n|part|pt)[\s_.\-:#]*)"
+WEEK_RE = re.compile(
+    rf"(?ix)(?<![a-z0-9])(?P<label>weeks?|weekly|wks?|wkno|wknum|wkn|wk|w){ORDER_SEP}(?P<num>{NUMERIC_TOKEN})(?![a-z])"
+)
+CHAPTER_RE = re.compile(
+    rf"(?ix)(?<![a-z0-9])(?P<label>chapters?|chapter|chaps?|chap|chpt|chp|ch|cpt|c){ORDER_SEP}(?P<num>{NUMERIC_TOKEN})(?![a-z])"
+)
+# Low-priority structural aliases. These are useful for orphan files, but should not outrank week/chapter.
+UNIT_RE = re.compile(
+    rf"(?ix)(?<![a-z0-9])(?P<label>units?|modules?|mod|sections?|sect|sec|lessons?|lesson|lectures?|lecture|lec|classes|class|parts?|pt){ORDER_SEP}(?P<num>{NUMERIC_TOKEN})(?![a-z])"
+)
+
+
+def roman_to_int(text: str) -> int | None:
+    s = text.lower().strip()
+    if not s or any(ch not in ROMAN_VALUES for ch in s):
+        return None
+    total = 0
+    prev = 0
+    for ch in reversed(s):
+        val = ROMAN_VALUES[ch]
+        if val < prev:
+            total -= val
+        else:
+            total += val
+            prev = val
+    # Avoid treating arbitrary repeated letters as useful chapter numbers.
+    if total <= 0 or total > 200:
+        return None
+    return total
+
+
+def word_number_to_int(text: str) -> int | None:
+    s = re.sub(r"[\s_-]+", " ", text.lower().strip())
+    parts = s.split()
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return NUMBER_WORDS.get(parts[0])
+    if len(parts) == 2 and parts[0] in NUMBER_WORDS and parts[1] in NUMBER_WORDS:
+        tens = NUMBER_WORDS[parts[0]]
+        ones = NUMBER_WORDS[parts[1]]
+        if tens >= 20 and 1 <= ones <= 9:
+            return tens + ones
+    return None
+
+
+def order_number_tuple(token: str) -> tuple[int, ...]:
+    raw = str(token).strip().lower()
+    raw = raw.strip(" ._-:#")
+    if re.fullmatch(r"\d+(?:[._-]\d+)*", raw):
+        return tuple(int(x) for x in re.split(r"[._-]", raw) if x != "")
+    roman = roman_to_int(raw)
+    if roman is not None:
+        return (roman,)
+    word = word_number_to_int(raw)
+    if word is not None:
+        return (word,)
+    return (999999,)
+
+
+def number_tuple_text(nums: tuple[int, ...]) -> str:
+    if not nums or nums == (999999,):
+        return ""
+    return ".".join(str(n) for n in nums)
+
+
+def first_markdown_heading(md_path: Path, max_lines: int = 80) -> str:
+    try:
+        for i, line in enumerate(read_text_safely(md_path).splitlines(), start=1):
+            if i > max_lines:
+                break
+            m = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+            if m:
+                title = re.sub(r"<[^>]+>", " ", m.group(1)).strip()
+                title = re.sub(r"\s+", " ", title)
+                if title:
+                    return title
+    except Exception:
+        return ""
+    return ""
+
+
+def infer_order_from_text(text: str, order_mode: str = "week-first") -> dict:
+    """Infer a structural order token from one evidence string."""
+    candidates = []
+    mode = (order_mode or "week-first").strip().lower()
+    if mode == "filename-only":
+        return {"kind": "unknown", "num_tuple": (999999,), "num": "", "source": "filename_only", "match": ""}
+
+    kind_priority = {
+        "week": 0 if mode != "chapter-first" else 1,
+        "chapter": 1 if mode != "chapter-first" else 0,
+        "unit": 2,
+    }
+    for kind, pattern in (("week", WEEK_RE), ("chapter", CHAPTER_RE), ("unit", UNIT_RE)):
+        for m in pattern.finditer(text or ""):
+            nums = order_number_tuple(m.group("num"))
+            candidates.append({
+                "kind": kind,
+                "num_tuple": nums,
+                "num": number_tuple_text(nums),
+                "priority": kind_priority[kind],
+                "match": m.group(0),
+            })
+    if not candidates:
+        return {"kind": "unknown", "num_tuple": (999999,), "num": "", "source": "no_match", "match": ""}
+    candidates.sort(key=lambda r: (r["priority"], r["num_tuple"], len(str(r["match"]))))
+    best = candidates[0]
+    return {"kind": best["kind"], "num_tuple": best["num_tuple"], "num": best["num"], "source": "regex", "match": best["match"]}
+
+
+def infer_chunk_order_row(
+    project: Path,
+    source_layer: str,
+    chunk_name: str,
+    chunk_dir: Path,
+    md_path: Path,
+    order_mode: str = "week-first",
+    identity_authority: IdentityAuthority | None = None,
+) -> dict:
+    rel_md = rel_to_project(project, md_path)
+    heading = first_markdown_heading(md_path)
+    title = heading or Path(chunk_name).stem.replace("_", " ").replace("-", " ").strip() or chunk_name
+    title = re.sub(r"\s+", " ", title).strip()
+
+    authority = identity_authority or IdentityAuthority(project)
+    rid_row, rid_score, rid_reason = authority.best_identity_for_chunk(chunk_name, md_path)
+    if rid_row is not None:
+        ui = to_int_or_none(rid_row.get("upload_index", ""))
+        pr = identity_row_page_range(rid_row)
+        if ui is not None:
+            detected_kind = "upload_index"
+            detected_number = str(ui)
+            confidence = "high" if rid_score >= 700 else "medium"
+        elif pr is not None:
+            detected_kind = "page_range"
+            detected_number = str(pr[0])
+            confidence = "high" if rid_score >= 700 else "medium"
+        else:
+            detected_kind = "identity"
+            detected_number = ""
+            confidence = "medium"
+        notes = "; ".join([
+            x for x in [
+                f"upload_name={rid_row.get('upload_name', '')}" if rid_row.get("upload_name") else "",
+                f"normalized_name={rid_row.get('normalized_name', '')}" if rid_row.get("normalized_name") else "",
+                f"pages={rid_row.get('page_start', '')}-{rid_row.get('page_end', '')}" if rid_row.get("page_start") or rid_row.get("page_end") else "",
+            ]
+            if x
+        ])
+        return {
+            "order": "",
+            "include": "true",
+            "detected_kind": detected_kind,
+            "detected_number": detected_number,
+            "display_title": title,
+            "chunk_name": chunk_name,
+            "md_path": rel_md,
+            "source_layer": source_layer,
+            "confidence": confidence,
+            "evidence": f"return_identity:{rid_reason}",
+            "notes": notes,
+        }
+
+    evidence_items = [
+        ("folder", chunk_dir.name, 100),
+        ("chunk_name", chunk_name, 98),
+        ("md_file", md_path.name, 95),
+        ("heading", heading, 70),
+        ("rel_path", rel_md, 50),
+    ]
+    best = None
+    for source, text_value, weight in evidence_items:
+        if not text_value:
+            continue
+        inferred = infer_order_from_text(text_value, order_mode=order_mode)
+        if inferred["kind"] == "unknown":
+            continue
+        score = weight
+        score += {"week": 300, "chapter": 200, "unit": 100}.get(inferred["kind"], 0)
+        candidate = {**inferred, "evidence_source": source, "evidence_text": text_value, "score": score}
+        if best is None or (candidate["score"], -len(str(candidate["match"]))) > (best["score"], -len(str(best["match"]))):
+            best = candidate
+    if best is None:
+        return {
+            "order": "",
+            "include": "true",
+            "detected_kind": "unknown",
+            "detected_number": "",
+            "display_title": title,
+            "chunk_name": chunk_name,
+            "md_path": rel_md,
+            "source_layer": source_layer,
+            "confidence": "low",
+            "evidence": "natural_filename",
+            "notes": "check manually",
+        }
+    confidence = "high" if best["evidence_source"] in {"folder", "chunk_name", "md_file"} and best["kind"] in {"week", "chapter"} else "medium"
+    return {
+        "order": "",
+        "include": "true",
+        "detected_kind": best["kind"],
+        "detected_number": best["num"],
+        "display_title": title,
+        "chunk_name": chunk_name,
+        "md_path": rel_md,
+        "source_layer": source_layer,
+        "confidence": confidence,
+        "evidence": f"{best['evidence_source']}:{best['match']}",
+        "notes": "",
+    }
+
+
+def infer_assembly_order_rows(project: Path, source_layer: str = "04_normalized_mineru", order_mode: str = "week-first") -> list[dict]:
+    source_dir = project / source_layer
+    chunks = find_chunk_markdowns(source_dir)
+    authority = IdentityAuthority(project)
+    rows = [
+        infer_chunk_order_row(project, source_layer, chunk_name, chunk_dir, md_path, order_mode=order_mode, identity_authority=authority)
+        for chunk_name, chunk_dir, md_path in chunks
+    ]
+
+    def sort_key(row: dict):
+        kind = str(row.get("detected_kind", "unknown"))
+        evidence = str(row.get("evidence", ""))
+        nums = order_number_tuple(str(row.get("detected_number", ""))) if row.get("detected_number") else (999999,)
+        if evidence.startswith("return_identity:"):
+            identity_priority = {"upload_index": 0, "page_range": 1, "identity": 2}.get(kind, 2)
+            return (0, identity_priority, nums, natural_key(str(row.get("md_path", ""))))
+        mode = (order_mode or "week-first").strip().lower()
+        if mode == "filename-only":
+            return (1, 0, (999999,), natural_key(str(row.get("md_path", ""))))
+        kind_priority = {"week": 0, "chapter": 1, "unit": 2, "unknown": 9}
+        if mode == "chapter-first":
+            kind_priority = {"chapter": 0, "week": 1, "unit": 2, "unknown": 9}
+        return (1, kind_priority.get(kind, 9), nums, natural_key(str(row.get("md_path", ""))))
+
+    rows.sort(key=sort_key)
+    for i, row in enumerate(rows, start=1):
+        row["order"] = str(i)
+    return rows
+
+
+def assembly_order_path(project: Path) -> Path:
+    return project / "01_plan" / "assembly_order.csv"
+
+
+def truthy(value: str | bool | int | None) -> bool:
+    return str(value).strip().lower() not in {"", "0", "false", "no", "n", "off"}
+
+
+def load_assembly_order(project: Path, source_layer: str) -> dict[str, dict]:
+    rows = read_csv(assembly_order_path(project))
+    result: dict[str, dict] = {}
+    for row in rows:
+        if row.get("source_layer") and row.get("source_layer") != source_layer:
+            # Still allow chunk_name fallback for renamed source layers; exact md_path mapping is layer-specific.
+            pass
+        md_path = str(row.get("md_path", "")).strip()
+        chunk_name = str(row.get("chunk_name", "")).strip()
+        if md_path:
+            result[f"md:{md_path}"] = row
+        if chunk_name:
+            result[f"chunk:{chunk_name}"] = row
+    return result
+
+
+def assembly_order_row_for(project: Path, source_layer: str, chunk_name: str, md_path: Path, order_map: dict[str, dict]) -> dict | None:
+    rel_md = rel_to_project(project, md_path)
+    return order_map.get(f"md:{rel_md}") or order_map.get(f"chunk:{chunk_name}")
+
+
+def assembly_order_staleness_report_path(project: Path) -> Path:
+    return project / "07_reports" / "assembly_order_staleness_report.csv"
+
+
+def assess_assembly_order_staleness(
+    project: Path,
+    source_layer: str,
+    chunks: list[tuple[str, Path, Path]],
+    order_rows: list[dict],
+) -> list[dict]:
+    authority = IdentityAuthority(project)
+    chunk_by_md = {rel_to_project(project, md_path): (chunk_name, chunk_dir, md_path) for chunk_name, chunk_dir, md_path in chunks}
+    chunk_by_name = {chunk_name: (chunk_name, chunk_dir, md_path) for chunk_name, chunk_dir, md_path in chunks}
+    matched_order_ids: set[int] = set()
+    rows: list[dict] = []
+
+    for row in order_rows:
+        row_id = id(row)
+        md_rel = str(row.get("md_path", "")).strip()
+        chunk_name = str(row.get("chunk_name", "")).strip()
+        item = chunk_by_md.get(md_rel) or chunk_by_name.get(chunk_name)
+        if item is None:
+            rows.append({
+                "row_kind": "saved_order",
+                "order": row.get("order", ""),
+                "chunk_name": chunk_name,
+                "md_path": md_rel,
+                "source_layer": row.get("source_layer", ""),
+                "status": "stale_missing_chunk",
+                "identity_status": "",
+                "identity_upload_name": "",
+                "identity_normalized_name": "",
+                "identity_score": "",
+                "note": "assembly_order.csv row does not match any current source-layer Markdown",
+            })
+            continue
+
+        matched_order_ids.add(row_id)
+        current_chunk, _chunk_dir, md_path = item
+        rid_row, rid_score, rid_reason = authority.best_identity_for_chunk(current_chunk, md_path)
+        identity_exists = bool(authority.identity_rows)
+        if identity_exists and rid_row is None:
+            identity_status = "detached_from_return_identity"
+            status = "warning"
+            note = "current chunk has no confident return_identity_manifest.csv match"
+        else:
+            identity_status = "matched" if rid_row is not None else "not_available"
+            status = "ok"
+            note = rid_reason if rid_row is not None else "no return identity manifest"
+        rows.append({
+            "row_kind": "saved_order",
+            "order": row.get("order", ""),
+            "chunk_name": current_chunk,
+            "md_path": rel_to_project(project, md_path),
+            "source_layer": row.get("source_layer", source_layer),
+            "status": status,
+            "identity_status": identity_status,
+            "identity_upload_name": rid_row.get("upload_name", "") if rid_row else "",
+            "identity_normalized_name": rid_row.get("normalized_name", "") if rid_row else "",
+            "identity_score": rid_score if rid_row else "",
+            "note": note,
+        })
+
+    for chunk_name, _chunk_dir, md_path in chunks:
+        rel_md = rel_to_project(project, md_path)
+        if any((row.get("md_path") == rel_md or row.get("chunk_name") == chunk_name) for row in order_rows):
+            continue
+        rid_row, rid_score, rid_reason = authority.best_identity_for_chunk(chunk_name, md_path)
+        rows.append({
+            "row_kind": "current_chunk",
+            "order": "",
+            "chunk_name": chunk_name,
+            "md_path": rel_md,
+            "source_layer": source_layer,
+            "status": "missing_from_assembly_order",
+            "identity_status": "matched" if rid_row is not None else ("detached_from_return_identity" if authority.identity_rows else "not_available"),
+            "identity_upload_name": rid_row.get("upload_name", "") if rid_row else "",
+            "identity_normalized_name": rid_row.get("normalized_name", "") if rid_row else "",
+            "identity_score": rid_score if rid_row else "",
+            "note": rid_reason if rid_row is not None else "chunk exists but has no assembly_order.csv row",
+        })
+
+    return rows
+
+
+def write_assembly_order_staleness_report(
+    project: Path,
+    source_layer: str,
+    chunks: list[tuple[str, Path, Path]],
+    order_rows: list[dict],
+) -> list[dict]:
+    rows = assess_assembly_order_staleness(project, source_layer, chunks, order_rows)
+    write_csv(assembly_order_staleness_report_path(project), rows, ASSEMBLY_ORDER_STALENESS_FIELDS)
+    return rows
+
+
+def assembly_staleness_warning_for_chunk(rows: list[dict], chunk_name: str, md_path: Path, project: Path) -> str:
+    rel_md = rel_to_project(project, md_path)
+    for row in rows:
+        if row.get("chunk_name") == chunk_name or row.get("md_path") == rel_md:
+            status = str(row.get("status", ""))
+            identity_status = str(row.get("identity_status", ""))
+            if status != "ok":
+                return status
+            if identity_status == "detached_from_return_identity":
+                return identity_status
+    return ""
+
+
+def command_assembly_order_init(args) -> None:
+    project = project_path_from_args(args)
+    source_layer = args.source_layer
+    source_dir = project / source_layer
+    if not source_dir.exists():
+        raise SystemExit(f"Source layer not found: {source_dir}")
+    path = assembly_order_path(project)
+    if path.exists() and not args.overwrite:
+        raise SystemExit(f"Assembly order already exists. Use --overwrite to replace: {path}")
+    rows = infer_assembly_order_rows(project, source_layer=source_layer, order_mode=args.order_mode)
+    write_csv(path, rows, ASSEMBLY_ORDER_FIELDS)
+    print(f"Wrote assembly order with {len(rows)} row(s): {path}")
+    if rows:
+        high = sum(1 for r in rows if r.get("confidence") == "high")
+        low = sum(1 for r in rows if r.get("confidence") == "low")
+        print(f"Detected high-confidence rows: {high}; manual-check rows: {low}")
+
+def default_assembled_path(project: Path, suffix: str = "combined_raw") -> Path:
+    manifest = parse_simple_manifest(project)
+    book_id = sanitize_name(manifest.get("book_id", "combined"))
+    return project / "06_assembled" / f"{book_id}_{suffix}.md"
+
+
+def latest_assembled_file(project: Path) -> Path | None:
+    folder = project / "06_assembled"
+    if not folder.exists():
+        return None
+    candidates = sorted(
+        [p for p in folder.glob("*.md") if p.is_file() and not p.name.endswith(".toc.md")],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
+def rewrite_chunk_image_links(md: str, chunk_name: str, chunk_dir: Path, assets_dir: Path) -> tuple[str, int, list[str]]:
+    """Copy chunk images into assembled assets and rewrite links to assets/."""
+    image_dir = chunk_dir / "images"
+    copied = 0
+    problems: list[str] = []
+    mapping: dict[str, str] = {}
+
+    if image_dir.exists():
+        for img in sorted(image_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not img.is_file() or img.suffix.lower() not in IMAGE_EXTS:
+                continue
+            dest_name = img.name
+            dest = assets_dir / dest_name
+            if dest.exists() and dest.read_bytes() != img.read_bytes():
+                # Collision: use chunk-prefixed asset name.
+                dest_name = f"{sanitize_name(chunk_name)}__{img.name}"
+                dest = assets_dir / dest_name
+                problems.append(f"asset_name_collision_renamed:{img.name}->{dest_name}")
+            if not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(img, dest)
+                copied += 1
+            mapping[f"images/{img.name}"] = f"assets/{dest_name}"
+            mapping[f"./images/{img.name}"] = f"assets/{dest_name}"
+
+    # Replace exact local paths first.
+    for old, new in sorted(mapping.items(), key=lambda x: len(x[0]), reverse=True):
+        md = md.replace(old, new)
+    # Common fallback.
+    md = md.replace("](images/", "](assets/")
+    md = md.replace('src="images/', 'src="assets/')
+    md = md.replace("src='images/", "src='assets/")
+    return md, copied, problems
+
+
+def command_assemble(args) -> None:
+    project = project_path_from_args(args)
+    source_dir = project / args.normalized_dir
+    out_path = (project / args.out).resolve() if args.out else default_assembled_path(project, "combined_raw")
+    assets_dir = out_path.parent / "assets"
+    reports_dir = project / "07_reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    if not source_dir.exists():
+        raise SystemExit(f"Source layer not found: {source_dir}")
+    if out_path.exists() and not args.overwrite:
+        raise SystemExit(f"Output already exists. Use --overwrite to replace: {out_path}")
+    if assets_dir.exists() and args.overwrite:
+        shutil.rmtree(assets_dir)
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    chunks = find_chunk_markdowns(source_dir)
+    if not chunks:
+        raise SystemExit(f"No Markdown files found under source layer: {source_dir}")
+
+    order_details: dict[str, tuple[str, int]] = {}
+    order_rows = [] if args.ignore_assembly_order else read_csv(assembly_order_path(project))
+    order_map = {} if args.ignore_assembly_order else load_assembly_order(project, args.normalized_dir)
+    if order_rows:
+        staleness_rows = write_assembly_order_staleness_report(project, args.normalized_dir, chunks, order_rows)
+        stale_problem_rows = [
+            r for r in staleness_rows
+            if r.get("status") not in {"ok", ""} or r.get("identity_status") == "detached_from_return_identity"
+        ]
+        if stale_problem_rows:
+            print(f"Warning: {len(stale_problem_rows)} assembly_order.csv stale/detached row(s). See {assembly_order_staleness_report_path(project)}")
+    else:
+        staleness_rows = []
+        write_csv(assembly_order_staleness_report_path(project), staleness_rows, ASSEMBLY_ORDER_STALENESS_FIELDS)
+    identity_authority = IdentityAuthority(project)
+
+    def _assembly_order_sort_value(row: dict) -> tuple[int, tuple, str]:
+        try:
+            explicit = int(float(str(row.get("order", "")).strip()))
+        except Exception:
+            explicit = 999999
+        return (explicit, natural_key(str(row.get("display_title") or row.get("chunk_name") or row.get("md_path") or "")), str(row.get("md_path", "")))
+
+    filtered_chunks = []
+    for item in chunks:
+        chunk_name, _chunk_dir, md_path = item
+        row = assembly_order_row_for(project, args.normalized_dir, chunk_name, md_path, order_map) if order_map else None
+        if row is not None and not truthy(row.get("include", "true")):
+            order_details[chunk_name] = ("assembly_order:excluded", 1000)
+            continue
+        filtered_chunks.append(item)
+    chunks = filtered_chunks
+
+    def _assemble_sort(item):
+        chunk_name, _chunk_dir, md_path = item
+        row = assembly_order_row_for(project, args.normalized_dir, chunk_name, md_path, order_map) if order_map else None
+        if row is not None:
+            order_details[chunk_name] = ("assembly_order", 1000)
+            return (0, _assembly_order_sort_value(row), chunk_name)
+        key, source, score = assembly_order_info(project, chunk_name, md_path)
+        order_details[chunk_name] = (source, score)
+        return (1, key, chunk_name)
+    chunks.sort(key=_assemble_sort)
+
+    if not chunks:
+        raise SystemExit("No included Markdown chunks found. Check 01_plan/assembly_order.csv include values or rerun assembly-order-init.")
+
+    manifest = parse_simple_manifest(project)
+    book_id = sanitize_name(manifest.get("book_id", "combined"))
+    assembled_lines: list[str] = []
+    chunk_report: list[dict] = []
+    line_map_rows: list[dict] = []
+
+    def append_line(line: str, chunk_name: str = "", source_file: str = "", source_line: str | int = "", role: str = "") -> None:
+        assembled_lines.append(line)
+        if args.line_map == "full":
+            line_map_rows.append({
+                "assembled_line": len(assembled_lines),
+                "chunk_id": chunk_name,
+                "source_file": source_file,
+                "source_line": source_line,
+                "role": role,
+            })
+
+    append_line(f"# {book_id} combined Markdown", role="title")
+    append_line("", role="blank")
+    append_line("<!-- ASSEMBLED_BY: book_pipeline.py assemble -->", role="assembly_header")
+    append_line(f"<!-- ASSEMBLED_SOURCE_LAYER: {rel_to_project(project, source_dir)} -->", role="assembly_header")
+    append_line("<!-- NOTE: This may be selected scope, whole-file MinerU output, orphan intake, or planned chunks. -->", role="assembly_header")
+    append_line("", role="blank")
+
+    for idx, (chunk_name, chunk_dir, md_path) in enumerate(chunks, start=1):
+        raw_lines = read_text_safely(md_path).strip().splitlines()
+        md_text = "\n".join(raw_lines)
+        md_text, copied, problems = rewrite_chunk_image_links(md_text, chunk_name, chunk_dir, assets_dir)
+        md_lines = md_text.splitlines()
+
+        append_line("", role="blank")
+        start_boundary_line = len(assembled_lines) + 1
+        append_line(
+            f"<!-- CHUNK_START: {chunk_name} | source={rel_to_project(project, md_path)} | order={idx} -->",
+            chunk_name,
+            rel_to_project(project, md_path),
+            "",
+            "chunk_start",
+        )
+        append_line("", chunk_name, rel_to_project(project, md_path), "", "blank")
+        first_content_line = len(assembled_lines) + 1
+        for source_line_no, line in enumerate(md_lines, start=1):
+            append_line(line, chunk_name, rel_to_project(project, md_path), source_line_no, "content")
+        last_content_line = len(assembled_lines)
+        append_line("", chunk_name, rel_to_project(project, md_path), "", "blank")
+        end_boundary_line = len(assembled_lines) + 1
+        append_line(
+            f"<!-- CHUNK_END: {chunk_name} -->",
+            chunk_name,
+            rel_to_project(project, md_path),
+            "",
+            "chunk_end",
+        )
+
+        rid_row, rid_score, _rid_reason = identity_authority.best_identity_for_chunk(chunk_name, md_path)
+        stale_warning = assembly_staleness_warning_for_chunk(staleness_rows, chunk_name, md_path, project)
+        chunk_report.append({
+            "order": idx,
+            "chunk_name": chunk_name,
+            "md_path": rel_to_project(project, md_path),
+            "assembled_chunk_start_line": start_boundary_line,
+            "assembled_content_start_line": first_content_line,
+            "assembled_content_end_line": last_content_line,
+            "assembled_chunk_end_line": end_boundary_line,
+            "images_copied": copied,
+            "order_source": order_details.get(chunk_name, ("", 0))[0],
+            "order_score": order_details.get(chunk_name, ("", 0))[1],
+            "identity_upload_name": rid_row.get("upload_name", "") if rid_row else "",
+            "identity_upload_index": rid_row.get("upload_index", "") if rid_row else "",
+            "identity_page_start": rid_row.get("page_start", "") if rid_row else "",
+            "identity_page_end": rid_row.get("page_end", "") if rid_row else "",
+            "identity_confidence": rid_row.get("confidence", rid_score) if rid_row else "",
+            "stale_order_warning": stale_warning,
+            "problems": ";".join(problems),
+        })
+
+    write_text_safely(out_path, "\n".join(assembled_lines) + "\n")
+    write_csv(reports_dir / "assembly_report.csv", chunk_report, ASSEMBLY_REPORT_FIELDS)
+    if args.line_map == "full":
+        write_csv(reports_dir / "assembly_line_map.csv", line_map_rows, ["assembled_line", "chunk_id", "source_file", "source_line", "role"])
+    elif args.line_map == "chunk":
+        # Compact line map: one row per chunk. Usually enough for assembled-first regex work.
+        write_csv(reports_dir / "assembly_line_map.csv", chunk_report, ASSEMBLY_REPORT_FIELDS)
+    print(f"Assembled {len(chunks)} unit(s).")
+    print(f"Output: {out_path}")
+    print(f"Line map: {reports_dir / 'assembly_line_map.csv'}")
+
+
+# -----------------------------------------------------------------------------
+# Regex scan / handle insertion on assembled Markdown
+# -----------------------------------------------------------------------------
+
+REGEX_RULE_FIELDS = [
+    "rule_id", "category", "regex", "flags", "scope", "handle_template", "enabled", "confidence", "notes"
+]
+REGEX_MATCH_FIELDS = [
+    "match_id", "input_file", "line_no", "category", "rule_id", "matched_text", "handle_preview", "status", "edited_handle", "notes"
+]
+HANDLE_MAP_FIELDS = [
+    "handle", "file", "line_no", "target_line_after_insert", "category", "rule_id", "match_id", "source_line_before_insert"
+]
+
+
+def slugify(text: str, max_len: int = 60) -> str:
+    text = re.sub(r"<[^>]+>", " ", str(text))
+    text = re.sub(r"[^A-Za-z0-9]+", "-", text.lower()).strip("-")
+    return (text[:max_len].strip("-") or "unnamed")
+
+
+def default_regex_rules() -> list[dict]:
+    return [
+        {
+            "rule_id": "md_h1_chapter",
+            "category": "chapter",
+            "regex": r"^#\s+(?P<title>.+)$",
+            "flags": "",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:chapter:{slug_title} -->",
+            "enabled": "yes",
+            "confidence": "medium",
+            "notes": "Markdown H1 as chapter/book-level unit.",
+        },
+        {
+            "rule_id": "numbered_chapter",
+            "category": "chapter",
+            "regex": r"^\s*(Chapter\s+)?(?P<num>\d{1,2})\s+(?P<title>[A-Z][^\n]{2,})$",
+            "flags": "IGNORECASE",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:c{num}:chapter:{slug_title} -->",
+            "enabled": "yes",
+            "confidence": "medium",
+            "notes": "Common numbered chapter line.",
+        },
+        {
+            "rule_id": "theorem_line",
+            "category": "theorem",
+            "regex": r"^\s*(Theorem|Thm\.)\s*(?P<num>[0-9.]+)?\s*(?P<title>.*)$",
+            "flags": "IGNORECASE",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:thm:{num}:{slug_title} -->",
+            "enabled": "yes",
+            "confidence": "medium",
+            "notes": "Theorem line. Edit for book-specific style.",
+        },
+        {
+            "rule_id": "lemma_line",
+            "category": "lemma",
+            "regex": r"^\s*Lemma\s*(?P<num>[0-9.]+)?\s*(?P<title>.*)$",
+            "flags": "IGNORECASE",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:lem:{num}:{slug_title} -->",
+            "enabled": "yes",
+            "confidence": "medium",
+            "notes": "Lemma line.",
+        },
+        {
+            "rule_id": "corollary_line",
+            "category": "corollary",
+            "regex": r"^\s*Corollary\s*(?P<num>[0-9.]+)?\s*(?P<title>.*)$",
+            "flags": "IGNORECASE",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:cor:{num}:{slug_title} -->",
+            "enabled": "yes",
+            "confidence": "medium",
+            "notes": "Corollary line.",
+        },
+        {
+            "rule_id": "proof_line",
+            "category": "proof",
+            "regex": r"^\s*((?P<num>\d+(\.\d+)*)\s+)?Proof[:.]?\s*(?P<title>.*)$",
+            "flags": "IGNORECASE",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:proof:{num}:{line} -->",
+            "enabled": "yes",
+            "confidence": "medium",
+            "notes": "Covers Proof:, Proof., and numbered Proof forms.",
+        },
+        {
+            "rule_id": "example_line",
+            "category": "example",
+            "regex": r"^\s*Example\s*(?P<num>[0-9.]+)?\s*(?P<title>.*)$",
+            "flags": "IGNORECASE",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:ex:{num}:{slug_title} -->",
+            "enabled": "yes",
+            "confidence": "medium",
+            "notes": "Example line.",
+        },
+        {
+            "rule_id": "custom_little_piggy",
+            "category": "custom",
+            "regex": r"^\s*little piggy\b(?P<title>.*)$",
+            "flags": "IGNORECASE",
+            "scope": "line",
+            "handle_template": "<!-- BK:{book}:custom:piggy:{match_index} -->",
+            "enabled": "no",
+            "confidence": "manual",
+            "notes": "Example of arbitrary book-specific style. Enable/edit if needed.",
+        },
+    ]
+
+
+def regex_rules_path(project: Path) -> Path:
+    return project / "01_plan" / "regex_rules.csv"
+
+
+def regex_review_path(project: Path) -> Path:
+    return project / "05_review" / "regex" / "regex_review.csv"
+
+
+def parse_regex_flags(flag_text: str) -> int:
+    flags = 0
+    for item in str(flag_text or "").replace("|", ",").replace(";", ",").split(","):
+        item = item.strip().upper()
+        if not item:
+            continue
+        if item in {"I", "IGNORECASE", "RE.I"}:
+            flags |= re.IGNORECASE
+        elif item in {"M", "MULTILINE", "RE.M"}:
+            flags |= re.MULTILINE
+        elif item in {"S", "DOTALL", "RE.S"}:
+            flags |= re.DOTALL
+    return flags
+
+
+def render_handle_template(template: str, row: dict, match: re.Match, book_id: str, line_no: int, match_index: int) -> str:
+    groups = {k: (v or "") for k, v in match.groupdict().items()}
+    data = {
+        "book": sanitize_name(book_id),
+        "line": line_no,
+        "match_index": match_index,
+        "matched": match.group(0).strip(),
+        "slug_match": slugify(match.group(0)),
+        "category": row.get("category", "custom"),
+        "rule_id": row.get("rule_id", "rule"),
+    }
+    data.update(groups)
+    title = groups.get("title", "") or match.group(0)
+    data["slug_title"] = slugify(title)
+    # Avoid empty placeholders like {num} causing ugly double colons.
+    try:
+        rendered = template.format(**data)
+    except Exception:
+        rendered = f"<!-- BK:{data['book']}:{data['category']}:{data['rule_id']}:{line_no} -->"
+    rendered = re.sub(r":{2,}", ":", rendered)
+    rendered = rendered.replace(": -->", " -->")
+    if not rendered.strip().startswith("<!--"):
+        rendered = "<!-- " + rendered.strip() + " -->"
+    return rendered.strip()
+
+
+def command_regex_init(args) -> None:
+    project = project_path_from_args(args)
+    path = regex_rules_path(project)
+    if path.exists() and not args.overwrite:
+        print(f"Regex rules already exist: {path}")
+        print("Use --overwrite to recreate defaults.")
+        return
+    write_csv(path, default_regex_rules(), REGEX_RULE_FIELDS)
+    print(f"Created regex rules: {path}")
+
+
+def resolve_assembled_input(project: Path, input_arg: str | None) -> Path:
+    if input_arg:
+        p = Path(input_arg)
+        if not p.is_absolute():
+            p = project / p
+        if not p.exists():
+            raise SystemExit(f"Input Markdown not found: {p}")
+        return p.resolve()
+    latest = latest_assembled_file(project)
+    if latest:
+        return latest.resolve()
+    raise SystemExit("No assembled Markdown found. Run assemble first or pass --input path/to/file.md")
+
+
+def command_regex_scan(args) -> None:
+    project = project_path_from_args(args)
+    input_file = resolve_assembled_input(project, args.input)
+    rules = read_csv(regex_rules_path(project)) or default_regex_rules()
+    book_id = sanitize_name(parse_simple_manifest(project).get("book_id", input_file.stem))
+    lines = read_text_safely(input_file).splitlines()
+    rows: list[dict] = []
+    match_index = 1
+    for line_no, line in enumerate(lines, start=1):
+        # Do not treat the generated assembled-book title as a chapter candidate.
+        if line_no == 1 and re.match(r"^#\s+.+\s+combined Markdown\s*$", line, flags=re.IGNORECASE):
+            continue
+        for rule in rules:
+            if not boolish(rule.get("enabled"), default=False):
+                continue
+            pattern = rule.get("regex", "")
+            if not pattern:
+                continue
+            try:
+                rx = re.compile(pattern, parse_regex_flags(rule.get("flags", "")))
+            except re.error as e:
+                rows.append({
+                    "match_id": f"regex_error_{match_index:06d}",
+                    "input_file": rel_to_project(project, input_file),
+                    "line_no": "",
+                    "category": rule.get("category", ""),
+                    "rule_id": rule.get("rule_id", ""),
+                    "matched_text": f"REGEX ERROR: {e}",
+                    "handle_preview": "",
+                    "status": "regex_error",
+                    "edited_handle": "",
+                    "notes": rule.get("notes", ""),
+                })
+                match_index += 1
+                continue
+            m = rx.search(line)
+            if not m:
+                continue
+            handle = render_handle_template(rule.get("handle_template", ""), rule, m, book_id, line_no, match_index)
+            rows.append({
+                "match_id": f"rx_{match_index:06d}",
+                "input_file": rel_to_project(project, input_file),
+                "line_no": line_no,
+                "category": rule.get("category", ""),
+                "rule_id": rule.get("rule_id", ""),
+                "matched_text": line.strip()[:500],
+                "handle_preview": handle,
+                "status": "pending",
+                "edited_handle": "",
+                "notes": rule.get("notes", ""),
+            })
+            match_index += 1
+    out = project / "07_reports" / "regex_matches.csv"
+    review = regex_review_path(project)
+    write_csv(out, rows, REGEX_MATCH_FIELDS)
+    if not review.exists() or args.overwrite_review:
+        write_csv(review, rows, REGEX_MATCH_FIELDS)
+    print(f"Regex matches: {len(rows)}")
+    print(f"Report: {out}")
+    print(f"Review: {review}")
+
+
+def command_regex_import_rules(args) -> None:
+    project = project_path_from_args(args)
+    source = Path(args.file)
+    if not source.is_absolute():
+        source = project / source
+    rows = read_csv(source)
+    if not rows:
+        raise SystemExit(f"No rows found in rule file: {source}")
+    fixed = [{k: row.get(k, "") for k in REGEX_RULE_FIELDS} for row in rows]
+    dest = regex_rules_path(project)
+    if args.append and dest.exists():
+        existing = read_csv(dest)
+        fixed = existing + fixed
+    write_csv(dest, fixed, REGEX_RULE_FIELDS)
+    print(f"Imported {len(rows)} regex rule(s) into {dest}")
+
+
+def command_regex_review_html(args) -> None:
+    project = project_path_from_args(args)
+    review = regex_review_path(project)
+    rows = read_csv(review)
+    out = project / "05_review" / "regex" / "regex_review.html"
+    parts = ["<!doctype html><meta charset='utf-8'><title>Regex Review</title>",
+             "<style>body{font-family:Arial;margin:24px} table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px;vertical-align:top}code{white-space:pre-wrap}</style>",
+             "<h1>Regex Review</h1><p>Edit <code>05_review/regex/regex_review.csv</code>: set <code>status=accept</code>, <code>reject</code>, or fill <code>edited_handle</code>.</p>",
+             "<table><tr><th>line</th><th>category</th><th>rule</th><th>matched text</th><th>handle preview</th><th>status</th></tr>"]
+    for r in rows:
+        parts.append(
+            f"<tr><td>{html.escape(str(r.get('line_no','')))}</td>"
+            f"<td>{html.escape(r.get('category',''))}</td>"
+            f"<td>{html.escape(r.get('rule_id',''))}</td>"
+            f"<td><code>{html.escape(r.get('matched_text',''))}</code></td>"
+            f"<td><code>{html.escape(r.get('edited_handle') or r.get('handle_preview',''))}</code></td>"
+            f"<td>{html.escape(r.get('status',''))}</td></tr>"
+        )
+    parts.append("</table>")
+    write_text_safely(out, "\n".join(parts))
+    print(f"Wrote: {out}")
+
+
+def accepted_status(value: str) -> bool:
+    return str(value or "").strip().lower() in {"accept", "accepted", "yes", "insert", "insert_handle", "edit_handle"}
+
+
+def handle_inner(handle: str) -> str:
+    h = handle.strip()
+    if h.startswith("<!--") and h.endswith("-->"):
+        return h[4:-3].strip()
+    return h
+
+
+def command_insert_handles(args) -> None:
+    project = project_path_from_args(args)
+    input_file = resolve_assembled_input(project, args.input)
+    out_path = (project / args.out).resolve() if args.out else input_file.with_name(input_file.stem.replace("_raw", "") + "_marked.md")
+    if out_path.exists() and not args.overwrite:
+        raise SystemExit(f"Output exists. Use --overwrite to replace: {out_path}")
+    rows = read_csv(project / args.review)
+    if not rows:
+        raise SystemExit(f"No review rows found: {project / args.review}")
+    source_lines = read_text_safely(input_file).splitlines()
+    inserts: list[tuple[int, dict, str]] = []
+    seen_handles: set[str] = set()
+    log_rows: list[dict] = []
+    for r in rows:
+        accept_row = accepted_status(r.get("status", ""))
+        if getattr(args, "accept_all", False) and str(r.get("status", "")).strip().lower() not in {"regex_error", "error", "reject", "rejected", "skip"}:
+            accept_row = True
+        if not accept_row:
+            continue
+        try:
+            line_no = int(float(str(r.get("line_no", "")).strip()))
+        except Exception:
+            continue
+        handle = (r.get("edited_handle") or r.get("handle_preview") or "").strip()
+        if not handle:
+            continue
+        if handle in seen_handles:
+            log_rows.append({**r, "insert_status": "duplicate_in_review", "handle": handle})
+            continue
+        seen_handles.add(handle)
+        # Avoid inserting if handle already exists anywhere in source.
+        if any(handle in line for line in source_lines):
+            log_rows.append({**r, "insert_status": "already_exists", "handle": handle})
+            continue
+        inserts.append((line_no, r, handle))
+    # Insert from bottom to top so source line numbers remain valid.
+    output_lines = list(source_lines)
+    for line_no, r, handle in sorted(inserts, key=lambda x: x[0], reverse=True):
+        idx = max(0, min(len(output_lines), line_no - 1))
+        output_lines.insert(idx, handle)
+        log_rows.append({**r, "insert_status": "inserted", "handle": handle, "source_line_before_insert": line_no})
+    write_text_safely(out_path, "\n".join(output_lines) + "\n")
+    write_csv(project / "07_reports" / "handle_insert_log.csv", log_rows, list(REGEX_MATCH_FIELDS) + ["insert_status", "handle", "source_line_before_insert"])
+    build_handle_map(project, out_path, log_rows)
+    print(f"Inserted {sum(1 for r in log_rows if r.get('insert_status') == 'inserted')} handle(s).")
+    print(f"Output: {out_path}")
+    print(f"Handle map: {project / '07_reports' / 'handle_map.csv'}")
+
+
+def build_handle_map(project: Path, marked_file: Path, insert_log_rows: list[dict] | None = None) -> None:
+    log_by_handle = {}
+    for r in insert_log_rows or []:
+        h = r.get("handle", "")
+        if h:
+            log_by_handle[h] = r
+    rows: list[dict] = []
+    lines = read_text_safely(marked_file).splitlines()
+    for i, line in enumerate(lines, start=1):
+        if "<!--" in line and "BK:" in line and "-->" in line:
+            handle = line.strip()
+            r = log_by_handle.get(handle, {})
+            rows.append({
+                "handle": handle_inner(handle),
+                "file": rel_to_project(project, marked_file),
+                "line_no": i,
+                "target_line_after_insert": i + 1,
+                "category": r.get("category", ""),
+                "rule_id": r.get("rule_id", ""),
+                "match_id": r.get("match_id", ""),
+                "source_line_before_insert": r.get("source_line_before_insert", ""),
+            })
+    write_csv(project / "07_reports" / "handle_map.csv", rows, HANDLE_MAP_FIELDS)
+
+
+def command_handle_map(args) -> None:
+    project = project_path_from_args(args)
+    file = resolve_assembled_input(project, args.input)
+    build_handle_map(project, file, None)
+    print(f"Wrote: {project / '07_reports' / 'handle_map.csv'}")
+
+
+DEFAULT_BAD_TOP_HEADING_REGEX = r"^#\s+(?P<title>(Proofs?|Examples?|Corollar(?:y|ies)|Theorems?|Lemmas?|Propositions?|Remarks?|Exercises?|Problems?|Solutions?)(\b.*)?)$"
+
+
+def command_clean_assembled_headings(args) -> None:
+    """Demote/remove MinerU-created false top-level headings in an assembled Markdown file."""
+    project = project_path_from_args(args)
+    input_file = resolve_assembled_input(project, args.input)
+    out_path = (project / args.out).resolve() if args.out else input_file.with_name(input_file.stem + "_heading_cleaned.md")
+    if out_path.exists() and not args.overwrite:
+        raise SystemExit(f"Output exists. Use --overwrite to replace: {out_path}")
+    pattern = args.regex or DEFAULT_BAD_TOP_HEADING_REGEX
+    try:
+        rx = re.compile(pattern, flags=re.IGNORECASE)
+    except re.error as e:
+        raise SystemExit(f"Bad regex: {e}")
+    mode = args.mode
+    lines = read_text_safely(input_file).splitlines()
+    out_lines: list[str] = []
+    rows: list[dict] = []
+    for line_no, line in enumerate(lines, start=1):
+        m = rx.match(line)
+        if not m:
+            out_lines.append(line)
+            continue
+        title = m.groupdict().get("title") or line.lstrip("# ").strip()
+        if mode == "plain":
+            new_line = title.strip()
+        elif mode == "demote":
+            new_line = "### " + title.strip()
+        elif mode == "bold":
+            new_line = "**" + title.strip() + "**"
+        else:
+            new_line = title.strip()
+        out_lines.append(new_line)
+        rows.append({
+            "file": rel_to_project(project, input_file),
+            "line_no": line_no,
+            "old_line": line,
+            "new_line": new_line,
+            "mode": mode,
+            "regex": pattern,
+        })
+    write_text_safely(out_path, "\n".join(out_lines) + "\n")
+    write_csv(project / "07_reports" / "clean_heading_report.csv", rows, ["file", "line_no", "old_line", "new_line", "mode", "regex"])
+    print(f"Cleaned false headings: {len(rows)}")
+    print(f"Output: {out_path}")
+    print(f"Report: {project / '07_reports' / 'clean_heading_report.csv'}")
+
+
+def command_tag_cluster_map(args) -> None:
+    """Group inserted BK handles by nearest chapter-level handle/category for assistant-readable review."""
+    project = project_path_from_args(args)
+    handle_rows = read_csv(project / "07_reports" / "handle_map.csv")
+    if not handle_rows:
+        raise SystemExit("No handle_map.csv found. Run insert-handles or handle-map first.")
+    # Sort by line number and group under last category=chapter handle. If none, use FRONT/UNGROUPED.
+    def line_key(r):
+        try:
+            return int(float(r.get("line_no", "0") or 0))
+        except Exception:
+            return 0
+    handle_rows.sort(key=line_key)
+    groups: dict[str, dict] = {}
+    current = "FRONT_OR_UNGROUPED"
+    for r in handle_rows:
+        category = (r.get("category") or "unknown").strip().lower()
+        handle = r.get("handle", "")
+        if category in {"chapter", "part", "section"} and (category == "chapter" or args.section_as_group):
+            current = handle or f"{category}_{line_key(r)}"
+        g = groups.setdefault(current, {"group_handle": current, "items": [], "counts": {}})
+        g["items"].append(r)
+        g["counts"][category] = g["counts"].get(category, 0) + 1
+    csv_rows: list[dict] = []
+    md_lines = ["# Tag Cluster Map", "", "Grouped by nearest accepted chapter handle unless `--section-as-group` was used.", ""]
+    for group_handle, g in groups.items():
+        counts = g["counts"]
+        summary = "; ".join(f"{k}:{v}" for k, v in sorted(counts.items()))
+        csv_rows.append({"group_handle": group_handle, "counts": summary, "item_count": len(g["items"])})
+        md_lines.append(f"## {group_handle}")
+        md_lines.append("")
+        md_lines.append(f"Count summary: `{summary}`")
+        md_lines.append("")
+        md_lines.append("| line | category | handle |")
+        md_lines.append("|---:|---|---|")
+        for r in g["items"]:
+            md_lines.append(f"| {r.get('line_no','')} | {r.get('category','')} | `{r.get('handle','')}` |")
+        md_lines.append("")
+    out_csv = project / "07_reports" / "tag_cluster_map.csv"
+    out_md = project / "07_reports" / "TAG_CLUSTER_MAP.md"
+    write_csv(out_csv, csv_rows, ["group_handle", "counts", "item_count"])
+    write_text_safely(out_md, "\n".join(md_lines) + "\n")
+    print(f"Wrote: {out_csv}")
+    print(f"Wrote: {out_md}")
+
+
+def command_regex_status(args) -> None:
+    project = project_path_from_args(args)
+    matches = read_csv(project / "07_reports" / "regex_matches.csv")
+    review = read_csv(regex_review_path(project))
+    handles = read_csv(project / "07_reports" / "handle_map.csv")
+    accepted = sum(1 for r in review if accepted_status(r.get("status", "")))
+    lines = [
+        "# Regex / Handle Status",
+        "",
+        f"Regex matches: {len(matches)}",
+        f"Review rows: {len(review)}",
+        f"Accepted rows: {accepted}",
+        f"Handles mapped: {len(handles)}",
+        "",
+        "Typical route:",
+        "",
+        "```powershell",
+        "python book_pipeline.py assemble --project . --line-map chunk --overwrite",
+        "python book_pipeline.py regex-init --project .",
+        "python book_pipeline.py regex-scan --project . --overwrite-review",
+        "python book_pipeline.py regex-review-html --project .",
+        "# edit 05_review/regex/regex_review.csv",
+        "python book_pipeline.py approve-regex-review --project .",
+        "python book_pipeline.py insert-handles --project . --overwrite",
+        "python book_pipeline.py handle-map --project . --input 06_assembled/<book>_marked.md",
+        "```",
+    ]
+    out = project / "07_reports" / "REGEX_STATUS.md"
+    write_text_safely(out, "\n".join(lines) + "\n")
+    if args.print:
+        print("\n".join(lines))
+    else:
+        print(f"Wrote: {out}")
+
+
+def command_approve_regex_review(args) -> None:
+    """Approve review rows in one operation so insert-handles can run without manual CSV editing."""
+    project = project_path_from_args(args)
+    review_path = Path(args.review)
+    if not review_path.is_absolute():
+        review_path = project / review_path
+    rows, fields = read_csv_with_fieldnames(review_path) if 'read_csv_with_fieldnames' in globals() else (read_csv(review_path), REGEX_MATCH_FIELDS)
+    if not rows:
+        raise SystemExit(f"No regex review rows found: {review_path}. Run regex-scan first.")
+    if "status" not in fields:
+        fields.append("status")
+    changed = 0
+    skipped = 0
+    for r in rows:
+        current = str(r.get("status", "")).strip().lower()
+        if current in {"regex_error", "error"}:
+            skipped += 1
+            continue
+        if getattr(args, "only_pending", False) and current not in {"", "pending", "review", "review_heading"}:
+            skipped += 1
+            continue
+        if getattr(args, "only_with_handle", False) and not (r.get("edited_handle") or r.get("handle_preview")):
+            skipped += 1
+            continue
+        if r.get("status") != "accept":
+            r["status"] = "accept"
+            changed += 1
+    write_csv(review_path, rows, fields)
+    # Refresh HTML so the UI reflects approval immediately.
+    try:
+        class _Args: pass
+        a = _Args(); a.project = str(project)
+        command_regex_review_html(a)
+    except Exception:
+        pass
+    print(f"Approved {changed} regex review row(s). Skipped {skipped} row(s).")
+    print(f"Review: {review_path}")
+
+
+
+# -----------------------------------------------------------------------------
+# Assistant patch + packet exchange portal
+# -----------------------------------------------------------------------------
+
+ASSISTANT_PATCH_REPORT_FIELDS = [
+    "patch_id", "patch_file", "operation", "selector", "status", "matched_count",
+    "target", "field", "old_value", "new_value", "message"
+]
+
+
+def read_csv_with_fieldnames(path: Path) -> tuple[list[dict], list[str]]:
+    if not path.exists():
+        return [], []
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        return list(reader), list(reader.fieldnames or [])
+
+
+def append_unique(seq: list[str], values) -> list[str]:
+    out = list(seq)
+    for v in values:
+        v = str(v or "").strip()
+        if v and v not in out:
+            out.append(v)
+    return out
+
+
+def load_json_patch(path: Path) -> dict:
+    try:
+        return json.loads(read_text_safely(path))
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"Assistant patch must be JSON. Error in {path}: {e}")
+
+
+def simple_patch_template(project: Path) -> dict:
+    latest = latest_assembled_file(project)
+    return {
+        "patch_id": "assistant_bookmark_batch_v1",
+        "patch_role": "assistant_suggestion",
+        "target": "regex_review",
+        "base_file": rel_to_project(project, latest) if latest else "06_assembled/BOOK_combined_raw.md",
+        "assistant_instructions": [
+            "Produce JSON only. Do not use absolute paths.",
+            "Prefer selectors by handle/id or match_id. Use text/context selectors only for batch fixes.",
+            "Use row_updates to correct detected bookmarks/header actions in regex_review.csv.",
+            "Use add_patterns to propose book-specific regex rules. Keep risky rules enabled=no until tested.",
+        ],
+        "add_columns": [
+            {"name": "confidence", "type": "select", "options": ["low", "medium", "high"]},
+            {"name": "warn", "type": "long_text"},
+            {"name": "assistant_remark", "type": "long_text"},
+        ],
+        "row_updates": [
+            {
+                "purpose": "Clean one known item. Replace BOOK and id with the real candidate id.",
+                "match": {"match_id": "rx_000001"},
+                "set": {
+                    "edited_handle": "<!-- id:BOOK.c03.thm.3-5 -->",
+                    "confidence": "high",
+                    "warn": "Do not slug the theorem's first sentence into the local marker.",
+                    "status": "accept",
+                },
+            },
+            {
+                "purpose": "Batch-demote false top-level Example headings.",
+                "match": {"matched_text_contains": "# Example"},
+                "set": {
+                    "heading_action": "demote",
+                    "proposed_heading_level": "3",
+                    "confidence": "medium",
+                    "warn": "Likely false top-level heading from OCR/MinerU.",
+                },
+            },
+        ],
+        "add_patterns": [
+            {
+                "rule_id": "book_specific_theorem_v1",
+                "category": "theorem",
+                "regex": r"^\s*Theorem\s+(?P<num>\d+(?:\.\d+)*)\.\s+(?P<body>.+)$",
+                "flags": "IGNORECASE",
+                "scope": "line_or_heading_text",
+                "handle_template": "<!-- id:{book}.thm.{num} -->",
+                "enabled": "no",
+                "confidence": "medium",
+                "notes": "Example rule for untitled theorem sentences. Test before enabling.",
+            }
+        ],
+    }
+
+
+def command_assistant_patch_template(args) -> None:
+    project = project_path_from_args(args)
+    out = Path(args.out) if args.out else project / "05_review" / "regex" / "assistant_patch_template.json"
+    if not out.is_absolute():
+        out = project / out
+    if out.exists() and not args.overwrite:
+        print(f"Template already exists: {out}")
+        print("Use --overwrite to recreate it.")
+        return
+    write_text_safely(out, json.dumps(simple_patch_template(project), ensure_ascii=False, indent=2) + "\n")
+    print(f"Wrote assistant patch template: {out}")
+
+
+def patch_selector_summary(selector: dict) -> str:
+    if not selector:
+        return "{}"
+    return "; ".join(f"{k}={v}" for k, v in sorted(selector.items()))
+
+
+def candidate_ids_for_row(row: dict) -> set[str]:
+    ids = set()
+    for k in ("handle", "edited_handle", "handle_preview", "manual_id", "id"):
+        v = (row.get(k) or "").strip()
+        if not v:
+            continue
+        if v.startswith("<!--"):
+            v = handle_inner(v)
+        m = re.search(r"\bid\s*:\s*([^;\s]+)", v)
+        ids.add(m.group(1) if m else v)
+    return {x for x in ids if x}
+
+
+def review_row_matches_selector(row: dict, selector: dict) -> bool:
+    for key, expected in (selector or {}).items():
+        if expected is None or expected == "":
+            continue
+        exp = str(expected)
+        key_lower = key.lower()
+        if key_lower == "id":
+            if exp not in candidate_ids_for_row(row):
+                return False
+        elif key_lower in {"match_id", "category", "rule_id", "status"}:
+            if str(row.get(key_lower, "")) != exp:
+                return False
+        elif key_lower in {"line", "line_no"}:
+            try:
+                if int(float(str(row.get("line_no", "")))) != int(float(exp)):
+                    return False
+            except Exception:
+                return False
+        elif key_lower == "matched_text_contains":
+            if exp.lower() not in str(row.get("matched_text", "")).lower():
+                return False
+        elif key_lower.endswith("_contains"):
+            field = key_lower[:-9]
+            if exp.lower() not in str(row.get(field, "")).lower():
+                return False
+        else:
+            if str(row.get(key, "")) != exp:
+                return False
+    return True
+
+
+def patch_column_names(add_columns) -> list[str]:
+    names = []
+    for c in add_columns or []:
+        if isinstance(c, str):
+            name = c.strip()
+        elif isinstance(c, dict):
+            name = str(c.get("name", "")).strip()
+        else:
+            name = ""
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def command_apply_assistant_patch(args) -> None:
+    project = project_path_from_args(args)
+    patch_file = Path(args.file)
+    if not patch_file.is_absolute():
+        patch_file = project / patch_file
+    patch = load_json_patch(patch_file)
+    patch_id = str(patch.get("patch_id") or patch_file.stem)
+    review_path = Path(args.review)
+    if not review_path.is_absolute():
+        review_path = project / review_path
+    rows, fields = read_csv_with_fieldnames(review_path)
+    if not rows:
+        raise SystemExit(f"No review rows found: {review_path}. Run regex-scan first.")
+
+    new_fields = append_unique(fields, patch_column_names(patch.get("add_columns", [])))
+    for upd in patch.get("row_updates", []) or []:
+        if isinstance(upd, dict) and isinstance(upd.get("set", {}), dict):
+            new_fields = append_unique(new_fields, upd["set"].keys())
+    report_rows = []
+
+    for col in new_fields:
+        if col not in fields:
+            report_rows.append({
+                "patch_id": patch_id, "patch_file": rel_to_project(project, patch_file),
+                "operation": "add_column", "selector": "", "status": "preview" if args.dry_run else "applied",
+                "matched_count": "", "target": rel_to_project(project, review_path), "field": col,
+                "old_value": "", "new_value": "", "message": "column available in review CSV",
+            })
+
+    for upd in patch.get("row_updates", []) or []:
+        if not isinstance(upd, dict) or not isinstance(upd.get("match"), dict) or not isinstance(upd.get("set"), dict):
+            continue
+        selector = upd["match"]
+        set_map = upd["set"]
+        matched = [i for i, r in enumerate(rows) if review_row_matches_selector(r, selector)]
+        if not matched:
+            report_rows.append({
+                "patch_id": patch_id, "patch_file": rel_to_project(project, patch_file), "operation": "row_update",
+                "selector": patch_selector_summary(selector), "status": "no_match", "matched_count": 0,
+                "target": rel_to_project(project, review_path), "field": "", "old_value": "", "new_value": "",
+                "message": "selector matched no rows",
+            })
+            continue
+        for idx in matched:
+            for field, value in set_map.items():
+                old = rows[idx].get(field, "")
+                new = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
+                report_rows.append({
+                    "patch_id": patch_id, "patch_file": rel_to_project(project, patch_file), "operation": "row_update",
+                    "selector": patch_selector_summary(selector), "status": "preview" if args.dry_run else "applied",
+                    "matched_count": len(matched), "target": f"{rel_to_project(project, review_path)}#{rows[idx].get('match_id','')}",
+                    "field": field, "old_value": old, "new_value": new, "message": "",
+                })
+                if not args.dry_run:
+                    rows[idx][field] = new
+
+    patterns = patch.get("add_patterns", []) or []
+    if patterns:
+        rules_path = regex_rules_path(project)
+        rule_rows, rule_fields = read_csv_with_fieldnames(rules_path)
+        by_id = {r.get("rule_id", ""): i for i, r in enumerate(rule_rows)}
+        for i, pat in enumerate(patterns, start=1):
+            if not isinstance(pat, dict):
+                continue
+            fixed = {k: str(pat.get(k, "")) for k in REGEX_RULE_FIELDS}
+            if not fixed["rule_id"]:
+                fixed["rule_id"] = f"assistant_pattern_{i:03d}"
+            if not fixed["enabled"]:
+                fixed["enabled"] = "no"
+            status = "preview" if args.dry_run else "applied"
+            message = ""
+            try:
+                re.compile(fixed.get("regex", ""), parse_regex_flags(fixed.get("flags", "")))
+            except re.error as e:
+                status = "invalid_regex"
+                message = str(e)
+            if not args.dry_run and status != "invalid_regex":
+                if fixed["rule_id"] in by_id:
+                    rule_rows[by_id[fixed["rule_id"]]].update(fixed)
+                    op = "update_pattern"
+                else:
+                    rule_rows.append(fixed)
+                    op = "add_pattern"
+            else:
+                op = "add_pattern"
+            report_rows.append({
+                "patch_id": patch_id, "patch_file": rel_to_project(project, patch_file), "operation": op,
+                "selector": fixed["rule_id"], "status": status, "matched_count": "", "target": rel_to_project(project, rules_path),
+                "field": "regex", "old_value": "", "new_value": fixed.get("regex", ""), "message": message,
+            })
+        if not args.dry_run:
+            write_csv(regex_rules_path(project), rule_rows, REGEX_RULE_FIELDS)
+
+    out = project / "07_reports" / "assistant_patch_apply_report.csv"
+    write_csv(out, report_rows, ASSISTANT_PATCH_REPORT_FIELDS)
+    if not args.dry_run:
+        write_csv(review_path, rows, new_fields)
+        try:
+            class _A: pass
+            a = _A(); a.project = str(project)
+            command_regex_review_html(a)
+        except Exception:
+            pass
+    print(f"Assistant patch: {patch_id}")
+    print(f"Mode: {'dry-run' if args.dry_run else 'applied'}")
+    print(f"Report: {out}")
+
+
+def packet_candidate_files(project: Path, input_file: Path | None) -> list[tuple[Path, str]]:
+    files: list[tuple[Path, str]] = []
+    def add(path: Path, arc: str | None = None):
+        if path and path.exists() and path.is_file():
+            files.append((path, arc or rel_to_project(project, path)))
+    add(regex_rules_path(project))
+    add(regex_review_path(project))
+    add(project / "05_review" / "regex" / "regex_review.html")
+    add(project / "07_reports" / "regex_matches.csv")
+    add(project / "07_reports" / "handle_map.csv")
+    add(project / "07_reports" / "tag_cluster_map.csv")
+    add(project / "07_reports" / "TAG_CLUSTER_MAP.md")
+    add(project / "07_reports" / "assembly_line_map.csv")
+    add(project / "07_reports" / "assembly_chunk_map.csv")
+    if input_file:
+        add(input_file)
+    else:
+        latest = latest_assembled_file(project)
+        if latest:
+            add(latest)
+    template = project / "05_review" / "regex" / "assistant_patch_template.json"
+    if not template.exists():
+        write_text_safely(template, json.dumps(simple_patch_template(project), ensure_ascii=False, indent=2) + "\n")
+    add(template)
+    return files
+
+
+def assistant_packet_instructions(project: Path) -> str:
+    return """# Assistant Work Packet Instructions
+
+You are reviewing an assembled mathematical Markdown book and its regex/bookmark review layer.
+
+Your output should be a single JSON file named `assistant_patch.json`. Do not use absolute paths.
+
+Read these files first:
+
+- `01_plan/regex_rules.csv`: current detector rules.
+- `05_review/regex/regex_review.csv`: editable review rows.
+- `07_reports/regex_matches.csv`: raw scan output.
+- assembled Markdown in `06_assembled/`: book text to inspect.
+- `assistant_patch_template.json`: schema/examples for your patch.
+
+You may propose:
+
+- `add_columns`: extra review columns such as confidence, warn, assistant_remark.
+- `row_updates`: batch edits to regex_review.csv.
+- `add_patterns`: new or revised regex rules.
+
+Keep local Markdown markers thin, such as `<!-- id:BOOK.c03.thm.3-5 -->`.
+Put explanations, warnings, and confidence in review columns, not in local markers.
+Prefer selectors by id or match_id. Use text/context selectors for broad batch corrections. Use line numbers only as a fallback.
+"""
+
+
+def command_export_assistant_packet(args) -> None:
+    project = project_path_from_args(args)
+    input_file = resolve_assembled_input(project, args.input) if args.input else latest_assembled_file(project)
+    packets_dir = project / "05_review" / "assistant_packets"
+    packets_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    out = Path(args.out) if args.out else packets_dir / f"assistant_work_packet_{stamp}.zip"
+    if not out.is_absolute():
+        out = project / out
+    if out.exists() and not args.overwrite:
+        raise SystemExit(f"Packet exists. Use --overwrite: {out}")
+    manifest_rows = []
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ASSISTANT_INSTRUCTIONS.md", assistant_packet_instructions(project))
+        manifest_rows.append({"archive_path": "ASSISTANT_INSTRUCTIONS.md", "source_path": "generated", "status": "included"})
+        for src, arc in packet_candidate_files(project, input_file):
+            try:
+                z.write(src, arc)
+                manifest_rows.append({"archive_path": arc, "source_path": rel_to_project(project, src), "status": "included"})
+            except Exception as e:
+                manifest_rows.append({"archive_path": arc, "source_path": rel_to_project(project, src), "status": f"error:{e!r}"})
+        manifest_csv = "archive_path,source_path,status\n" + "\n".join(f"{r['archive_path']},{r['source_path']},{r['status']}" for r in manifest_rows) + "\n"
+        z.writestr("PACKET_MANIFEST.csv", manifest_csv)
+    write_csv(project / "07_reports" / "assistant_work_packet_manifest.csv", manifest_rows, ["archive_path", "source_path", "status"])
+    print(f"Wrote assistant work packet: {out}")
+    print(f"Manifest: {project / '07_reports' / 'assistant_work_packet_manifest.csv'}")
+
+# -----------------------------------------------------------------------------
+# Phase 2: manifest discipline, status, manual packet, deferred scope
+# -----------------------------------------------------------------------------
+
+STATUS_COLUMNS = [
+    "upload_index", "batch_id", "chunk_id", "unit_id", "title",
+    "pdf_start", "pdf_end", "page_count", "quality", "expected_pdf_name",
+    "upload_pdf_exists", "return_status", "return_path", "normalized_status", "normalized_path",
+    "image_review_status", "obvious_scan_status", "process_status",
+    "upload_method", "api_task_id", "api_state", "api_error",
+]
+
+
+def find_upload_pdf(project: Path, row: dict) -> Path | None:
+    batch = row.get("batch_id", "")
+    name = row.get("expected_pdf_name", "")
+    if batch and name:
+        p = project / "02_upload_queue" / batch / name
+        if p.exists():
+            return p
+    # Fallback search by expected filename.
+    if name:
+        matches = list((project / "02_upload_queue").rglob(name))
+        if matches:
+            return matches[0]
+    return None
+
+
+def return_candidate_score(path: Path, row: dict) -> int:
+    """Rough matching score for messy MinerU returned files/folders."""
+    text = path.name.lower()
+    chunk = sanitize_name(row.get("chunk_id", "")).lower()
+    expected = sanitize_name(row.get("expected_pdf_name", "")).lower()
+    upload_index = str(row.get("upload_index", "")).lstrip("0")
+    upload_index_padded = str(row.get("upload_index", ""))
+    score = 0
+    if chunk and chunk in text:
+        score += 100
+    if expected and expected in text:
+        score += 80
+    # Names often preserve the beginning like 001__ch01 even if task IDs are appended.
+    if upload_index_padded and text.startswith(upload_index_padded.lower()):
+        score += 50
+    if upload_index and re.search(rf"(^|[^0-9])0*{re.escape(upload_index)}([^0-9]|$)", text):
+        score += 15
+    unit = sanitize_name(row.get("unit_id", "")).lower()
+    if unit and unit in text:
+        score += 15
+    return score
+
+
+def find_return_candidate(project: Path, row: dict) -> tuple[str, str]:
+    """
+    Return (status, path). Status can be:
+      missing, found, ambiguous
+    """
+    authority = IdentityAuthority(project)
+    identity_status, identity_path, _identity_row, _score, _reason = authority.return_for_upload(row)
+    if identity_status in {"found", "ambiguous"}:
+        return identity_status, identity_path
+
+    roots = [project / "03_return_inbox" / "client", project / "03_return_inbox" / "web"]
+    candidates: list[tuple[int, Path]] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for p in root.rglob("*"):
+            if not p.exists():
+                continue
+            interesting = False
+            if p.is_dir() and (p / "full.md").exists():
+                interesting = True
+            elif p.is_file() and p.suffix.lower() in {".md", ".zip"}:
+                interesting = True
+            if not interesting:
+                continue
+            score = return_candidate_score(p, row)
+            if score > 0:
+                candidates.append((score, p))
+    if not candidates:
+        return "missing", ""
+    candidates.sort(key=lambda x: (-x[0], str(x[1]).lower()))
+    best_score = candidates[0][0]
+    best = [p for s, p in candidates if s == best_score]
+    if len(best) > 1:
+        return "ambiguous", "; ".join(rel_to_project(project, p) for p in best[:5])
+    return "found", rel_to_project(project, candidates[0][1])
+
+
+def find_normalized_candidate(project: Path, row: dict) -> tuple[str, str]:
+    authority = IdentityAuthority(project)
+    identity_status, identity_path, _identity_row, _score, _reason = authority.normalized_for_upload(row)
+    if identity_status in {"found", "ambiguous"}:
+        return identity_status, identity_path
+
+    norm = project / "04_normalized_mineru"
+    if not norm.exists():
+        return "missing", ""
+    names = {
+        sanitize_name(row.get("chunk_id", "")),
+        sanitize_name(row.get("expected_pdf_name", "")),
+    }
+    for name in list(names):
+        if not name:
+            continue
+        p = norm / name
+        if p.exists() and p.is_dir():
+            md = p / f"{p.name}.md"
+            if md.exists() or list(p.glob("*.md")):
+                return "found", rel_to_project(project, p)
+    scored: list[tuple[int, Path]] = []
+    for p in norm.iterdir():
+        if not p.is_dir():
+            continue
+        score = return_candidate_score(p, row)
+        if score > 0:
+            scored.append((score, p))
+    if not scored:
+        return "missing", ""
+    scored.sort(key=lambda x: (-x[0], str(x[1]).lower()))
+    top_score = scored[0][0]
+    top = [p for s, p in scored if s == top_score]
+    if len(top) > 1:
+        return "ambiguous", "; ".join(rel_to_project(project, p) for p in top[:5])
+    return "found", rel_to_project(project, scored[0][1])
+
+
+def load_image_audit_summary(project: Path) -> dict[str, dict[str, int]]:
+    rows = read_csv(project / "05_review" / "image_audit.csv")
+    summary: dict[str, dict[str, int]] = {}
+    for r in rows:
+        chunk = r.get("chunk_name", "")
+        if not chunk:
+            continue
+        d = summary.setdefault(chunk, {"total": 0, "marked": 0, "tiny": 0})
+        d["total"] += 1
+        if (r.get("action") or "").strip():
+            d["marked"] += 1
+        if (r.get("possible_tiny_or_qed") or "").strip().lower() in YES_VALUES:
+            d["tiny"] += 1
+    return summary
+
+
+def load_obvious_summary(project: Path) -> dict[str, int]:
+    rows = read_csv(project / "07_reports" / "obvious_mistakes.csv")
+    summary: dict[str, int] = {}
+    for r in rows:
+        chunk = r.get("chunk_name", "")
+        if chunk:
+            summary[chunk] = summary.get(chunk, 0) + 1
+    return summary
+
+
+def derive_status_rows(project: Path, update_manifest: bool = False) -> list[dict]:
+    upload_path = project / "01_plan" / "upload_manifest.csv"
+    rows = read_csv(upload_path)
+    if not rows:
+        return []
+    image_summary = load_image_audit_summary(project)
+    obvious_summary = load_obvious_summary(project)
+    status_rows = []
+    updated_rows = []
+    for row in rows:
+        semantic_chunk_id = str(row.get("chunk_id", "")).strip()
+        chunk_id_key = sanitize_name(semantic_chunk_id)
+        upload_pdf = find_upload_pdf(project, row)
+        return_status, return_path = find_return_candidate(project, row)
+        normalized_status, normalized_path = find_normalized_candidate(project, row)
+        img = image_summary.get(semantic_chunk_id) or image_summary.get(chunk_id_key) or image_summary.get(sanitize_name(row.get("expected_pdf_name", "")))
+        if img:
+            image_review_status = f"{img['marked']}/{img['total']} marked; tiny={img['tiny']}"
+        else:
+            image_review_status = "not_audited"
+        obvious_count = obvious_summary.get(semantic_chunk_id, obvious_summary.get(chunk_id_key, 0))
+        obvious_status = "ok" if obvious_count == 0 and (project / "07_reports" / "obvious_mistakes.csv").exists() else (f"{obvious_count} issue(s)" if obvious_count else "not_scanned")
+        if normalized_status == "found":
+            process_status = "normalized"
+        elif return_status == "found":
+            process_status = "returned"
+        elif upload_pdf:
+            process_status = "queued"
+        else:
+            process_status = "planned_missing_pdf"
+        out = {
+            **row,
+            "chunk_id": semantic_chunk_id or row.get("chunk_id", ""),
+            "upload_pdf_exists": "yes" if upload_pdf else "no",
+            "return_status": return_status,
+            "return_path": return_path or row.get("return_path", ""),
+            "normalized_status": normalized_status,
+            "normalized_path": normalized_path or row.get("normalized_path", ""),
+            "image_review_status": image_review_status,
+            "obvious_scan_status": obvious_status,
+            "process_status": process_status,
+        }
+        status_rows.append(out)
+        updated = {**row}
+        for k in ["return_path", "normalized_path", "process_status"]:
+            updated[k] = out.get(k, row.get(k, ""))
+        # Reserve API fields; do not overwrite user-entered API data.
+        for k in ["upload_method", "api_task_id", "api_state", "api_error"]:
+            updated.setdefault(k, "")
+        updated_rows.append(updated)
+    if update_manifest:
+        original_fields = list(rows[0].keys())
+        for extra in ["return_path", "normalized_path", "process_status", "upload_method", "api_task_id", "api_state", "api_error"]:
+            if extra not in original_fields:
+                original_fields.append(extra)
+        write_csv(upload_path, updated_rows, original_fields)
+    return status_rows
+
+
+def command_refresh_manifest(args) -> None:
+    project = project_path_from_args(args)
+    try:
+        command_return_identity_scan(argparse.Namespace(project=str(project)))
+    except SystemExit as e:
+        print(f"return-identity-scan skipped during refresh: {e}")
+    rows = derive_status_rows(project, update_manifest=True)
+    if not rows:
+        raise SystemExit("No upload manifest found. Run make-upload-queue first.")
+    write_csv(project / "07_reports" / "pipeline_status.csv", rows, STATUS_COLUMNS)
+    print(f"Refreshed upload_manifest.csv and wrote 07_reports/pipeline_status.csv for {len(rows)} chunk(s).")
+
+
+def summarize_counts(rows: list[dict]) -> dict[str, int]:
+    counts: dict[str, int] = {"total": len(rows)}
+    for r in rows:
+        for key in ["process_status", "return_status", "normalized_status"]:
+            val = r.get(key, "") or "blank"
+            counts[f"{key}:{val}"] = counts.get(f"{key}:{val}", 0) + 1
+    return counts
+
+
+def make_status_markdown(project: Path, rows: list[dict]) -> str:
+    manifest = parse_simple_manifest(project)
+    book_id = manifest.get("book_id", project.name)
+    counts = summarize_counts(rows)
+    chapter_rows = read_csv(project / "01_plan" / "chapter_plan.csv")
+    selected = [r for r in chapter_rows if boolish(r.get("process_now"), default=True)]
+    deferred = [r for r in chapter_rows if not boolish(r.get("process_now"), default=True)]
+    lines = [f"# Pipeline status: {book_id}\n\n"]
+    lines.append("## Scope\n\n")
+    lines.append(f"- Chapter/unit rows: {len(chapter_rows)}\n")
+    lines.append(f"- Selected now: {len(selected)}\n")
+    lines.append(f"- Deferred: {len(deferred)}\n\n")
+    lines.append("## Chunk status\n\n")
+    lines.append(f"- Upload chunks: {counts.get('total',0)}\n")
+    lines.append(f"- Queued: {counts.get('process_status:queued',0)}\n")
+    lines.append(f"- Returned: {counts.get('process_status:returned',0)}\n")
+    lines.append(f"- Normalized: {counts.get('process_status:normalized',0)}\n")
+    lines.append(f"- Missing PDF: {counts.get('process_status:planned_missing_pdf',0)}\n\n")
+    lines.append("## Next action hints\n\n")
+    if not rows:
+        lines.append("- No upload manifest found. Run `inspect`, edit `chapter_plan.csv`, then run `make-upload-queue`.\n")
+    else:
+        missing_returns = [r for r in rows if r.get("return_status") == "missing"]
+        returned_not_norm = [r for r in rows if r.get("return_status") == "found" and r.get("normalized_status") != "found"]
+        normalized = [r for r in rows if r.get("normalized_status") == "found"]
+        if missing_returns:
+            lines.append(f"- {len(missing_returns)} chunk(s) have no matched MinerU return yet: upload/download or deposit returns into `03_return_inbox`.\n")
+        if returned_not_norm:
+            lines.append(f"- {len(returned_not_norm)} returned chunk(s) are not normalized yet: run `normalize-client` or `normalize-web`.\n")
+        if normalized and not (project / "05_review" / "image_audit.csv").exists():
+            lines.append("- Normalized chunks exist but image audit has not been created: run `audit-images`.\n")
+        if normalized and not (project / "07_reports" / "obvious_mistakes.csv").exists():
+            lines.append("- Normalized chunks exist but obvious scan has not been run: run `scan-obvious`.\n")
+        if normalized:
+            lines.append("- When review is acceptable, run `assemble --overwrite`.\n")
+    lines.append("\n## Selected / deferred units\n\n")
+    lines.append("| unit_id | process_now | quality | pdf_start | pdf_end | title | notes |\n")
+    lines.append("|---|---|---|---:|---:|---|---|\n")
+    for r in chapter_rows:
+        lines.append(f"| {r.get('unit_id','')} | {r.get('process_now','')} | {r.get('quality','')} | {r.get('pdf_start','')} | {r.get('pdf_end','')} | {r.get('title','')} | {r.get('notes','')} |\n")
+    lines.append("\n## Chunk table\n\n")
+    lines.append("| upload_index | chunk_id | batch | pages | status | return | normalized | image review | obvious |\n")
+    lines.append("|---:|---|---|---|---|---|---|---|---|\n")
+    for r in rows:
+        pages = f"{r.get('pdf_start','')}-{r.get('pdf_end','')}"
+        lines.append(f"| {r.get('upload_index','')} | {r.get('chunk_id','')} | {r.get('batch_id','')} | {pages} | {r.get('process_status','')} | {r.get('return_status','')} | {r.get('normalized_status','')} | {r.get('image_review_status','')} | {r.get('obvious_scan_status','')} |\n")
+    return "".join(lines)
+
+
+def make_status_html(project: Path, status_md: str) -> str:
+    # Minimal HTML without markdown dependency. Preserve markdown in <pre> for beginner reliability.
+    return """<!doctype html><meta charset='utf-8'><title>Pipeline Status</title>
+<style>body{font-family:Arial, sans-serif;margin:24px;line-height:1.45}pre{white-space:pre-wrap;background:#f7f7f7;border:1px solid #ddd;padding:16px;border-radius:8px}</style>
+<h1>Pipeline Status</h1>
+<p>This page is generated from project manifests. Edit CSV files, not this HTML.</p>
+<pre>""" + html.escape(status_md) + "</pre>"
+
+
+def command_status(args) -> None:
+    project = project_path_from_args(args)
+    if args.update_manifest:
+        try:
+            command_return_identity_scan(argparse.Namespace(project=str(project)))
+        except SystemExit as e:
+            print(f"return-identity-scan skipped during status update: {e}")
+    rows = derive_status_rows(project, update_manifest=args.update_manifest)
+    if rows:
+        write_csv(project / "07_reports" / "pipeline_status.csv", rows, STATUS_COLUMNS)
+    status_md = make_status_markdown(project, rows)
+    write_text_safely(project / "07_reports" / "PIPELINE_STATUS.md", status_md)
+    write_text_safely(project / "05_review" / "pipeline_status.html", make_status_html(project, status_md))
+    print(status_md if args.print else "Wrote 07_reports/PIPELINE_STATUS.md and 05_review/pipeline_status.html")
+
+
+def command_deferred_note(args) -> None:
+    project = project_path_from_args(args)
+    chapter_rows = read_csv(project / "01_plan" / "chapter_plan.csv")
+    if not chapter_rows:
+        raise SystemExit("No chapter_plan.csv found. Run inspect first.")
+    deferred = [r for r in chapter_rows if not boolish(r.get("process_now"), default=True)]
+    selected = [r for r in chapter_rows if boolish(r.get("process_now"), default=True)]
+    lines = ["# Deferred scope\n\n"]
+    lines.append("This note records content intentionally left out of the current conversion pass.\n\n")
+    lines.append(f"Selected now: {len(selected)} unit(s). Deferred: {len(deferred)} unit(s).\n\n")
+    if deferred:
+        lines.append("| Future handle | unit_id | title | PDF pages | reason / notes |\n")
+        lines.append("|---|---|---|---|---|\n")
+        for r in deferred:
+            unit = sanitize_name(r.get("unit_id", "unit"))
+            handle = f"deferred_{unit}"
+            pages = f"{r.get('pdf_start','')}-{r.get('pdf_end','')}"
+            lines.append(f"| `{handle}` | {r.get('unit_id','')} | {r.get('title','')} | {pages} | {r.get('notes','')} |\n")
+    else:
+        lines.append("No deferred units in the current chapter plan.\n")
+    lines.append("\n## Re-entry rule\n\nTo process deferred material later, edit `01_plan/chapter_plan.csv`, set `process_now` to `yes`, then rerun `make-upload-queue --overwrite`.\n")
+    write_text_safely(project / "08_deferred_scope" / "deferred_chapters.md", "".join(lines))
+    print("Wrote 08_deferred_scope/deferred_chapters.md")
+
+
+def command_manual_packet(args) -> None:
+    project = project_path_from_args(args)
+    rows = derive_status_rows(project, update_manifest=True)
+    if not rows:
+        raise SystemExit("No upload_manifest.csv found. Run make-upload-queue first.")
+    batches: dict[str, list[dict]] = {}
+    for r in rows:
+        batches.setdefault(r.get("batch_id", "unbatched"), []).append(r)
+    lines = ["# Manual MinerU upload/download packet\n\n"]
+    lines.append("This checklist is for the current manual transport layer. API fields are reserved in `upload_manifest.csv` for later replacement.\n\n")
+    lines.append("## Instructions\n\n")
+    lines.append("1. Open one batch folder under `02_upload_queue/`.\n")
+    lines.append("2. Upload all PDFs in that batch to MinerU.\n")
+    lines.append("3. Download the results.\n")
+    lines.append("4. Put client/UI folder returns under `03_return_inbox/client/<batch_id>/`.\n")
+    lines.append("5. Put web Markdown returns under `03_return_inbox/web/<batch_id>/`.\n")
+    lines.append("6. Run `normalize-client` or `normalize-web`.\n\n")
+    for batch_id, brs in sorted(batches.items()):
+        lines.append(f"## {batch_id}\n\n")
+        lines.append(f"Folder: `02_upload_queue/{batch_id}/`\n\n")
+        lines.append("| done? | upload_index | expected PDF | pages | title |\n")
+        lines.append("|---|---:|---|---|---|\n")
+        for r in brs:
+            pages = f"{r.get('pdf_start','')}-{r.get('pdf_end','')}"
+            lines.append(f"| [ ] | {r.get('upload_index','')} | `{r.get('expected_pdf_name','')}` | {pages} | {r.get('title','')} |\n")
+        lines.append("\n")
+    write_text_safely(project / "05_review" / "MANUAL_UPLOAD_PACKET.md", "".join(lines))
+    print("Wrote 05_review/MANUAL_UPLOAD_PACKET.md")
+
+
+def command_doctor(args) -> None:
+    project = project_path_from_args(args)
+    problems = []
+    for folder in PROJECT_FOLDERS:
+        if not (project / folder).exists():
+            problems.append({"severity": "error", "problem": "missing_folder", "detail": folder})
+    for file_rel in ["01_plan/book_manifest.yaml", "01_plan/chapter_plan.csv", "01_plan/upload_manifest.csv"]:
+        if not (project / file_rel).exists():
+            problems.append({"severity": "warn", "problem": "missing_file", "detail": file_rel})
+    rows = derive_status_rows(project, update_manifest=False)
+    for r in rows:
+        if r.get("upload_pdf_exists") != "yes":
+            problems.append({"severity": "error", "problem": "upload_pdf_missing", "detail": r.get("expected_pdf_name", "")})
+        if r.get("return_status") == "ambiguous":
+            problems.append({"severity": "warn", "problem": "ambiguous_return_match", "detail": r.get("return_path", "")})
+        if r.get("normalized_status") == "ambiguous":
+            problems.append({"severity": "warn", "problem": "ambiguous_normalized_match", "detail": r.get("normalized_path", "")})
+    write_csv(project / "07_reports" / "doctor_report.csv", problems, ["severity", "problem", "detail"])
+    if problems:
+        print(f"Doctor found {len(problems)} issue(s). See 07_reports/doctor_report.csv")
+        if args.fail_on_error and any(p["severity"] == "error" for p in problems):
+            raise SystemExit(1)
+    else:
+        print("Doctor found no obvious project-structure issues.")
+
+
+def command_workflow(args) -> None:
+    text = """# Recommended workflow
+
+```powershell
+python book_pipeline.py init --project <project_folder> --pdf <book.pdf> --book-id <short_id>
+cd <project_folder>
+python book_pipeline.py inspect --project . --render-review-pages
+# Edit 01_plan/chapter_plan.csv: process_now, quality, notes.
+python book_pipeline.py deferred-note --project .
+python book_pipeline.py make-upload-queue --project . --overwrite
+python book_pipeline.py manual-packet --project .
+# Manual: upload batch folders to MinerU, deposit returns into 03_return_inbox/client or web.
+python book_pipeline.py normalize-client --project . --overwrite
+python book_pipeline.py normalize-web --project . --overwrite
+python book_pipeline.py refresh-manifest --project .
+python book_pipeline.py audit-images --project .
+# Edit 05_review/image_audit.csv action column if needed.
+python book_pipeline.py apply-image-actions --project .
+python book_pipeline.py scan-obvious --project .
+python book_pipeline.py status --project .
+python book_pipeline.py assemble --project . --overwrite
+```
+
+The manual upload/download step is intentionally isolated so a future MinerU API adapter can replace it without changing the normalization, audit, or assembly layers.
+"""
+    print(text)
+
+
+# -----------------------------------------------------------------------------
+# Convenience backbone: project launcher and return intake
+# -----------------------------------------------------------------------------
+
+def ensure_project_structure(project: Path) -> None:
+    project.mkdir(parents=True, exist_ok=True)
+    for folder in PROJECT_FOLDERS:
+        (project / folder).mkdir(parents=True, exist_ok=True)
+
+
+def ensure_minimal_manifest(
+    project: Path,
+    book_id: str | None = None,
+    source_pdf: str = "",
+    project_id: str | None = None,
+    short_name: str | None = None,
+    display_title: str | None = None,
+    original_pdf_name: str = "",
+    overwrite: bool = False,
+) -> dict[str, str]:
+    ensure_project_structure(project)
+    bid = sanitize_name(book_id or short_name or project.name).lower()
+    sid = sanitize_name(short_name or bid).lower()
+    pid = sanitize_name(project_id or bid).lower()
+    title = display_title or sid
+    return update_manifest_fields(project, {
+        "schema_version": "2",
+        "project_id": pid,
+        "book_id": bid,
+        "short_name": sid,
+        "display_title": title,
+        "source_pdf": source_pdf,
+        "original_pdf_name": original_pdf_name,
+    }, overwrite=overwrite)
+
+
+def maybe_copy_self_to_project(project: Path, overwrite: bool = False) -> None:
+    try:
+        here = Path(__file__).resolve()
+        target = project / "book_pipeline.py"
+        if here != target and (overwrite or not target.exists()):
+            shutil.copy2(here, target)
+    except Exception:
+        pass
+
+
+def copy_uploaded_or_local_pdf_to_project(project: Path, pdf: Path, overwrite: bool = False) -> Path:
+    """Copy any selected/uploaded PDF into a controlled short working name.
+
+    The original filename is metadata; it must not become the working path.
+    This prevents long-path failures from entering the project at stage 1.
+    """
+    ensure_project_structure(project)
+    if not pdf.exists():
+        raise SystemExit(f"PDF not found: {pdf}")
+    target = project / "00_source_pdf" / "source.pdf"
+    try:
+        if pdf.resolve() == target.resolve():
+            return target
+    except Exception:
+        pass
+    if target.exists() and not overwrite:
+        return target
+    copy_file_safely(pdf, target, overwrite=True)
+    return target
+
+
+def command_register_project(args) -> None:
+    """Register or lightly adopt an existing project folder without copying it.
+
+    This is Milestone-1 compatibility: it creates missing standard folders,
+    fills/updates manifest metadata, and writes/updates workspace/projects.csv.
+    It is intentionally non-destructive and does not try to repair old long paths.
+    """
+    project = Path(args.project).expanduser().resolve()
+    workspace = Path(args.workspace).expanduser().resolve()
+    workspace.mkdir(parents=True, exist_ok=True)
+    ensure_project_structure(project)
+
+    rows = read_project_registry(workspace)
+    existing_ids = {str(r.get("project_id", "")).strip() for r in rows}
+    project_id = sanitize_name(args.project_id or "").lower() or next_project_id(workspace)
+    if project_id in existing_ids and args.project_id == "":
+        project_id = next_project_id(workspace)
+    short_name = sanitize_name(args.short_name or project.name).lower()
+    display_title = args.display_title or short_name
+
+    pdf_candidates = sorted((project / "00_source_pdf").glob("*.pdf"), key=lambda p: p.name.lower())
+    source_pdf = ""
+    original_pdf_name = ""
+    if (project / "00_source_pdf" / "source.pdf").exists():
+        source_pdf = "00_source_pdf/source.pdf"
+        original_pdf_name = parse_simple_manifest(project).get("original_pdf_name", "")
+    elif len(pdf_candidates) == 1:
+        source_pdf = rel_to_project(project, pdf_candidates[0])
+        original_pdf_name = pdf_candidates[0].name
+
+    manifest_data = ensure_minimal_manifest(
+        project,
+        book_id=args.book_id or short_name,
+        source_pdf=source_pdf,
+        project_id=project_id,
+        short_name=short_name,
+        display_title=display_title,
+        original_pdf_name=original_pdf_name,
+        overwrite=args.overwrite_manifest,
+    )
+
+    upsert_project_registry(workspace, project_registry_row(
+        project=project,
+        workspace=workspace,
+        project_id=manifest_data.get("project_id", project_id),
+        short_name=manifest_data.get("short_name", short_name),
+        display_title=manifest_data.get("display_title", display_title),
+        status=args.status,
+        last_stage=args.last_stage,
+        notes=args.notes or "registered_existing_project",
+    ))
+    print(f"Registered project: {project}")
+    print(f"Registry: {workspace_projects_csv(workspace)}")
+    print(f"Manifest: {manifest_path(project)}")
+
+
+def safe_rglob(root: Path, pattern: str) -> list[Path]:
+    """Best-effort rglob that returns partial/empty results instead of crashing."""
+    try:
+        return sorted([p for p in root.rglob(pattern)], key=lambda p: str(p).lower())
+    except Exception:
+        return []
+
+
+def copy_known_plan_files_for_rescue(source: Path, project: Path, overwrite: bool = False) -> list[dict]:
+    rows: list[dict] = []
+    known = {
+        "chapter_plan.csv",
+        "upload_manifest.csv",
+        "pdf_info.txt",
+        "outline_rows.csv",
+        "book_manifest.yaml",
+    }
+    candidates: list[Path] = []
+    plan_dir = source / "01_plan"
+    if plan_dir.exists():
+        for name in known:
+            p = plan_dir / name
+            if p.exists() and p.is_file():
+                candidates.append(p)
+    # Also catch loose plan files from old/semi-manual projects.
+    for name in known:
+        for p in safe_rglob(source, name):
+            if p.is_file() and p not in candidates:
+                candidates.append(p)
+
+    for src in candidates:
+        dest_name = safe_filename_for_copy(src.name, max_stem_len=48, default_ext=src.suffix)
+        dest = project / "01_plan" / dest_name
+        if dest.exists() and not overwrite:
+            rows.append({"source_path": str(src), "dest_path": str(dest), "kind": "plan_file", "status": "skipped_exists", "note": ""})
+            continue
+        try:
+            copy_file_safely(src, dest, overwrite=True)
+            rows.append({"source_path": str(src), "dest_path": str(dest), "kind": "plan_file", "status": "copied", "note": ""})
+        except Exception as e:
+            rows.append({"source_path": str(src), "dest_path": str(dest), "kind": "plan_file", "status": "error", "note": repr(e)})
+    return rows
+
+
+def copy_source_pdfs_for_rescue(source: Path, project: Path, overwrite: bool = False) -> tuple[list[dict], str, str]:
+    rows: list[dict] = []
+    source_pdf_rel = ""
+    original_pdf_name = ""
+    pdfs: list[Path] = []
+    if source.is_file() and source.suffix.lower() == ".pdf":
+        pdfs = [source]
+    else:
+        preferred = source / "00_source_pdf"
+        if preferred.exists():
+            pdfs.extend([p for p in safe_rglob(preferred, "*.pdf") if p.is_file()])
+        if not pdfs:
+            pdfs.extend([p for p in safe_rglob(source, "*.pdf") if p.is_file()])
+
+    seen = set()
+    unique_pdfs = []
+    for pdf in pdfs:
+        key = str(pdf.resolve()) if pdf.exists() else str(pdf)
+        if key not in seen:
+            seen.add(key)
+            unique_pdfs.append(pdf)
+
+    for i, pdf in enumerate(unique_pdfs, start=1):
+        if i == 1:
+            dest = project / "00_source_pdf" / "source.pdf"
+            source_pdf_rel = rel_to_project(project, dest)
+            original_pdf_name = pdf.name
+        else:
+            dest = project / "99_import_buffer" / "pdfs" / f"p{i:04d}.pdf"
+        if dest.exists() and not overwrite:
+            rows.append({"source_path": str(pdf), "dest_path": str(dest), "kind": "pdf", "status": "skipped_exists", "note": ""})
+            continue
+        try:
+            copy_file_safely(pdf, dest, overwrite=True)
+            rows.append({"source_path": str(pdf), "dest_path": str(dest), "kind": "pdf", "status": "copied", "note": "working source.pdf" if i == 1 else "extra PDF stored in import buffer"})
+        except Exception as e:
+            rows.append({"source_path": str(pdf), "dest_path": str(dest), "kind": "pdf", "status": "error", "note": repr(e)})
+            if i == 1:
+                source_pdf_rel = ""
+                original_pdf_name = ""
+    return rows, source_pdf_rel, original_pdf_name
+
+
+def rebuild_old_normalized_chunks(source: Path, project: Path, overwrite: bool = False) -> list[dict]:
+    """Rebuild old normalized Markdown chunks through the web-local normalizer.
+
+    Old normalized chunks are often already Markdown + local images, so using
+    normalize_one_web_md gives us short image names, rewritten links, and a
+    consistent 04_normalized_mineru shape.
+    """
+    rows: list[dict] = []
+    norm_roots: list[Path] = []
+    if source.is_dir() and (source / "04_normalized_mineru").exists():
+        norm_roots.append(source / "04_normalized_mineru")
+    # If the selected source itself looks like a normalized chunk area, use it.
+    if source.is_dir() and any(p.is_file() and p.suffix.lower() == ".md" for p in source.iterdir() if p.exists()):
+        norm_roots.append(source)
+
+    seen_md: set[str] = set()
+    for root in norm_roots:
+        for md in safe_rglob(root, "*.md"):
+            if not md.is_file():
+                continue
+            if "original_return" in md.parts:
+                continue
+            key = str(md.resolve())
+            if key in seen_md:
+                continue
+            seen_md.add(key)
+            try:
+                status, assets, failed = normalize_one_web_md(md, project / "04_normalized_mineru", overwrite=overwrite, sleep_seconds=0.0, copy_original_return=False)
+                rows.append({
+                    "source_path": str(md),
+                    "dest_path": status.get("output_folder", ""),
+                    "kind": "old_normalized_md",
+                    "status": status.get("status", "rebuilt"),
+                    "note": f"assets={len(assets)}; failed={len(failed)}",
+                })
+            except Exception as e:
+                rows.append({"source_path": str(md), "dest_path": "", "kind": "old_normalized_md", "status": "error", "note": repr(e)})
+    return rows
+
+
+def command_rescue_adopt_project(args) -> None:
+    """Copy/salvage an old folder/file into a new short project.
+
+    This is stronger than register-project. It does not trust the old folder as
+    the working project. It creates a controlled short project and copies
+    salvageable materials into it with reports.
+    """
+    workspace = Path(args.workspace).expanduser().resolve()
+    source = Path(args.source).expanduser().resolve()
+    if not source.exists():
+        raise SystemExit(f"Source not found: {source}")
+    workspace.mkdir(parents=True, exist_ok=True)
+    safe_name = sanitize_name(args.short_name or source.stem or source.name).lower()
+    safe_name = shorten_name(safe_name, max_len=32).lower()
+    project = Path(args.project).expanduser().resolve() if getattr(args, "project", "") else workspace / "projects" / safe_name
+    ensure_project_structure(project)
+
+    rows: list[dict] = []
+
+    pdf_rows, source_pdf_rel, original_pdf_name = copy_source_pdfs_for_rescue(source, project, overwrite=args.overwrite)
+    rows.extend(pdf_rows)
+
+    # Copy known planning files before manifest update, then fill missing schema-2 fields.
+    rows.extend(copy_known_plan_files_for_rescue(source, project, overwrite=args.overwrite))
+
+    existing_manifest = parse_simple_manifest(project)
+    project_id = sanitize_name(args.project_id or existing_manifest.get("project_id", "") or safe_name).lower()
+    display_title = args.display_title or existing_manifest.get("display_title", "") or safe_name
+    manifest_data = ensure_minimal_manifest(
+        project,
+        book_id=args.book_id or existing_manifest.get("book_id", "") or safe_name,
+        source_pdf=source_pdf_rel or existing_manifest.get("source_pdf", ""),
+        project_id=project_id,
+        short_name=safe_name,
+        display_title=display_title,
+        original_pdf_name=original_pdf_name or existing_manifest.get("original_pdf_name", ""),
+        overwrite=args.overwrite_manifest,
+    )
+
+    # Ingest old return inbox if present; otherwise, if the source itself is a
+    # return folder/file, ingest the source. This is intentionally forgiving.
+    return_source = None
+    if source.is_dir() and (source / "03_return_inbox").exists():
+        return_source = source / "03_return_inbox"
+    elif source.is_file() and source.suffix.lower() in {".md", ".zip"}:
+        return_source = source
+    elif source.is_dir() and (safe_rglob(source, "full.md") or safe_rglob(source, "*.md") or safe_rglob(source, "*.zip")):
+        return_source = source
+
+    if return_source is not None:
+        try:
+            ingest_rows = copy_return_source_into_inbox(return_source, project, kind=args.kind, overwrite=args.overwrite)
+            rows.extend(ingest_rows)
+        except Exception as e:
+            rows.append({"source_path": str(return_source), "dest_path": "", "kind": "return_ingest", "status": "error", "note": repr(e)})
+
+    rows.extend(rebuild_old_normalized_chunks(source, project, overwrite=args.overwrite))
+
+    # Registry/index update. The CSV is a dashboard, not a gatekeeper.
+    upsert_project_registry(workspace, project_registry_row(
+        project=project,
+        workspace=workspace,
+        project_id=manifest_data.get("project_id", project_id),
+        short_name=manifest_data.get("short_name", safe_name),
+        display_title=manifest_data.get("display_title", display_title),
+        status=args.status,
+        last_stage="rescue_adopt_project",
+        notes=args.notes or f"rescued_from={source}",
+    ))
+
+    report = project / "07_reports" / "adoption" / "adopt_project_report.csv"
+    write_csv(report, rows, ADOPTION_REPORT_FIELDS)
+
+    if args.normalize:
+        normalized_any = False
+        try:
+            command_normalize_client(argparse.Namespace(project=str(project), in_dir="03_return_inbox/client", out_dir="04_normalized_mineru", reports_dir="07_reports", overwrite=args.overwrite, artifact_aspect_ratio=8.0, artifact_max_bytes=4096, operation="copy-delete", compact_scope="referenced", keep_original_images=False, copy_original_return=False, no_compact_in_place=False))
+            normalized_any = True
+        except SystemExit as e:
+            print(f"normalize-client skipped: {e}")
+        try:
+            command_normalize_web(argparse.Namespace(project=str(project), in_dir="03_return_inbox/web", out_dir="04_normalized_mineru", reports_dir="07_reports", overwrite=args.overwrite, sleep=0.1))
+            normalized_any = True
+        except SystemExit as e:
+            print(f"normalize-web skipped: {e}")
+        if normalized_any:
+            try:
+                command_register_normalized(argparse.Namespace(project=str(project), overwrite=False))
+            except SystemExit as e:
+                print(f"register-normalized skipped: {e}")
+
+    try:
+        command_discover_inbox(argparse.Namespace(project=str(project), inbox_dir="03_return_inbox", reports_dir="07_reports"))
+    except Exception as e:
+        print(f"discover-inbox skipped: {e}")
+
+    print(f"Rescue/adopt complete. Project: {project}")
+    print(f"Registry: {workspace_projects_csv(workspace)}")
+    print(f"Report: {report}")
+
+
+def command_quick_start_pdf(args) -> None:
+    """
+    Convenience command:
+      PDF path + project folder -> init -> inspect -> optional upload queue.
+
+    This is a wrapper over existing commands, not a new hidden pipeline.
+    """
+    project = Path(args.project).resolve()
+    pdf = Path(args.pdf).resolve()
+    ensure_project_structure(project)
+    copied_pdf = copy_uploaded_or_local_pdf_to_project(project, pdf, overwrite=args.overwrite)
+    book_id = sanitize_name(args.book_id or args.short_name or pdf.stem).lower()
+    short_name = sanitize_name(args.short_name or book_id).lower()
+    project_id = sanitize_name(args.project_id or book_id).lower()
+    display_title = args.display_title or pdf.stem
+    manifest_data = ensure_minimal_manifest(
+        project,
+        book_id=book_id,
+        source_pdf=rel_to_project(project, copied_pdf),
+        project_id=project_id,
+        short_name=short_name,
+        display_title=display_title,
+        original_pdf_name=pdf.name,
+        overwrite=args.overwrite,
+    )
+    if args.workspace:
+        workspace = Path(args.workspace).expanduser().resolve()
+        workspace.mkdir(parents=True, exist_ok=True)
+        upsert_project_registry(workspace, project_registry_row(
+            project=project,
+            workspace=workspace,
+            project_id=manifest_data.get("project_id", project_id),
+            short_name=manifest_data.get("short_name", short_name),
+            display_title=manifest_data.get("display_title", display_title),
+            status="active",
+            last_stage="quick_start_pdf",
+            notes="safe_pdf_intake",
+        ))
+    maybe_copy_self_to_project(project, overwrite=args.overwrite)
+
+    # Run inspect unless skipped.
+    if not args.skip_inspect:
+        inspect_args = argparse.Namespace(
+            project=str(project),
+            pdf=str(copied_pdf),
+            first_pages=args.first_pages,
+            toc_score_threshold=args.toc_score_threshold,
+            render_review_pages=args.render_review_pages,
+            overwrite_chapter_plan=args.overwrite_chapter_plan,
+        )
+        command_inspect(inspect_args)
+
+    # If no chapter plan exists, create a whole-book fallback.
+    chapter_plan = project / "01_plan" / "chapter_plan.csv"
+    if not chapter_plan.exists():
+        pymupdf = import_pymupdf()
+        doc = pymupdf.open(str(copied_pdf))
+        rows = [{
+            "unit_id": "whole_book",
+            "title": display_title,
+            "pdf_start": 1,
+            "pdf_end": len(doc),
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": "yes",
+            "quality": args.quality_default,
+            "notes": "quick-start fallback; no chapter detection used",
+            "detection_source": "quick_start_fallback",
+            "confidence": "low",
+        }]
+        fields = ["unit_id", "title", "pdf_start", "pdf_end", "printed_start", "printed_end", "process_now", "quality", "notes", "detection_source", "confidence"]
+        write_csv(chapter_plan, rows, fields)
+
+    if args.make_upload_queue:
+        queue_args = argparse.Namespace(
+            project=str(project),
+            pdf=str(copied_pdf),
+            quality_default=args.quality_default,
+            noisy_pages=args.noisy_pages,
+            moderate_pages=args.moderate_pages,
+            pristine_pages=args.pristine_pages,
+            batch_size=args.batch_size,
+            overwrite=args.overwrite,
+        )
+        command_make_upload_queue(queue_args)
+        manual_args = argparse.Namespace(project=str(project))
+        try:
+            command_manual_packet(manual_args)
+        except Exception as e:
+            print(f"Manual packet could not be created automatically: {e}")
+
+    print("\nQuick start complete.")
+    print(f"Project: {project}")
+    print(f"Chapter plan: {project / '01_plan' / 'chapter_plan.csv'}")
+    print(f"Upload queue: {project / '02_upload_queue'}")
+    print("Next: upload batch PDFs to MinerU, then deposit returns into 03_return_inbox/client or web.")
+
+
+def is_probably_web_md(path: Path) -> bool:
+    return path.is_file() and path.suffix.lower() == ".md"
+
+
+def path_is_inside_any(path: Path, roots: set[Path]) -> bool:
+    try:
+        rp = path.resolve()
+    except Exception:
+        rp = path
+    for root in roots:
+        try:
+            rp.relative_to(root)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def find_client_return_roots(source: Path) -> list[Path]:
+    if source.is_file():
+        return []
+    roots = sorted(set(p.parent for p in source.rglob("full.md") if p.is_file()), key=lambda p: str(p).lower())
+    # Prefer deeper roots containing full.md; if parent also contains full.md, both may appear but this is rare.
+    return roots
+
+
+def safe_copy_tree(src: Path, dst: Path, overwrite: bool = False) -> None:
+    if dst.exists() and overwrite:
+        shutil.rmtree(dst)
+    if dst.exists():
+        return
+    shutil.copytree(src, dst)
+
+
+def safe_zip_relpath(member_name: str) -> Path | None:
+    """Sanitise one ZIP member into a relative path inside the destination.
+
+    For client ZIPs we preserve the folder shape because full.md may refer to
+    sibling files. We still reject absolute paths, drive names, and parent
+    traversal. This replaces blind extractall().
+    """
+    raw = str(member_name).replace("\\", "/")
+    parts: list[str] = []
+    for part in raw.split("/"):
+        part = part.strip()
+        if not part or part in {".", ".."}:
+            if part == "..":
+                return None
+            continue
+        # Reject Windows drive-like components and absolute roots.
+        if re.match(r"^[A-Za-z]:$", part) or part.startswith("/"):
+            return None
+        part = re.sub(r"[<>:\"|?*]+", "_", part)
+        part = re.sub(r"_+", "_", part).strip(" .")
+        if not part:
+            continue
+        parts.append(part)
+    if not parts:
+        return None
+    return Path(*parts)
+
+
+def safe_extract_zip_preserving_tree(zip_path: Path, dest: Path, overwrite: bool = False) -> list[dict]:
+    """Extract a ZIP manually and report each member.
+
+    This keeps client return layout when possible, but avoids writing outside
+    the destination and records per-member failures instead of crashing the
+    whole adoption.
+    """
+    rows: list[dict] = []
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            rel = safe_zip_relpath(info.filename)
+            if rel is None:
+                rows.append({
+                    "zip_path": str(zip_path),
+                    "member_name": info.filename,
+                    "dest_path": "",
+                    "status": "skipped_unsafe_member_name",
+                    "note": "absolute path, drive component, empty path, or parent traversal",
+                })
+                continue
+            out = dest / rel
+            if out.exists() and not overwrite:
+                rows.append({
+                    "zip_path": str(zip_path),
+                    "member_name": info.filename,
+                    "dest_path": str(out),
+                    "status": "skipped_exists",
+                    "note": "",
+                })
+                continue
+            try:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, out.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                rows.append({
+                    "zip_path": str(zip_path),
+                    "member_name": info.filename,
+                    "dest_path": str(out),
+                    "status": "extracted",
+                    "note": "",
+                })
+            except Exception as e:
+                rows.append({
+                    "zip_path": str(zip_path),
+                    "member_name": info.filename,
+                    "dest_path": str(out),
+                    "status": "error",
+                    "note": repr(e),
+                })
+    return rows
+
+
+def extract_zip_to_return_folder(zip_path: Path, dest_root: Path, overwrite: bool = False) -> Path:
+    """
+    Client ZIP fallback. Keep the client return shape because full.md references
+    can rely on sibling folders and JSON/image paths. Web ZIPs are handled by a
+    stricter extractor below.
+    """
+    dest = dest_root / sanitize_name(zip_path.stem)
+    if dest.exists() and overwrite:
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    rows = safe_extract_zip_preserving_tree(zip_path, dest, overwrite=overwrite)
+    write_csv(dest / "_zip_extract_report.csv", rows, ZIP_EXTRACT_REPORT_FIELDS)
+    return dest
+
+
+def inspect_zip_return_kind(zip_path: Path) -> dict[str, object]:
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = [n.replace("\\", "/") for n in zf.namelist() if not n.endswith("/")]
+    except Exception as e:
+        return {"kind": "bad_zip", "has_full_md": False, "md_count": 0, "image_count": 0, "error": repr(e)}
+    has_full_md = any(Path(n).name.lower() == "full.md" for n in names)
+    md_count = sum(1 for n in names if Path(n).suffix.lower() == ".md")
+    image_count = sum(1 for n in names if Path(n).suffix.lower() in IMAGE_EXTS)
+    if has_full_md:
+        kind = "client_zip"
+    elif md_count:
+        kind = "web_zip"
+    else:
+        kind = "raw_zip"
+    return {"kind": kind, "has_full_md": has_full_md, "md_count": md_count, "image_count": image_count, "error": ""}
+
+
+def web_package_dir_for_name(web_inbox: Path, name: str) -> Path:
+    return web_inbox / shorten_name(Path(name).stem, max_len=48)
+
+
+def copy_web_markdown_package_to_inbox(md_file: Path, web_inbox: Path, overwrite: bool = False, copy_original_return: bool = False) -> list[dict]:
+    """
+    Copy a Markdown return into the web inbox while preserving/shortening local
+    image assets. This is the missing branch for already-downloaded web images.
+    The old Markdown is rewritten in the inbox to point at the copied safe image
+    names; final normalize-web will then copy those into 04_normalized_mineru.
+    """
+    rows: list[dict] = []
+    web_inbox.mkdir(parents=True, exist_ok=True)
+    package_dir = web_package_dir_for_name(web_inbox, md_file.name)
+    if package_dir.exists() and overwrite:
+        shutil.rmtree(package_dir)
+    if package_dir.exists() and not overwrite:
+        rows.append({"source_path": str(md_file), "dest_path": str(package_dir), "kind": "web_md", "status": "skipped_exists", "note": "web package already exists"})
+        return rows
+
+    package_dir.mkdir(parents=True, exist_ok=True)
+    images_dir = package_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    original_dir = package_dir / "original_return"
+
+    md = read_text_safely(md_file)
+    refs = find_image_refs(md)
+    image_files = all_image_files(md_file.parent)
+    mapping: dict[str, str] = {}
+    counter = 1
+    local_found = 0
+    local_missing = 0
+    remote_count = 0
+
+    for ref in refs:
+        asset = locate_local_asset(ref, md_file.parent, image_files)
+        if asset is not None:
+            suffix = asset.suffix.lower() if asset.suffix else ".png"
+            dest_img = images_dir / make_web_image_name(counter, md_file.stem, suffix, ref)
+            if not paths_are_same_file(asset, dest_img):
+                copy_file_safely(asset, dest_img, overwrite=True)
+            mapping[ref] = f"images/{dest_img.name}"
+            status = "copied_for_remote_ref" if is_remote_url(ref) else "copied"
+            rows.append({"source_path": str(asset), "dest_path": str(dest_img), "kind": "web_md_local_asset", "status": status, "note": f"reference={ref}"})
+            local_found += 1
+            counter += 1
+            continue
+        if is_remote_url(ref):
+            remote_count += 1
+            continue
+        local_missing += 1
+        rows.append({"source_path": str(md_file), "dest_path": "", "kind": "web_md_local_asset", "status": "missing", "note": f"Could not find local image reference: {ref}"})
+
+    safe_md_name = safe_filename_for_copy(md_file.name, max_stem_len=56, default_ext=".md")
+    dest_md = package_dir / safe_md_name
+    write_text_safely(dest_md, rewrite_links(md, mapping))
+    if copy_original_return:
+        original_dir.mkdir(parents=True, exist_ok=True)
+        copy_file_safely(md_file, original_dir / safe_md_name, overwrite=True)
+        write_text_safely(original_dir / "original_filename.txt", md_file.name + "\n")
+    rows.insert(0, {
+        "source_path": str(md_file),
+        "dest_path": str(dest_md),
+        "kind": "web_md",
+        "status": "copied_package",
+        "note": f"remote_refs={remote_count}; local_copied={local_found}; local_missing={local_missing}",
+    })
+    return rows
+
+
+def extract_web_zip_to_inbox(zip_path: Path, web_inbox: Path, overwrite: bool = False, copy_original_return: bool = False) -> list[dict]:
+    """
+    Extract a web-style ZIP into a short web inbox package without recreating the
+    archive's long internal paths. Image files are placed under images/ and
+    Markdown files are rewritten to point at those short image names where the
+    reference can be matched by full member path or basename.
+    """
+    rows: list[dict] = []
+    package_dir = web_package_dir_for_name(web_inbox, zip_path.name)
+    if package_dir.exists() and overwrite:
+        shutil.rmtree(package_dir)
+    if package_dir.exists() and not overwrite:
+        return [{"source_path": str(zip_path), "dest_path": str(package_dir), "kind": "web_zip", "status": "skipped_exists", "note": "web ZIP package already exists"}]
+
+    images_dir = package_dir / "images"
+    original_dir = package_dir / "original_return"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    if copy_original_return:
+        original_dir.mkdir(parents=True, exist_ok=True)
+
+    image_map: dict[str, str] = {}
+    md_payloads: list[tuple[str, str]] = []
+    copied_images = 0
+    copied_md = 0
+
+    package_id = package_dir.name
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = sorted(zf.infolist(), key=lambda zi: natural_key(zi.filename.replace("\\", "/")))
+        for idx, info in enumerate(infos, start=1):
+            if info.is_dir():
+                continue
+            original = info.filename.replace("\\", "/")
+            suffix = Path(original).suffix.lower()
+            data = zf.read(info)
+            if suffix in IMAGE_EXTS:
+                safe_name = f"z{idx:05d}_{short_hash(original, 4)}{suffix}"
+                dest_img = images_dir / safe_name
+                dest_img.write_bytes(data)
+                short_ref = f"images/{dest_img.name}"
+                clean_original = original.lstrip("./")
+                image_map[clean_original] = short_ref
+                image_map[Path(clean_original).name] = short_ref
+                rows.append({"source_path": f"{zip_path}!{original}", "dest_path": str(dest_img), "kind": "web_zip_image", "status": "copied", "note": ""})
+                copied_images += 1
+            elif suffix == ".md":
+                text = data.decode("utf-8-sig", errors="replace")
+                md_payloads.append((original, text))
+            else:
+                if copy_original_return:
+                    safe_name = f"z{idx:05d}_{safe_filename_for_copy(Path(original).name, max_stem_len=48, default_ext=suffix or '.bin')}"
+                    dest = original_dir / safe_name
+                    dest.write_bytes(data)
+                    rows.append({"source_path": f"{zip_path}!{original}", "dest_path": str(dest), "kind": "web_zip_other", "status": "copied_original_return", "note": ""})
+
+    md_payloads = sorted(md_payloads, key=lambda item: natural_key(item[0]))
+    for idx, (original, text) in enumerate(md_payloads, start=1):
+        mapping: dict[str, str] = {}
+        for ref in find_image_refs(text):
+            clean = ref_local_search_path(ref)
+            if clean in image_map:
+                mapping[ref] = image_map[clean]
+            elif Path(clean).name in image_map:
+                mapping[ref] = image_map[Path(clean).name]
+        if len(md_payloads) == 1:
+            safe_md = f"{package_id}.md"
+        else:
+            safe_md = f"{package_id}_{idx:04d}_{safe_filename_for_copy(Path(original).name, max_stem_len=40, default_ext='.md')}"
+        dest_md = package_dir / safe_md
+        write_text_safely(dest_md, rewrite_links(text, mapping))
+        rows.append({"source_path": f"{zip_path}!{original}", "dest_path": str(dest_md), "kind": "web_zip_md", "status": "copied_rewritten", "note": f"rewritten_refs={len(mapping)}; package_id={package_id}"})
+        copied_md += 1
+
+    if copy_original_return:
+        original_dir.mkdir(parents=True, exist_ok=True)
+        copy_file_safely(zip_path, original_dir / safe_filename_for_copy(zip_path.name, max_stem_len=56, default_ext=".zip"), overwrite=True)
+    rows.insert(0, {"source_path": str(zip_path), "dest_path": str(package_dir), "kind": "web_zip", "status": "extracted_web_package", "note": f"md={copied_md}; images={copied_images}"})
+    return rows
+
+
+def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto", overwrite: bool = False) -> list[dict]:
+    """
+    Copy/extract arbitrary MinerU returns into the project inbox.
+
+    Supported shapes:
+      - client folders containing full.md
+      - web Markdown files .md, including local image assets
+      - client ZIPs containing full.md
+      - web ZIPs containing .md files but no full.md
+      - mixed folders containing many of the above
+    """
+    ensure_project_structure(project)
+    rows: list[dict] = []
+    source = source.resolve()
+    if not source.exists():
+        raise SystemExit(f"Return source not found: {source}")
+
+    client_inbox = project / "03_return_inbox" / "client"
+    web_inbox = project / "03_return_inbox" / "web"
+    raw_inbox = project / "03_return_inbox" / "raw"
+    client_inbox.mkdir(parents=True, exist_ok=True)
+    web_inbox.mkdir(parents=True, exist_ok=True)
+    raw_inbox.mkdir(parents=True, exist_ok=True)
+
+    def add_row(src, dst, detected_kind, status, note=""):
+        rows.append({
+            "source_path": str(src),
+            "dest_path": str(dst),
+            "kind": detected_kind,
+            "status": status,
+            "note": note,
+        })
+
+    def ingest_zip(z: Path):
+        info = inspect_zip_return_kind(z)
+        detected = str(info.get("kind", "raw_zip"))
+        if detected == "bad_zip":
+            dest = raw_inbox / safe_filename_for_copy(z.name, max_stem_len=72, default_ext=".zip")
+            copy_file_safely(z, dest, overwrite=True)
+            add_row(z, dest, "bad_zip", "copied_raw", str(info.get("error", "")))
+            return
+        if kind == "web" or (kind in {"auto", "zip"} and detected == "web_zip"):
+            rows.extend(extract_web_zip_to_inbox(z, web_inbox, overwrite=overwrite))
+            return
+        if detected == "client_zip" and kind in {"auto", "client", "zip"}:
+            dest = extract_zip_to_return_folder(z, client_inbox, overwrite=overwrite)
+            add_row(z, dest, "client_zip", "extracted", "Extracted ZIP into client inbox.")
+            return
+        if detected == "web_zip" and kind == "client":
+            dest = extract_zip_to_return_folder(z, client_inbox, overwrite=overwrite)
+            add_row(z, dest, "client_forced_zip", "extracted", "User forced client extraction although no full.md was detected.")
+            return
+        dest = raw_inbox / safe_filename_for_copy(z.name, max_stem_len=72, default_ext=".zip")
+        copy_file_safely(z, dest, overwrite=True)
+        add_row(z, dest, detected, "copied_raw", "No supported Markdown/full.md return detected.")
+
+    # Single file input.
+    if source.is_file():
+        if source.suffix.lower() == ".zip":
+            ingest_zip(source)
+        elif source.suffix.lower() == ".md":
+            rows.extend(copy_web_markdown_package_to_inbox(source, web_inbox, overwrite=overwrite))
+        else:
+            dest = raw_inbox / safe_filename_for_copy(source.name, max_stem_len=72, default_ext=source.suffix)
+            if overwrite or not dest.exists():
+                copy_file_safely(source, dest, overwrite=True)
+            add_row(source, dest, "raw_file", "copied")
+        return rows
+
+    # Directory input: first copy client roots with full.md.
+    client_roots = find_client_return_roots(source)
+    copied_roots: set[Path] = set()
+    if kind in {"auto", "client"}:
+        for root in client_roots:
+            clean = shorten_name(root.name, max_len=48)
+            dest = client_inbox / clean
+            safe_copy_tree(root, dest, overwrite=overwrite)
+            copied_roots.add(root.resolve())
+            add_row(root, dest, "client_folder", "copied")
+
+    # Markdown files not inside a copied client root go to web inbox with local assets.
+    if kind in {"auto", "web"}:
+        for md in sorted(source.rglob("*.md"), key=lambda p: str(p).lower()):
+            if path_is_inside_any(md, copied_roots):
+                continue
+            rows.extend(copy_web_markdown_package_to_inbox(md, web_inbox, overwrite=overwrite))
+
+    # ZIP files not inside copied client roots.
+    if kind in {"auto", "client", "web", "zip"}:
+        for z in sorted(source.rglob("*.zip"), key=lambda p: str(p).lower()):
+            if path_is_inside_any(z, copied_roots):
+                continue
+            ingest_zip(z)
+
+    if not rows:
+        # Last-resort raw copy: preserve evidence rather than refusing.
+        dest = raw_inbox / sanitize_name(source.name)
+        safe_copy_tree(source, dest, overwrite=overwrite)
+        add_row(source, dest, "raw_directory", "copied", "No full.md, .md, or .zip detected; copied to raw inbox.")
+    return rows
+
+RETURN_INDEX_FIELDS = ["item_path", "detected_kind", "status", "normalized_candidate", "notes"]
+
+
+def markdown_return_counts(md_file: Path) -> tuple[int, int, int]:
+    """Return (remote_refs, local_refs, missing_local_refs)."""
+    try:
+        md = read_text_safely(md_file)
+    except Exception:
+        return 0, 0, 0
+    refs = find_image_refs(md)
+    image_files = all_image_files(md_file.parent)
+    remote = 0
+    local = 0
+    missing = 0
+    for ref in refs:
+        if is_remote_url(ref):
+            remote += 1
+        else:
+            local += 1
+            if locate_local_asset(ref, md_file.parent, image_files) is None:
+                missing += 1
+    return remote, local, missing
+
+
+def detect_markdown_return_kind(md_file: Path) -> tuple[str, str]:
+    remote, local, missing = markdown_return_counts(md_file)
+    if remote and local:
+        kind = "web_md_mixed_remote_local"
+    elif remote:
+        kind = "web_md_remote"
+    elif local:
+        kind = "web_md_local"
+    else:
+        kind = "web_md_no_images"
+    note = f"remote_refs={remote}; local_refs={local}; missing_local={missing}"
+    return kind, note
+
+
+def normalized_status_for_candidate(candidate: Path) -> str:
+    if candidate.exists():
+        return "normalized_exists"
+    return "seen_in_inbox_not_normalized"
+
+
+def command_discover_inbox(args) -> None:
+    """Scan the real inbox filesystem and write a return index without trusting projects.csv."""
+    project = project_path_from_args(args)
+    ensure_project_structure(project)
+    inbox = project / args.inbox_dir
+    reports_dir = project / args.reports_dir
+    rows: list[dict] = []
+
+    client_inbox = inbox / "client"
+    web_inbox = inbox / "web"
+    raw_inbox = inbox / "raw"
+    norm_dir = project / "04_normalized_mineru"
+
+    def add(item: Path, kind: str, status: str, candidate: Path | str = "", notes: str = "") -> None:
+        rows.append({
+            "item_path": str(item),
+            "detected_kind": kind,
+            "status": status,
+            "normalized_candidate": str(candidate) if candidate else "",
+            "notes": notes,
+        })
+
+    seen_paths: set[Path] = set()
+
+    if client_inbox.exists():
+        for root in find_client_return_roots(client_inbox):
+            key = possible_return_key(root)
+            candidate = norm_dir / key
+            add(root, "client_return_folder", normalized_status_for_candidate(candidate), candidate, "contains full.md")
+            seen_paths.add(root.resolve())
+
+    if web_inbox.exists():
+        for md in sorted(web_inbox.rglob("*.md"), key=lambda p: str(p).lower()):
+            if "original_return" in md.parts:
+                continue
+            kind, note = detect_markdown_return_kind(md)
+            candidate = norm_dir / shorten_name(md.name)
+            add(md, kind, normalized_status_for_candidate(candidate), candidate, note)
+            seen_paths.add(md.resolve())
+
+    for area in [client_inbox, web_inbox, raw_inbox]:
+        if not area.exists():
+            continue
+        for z in sorted(area.rglob("*.zip"), key=lambda p: str(p).lower()):
+            if "original_return" in z.parts:
+                continue
+            info = inspect_zip_return_kind(z)
+            kind = str(info.get("kind", "zip"))
+            add(z, kind, "zip_seen_not_extracted_here", "", f"md_count={info.get('md_count','')}; image_count={info.get('image_count','')}; error={info.get('error','')}")
+        for pdf in sorted(area.rglob("*.pdf"), key=lambda p: str(p).lower()):
+            if "original_return" in pdf.parts:
+                continue
+            add(pdf, "pdf_candidate", "seen_raw_or_inbox", "", "PDF found in inbox; may be source/chapter material")
+
+    # Raw non-zip/non-pdf files: show them without trying to interpret every format.
+    if raw_inbox.exists():
+        for f in sorted(raw_inbox.rglob("*"), key=lambda p: str(p).lower()):
+            if not f.is_file():
+                continue
+            if "original_return" in f.parts:
+                continue
+            if f.suffix.lower() in {".zip", ".pdf"}:
+                continue
+            add(f, "raw_file", "manual_review", "", "not classified by discovery")
+
+    write_csv(reports_dir / "return_index.csv", rows, RETURN_INDEX_FIELDS)
+    print(f"Discovered {len(rows)} inbox item(s).")
+    print(f"Report: {reports_dir / 'return_index.csv'}")
+
+def command_return_identity_scan(args) -> None:
+    """Rebuild return identity manifest from inbox and normalized layers.
+
+    This is a diagnostic/provenance command. It does not move files. It records
+    how web/client return names, wrappers, and compacted normalized names map
+    back to the app's upload naming convention.
+    """
+    project = project_path_from_args(args)
+    ensure_project_structure(project)
+    rows: list[dict] = []
+
+    client_inbox = project / "03_return_inbox" / "client"
+    web_inbox = project / "03_return_inbox" / "web"
+    norm_dir = project / "04_normalized_mineru"
+
+    if client_inbox.exists():
+        for folder in find_client_return_roots(client_inbox):
+            rows.append(make_return_identity_row(
+                project,
+                candidate_names=[folder.name],
+                return_kind="client_folder_inbox",
+                source_path=str(folder),
+                return_name=folder.name,
+                return_container=folder.name,
+                inner_name="full.md",
+                working_name=folder.name,
+                normalized_name="",
+                status="inbox_seen",
+                extra_notes="scan: client folder containing full.md",
+            ))
+
+    if web_inbox.exists():
+        for md in sorted(web_inbox.rglob("*.md"), key=lambda p: natural_key(str(p))):
+            if "original_return" in md.parts:
+                continue
+            package = md.parent.name
+            rows.append(make_return_identity_row(
+                project,
+                candidate_names=[package, md.name],
+                return_kind="web_md_inbox",
+                source_path=str(md),
+                return_name=md.name,
+                return_container=package,
+                inner_name=md.name,
+                working_name=package,
+                normalized_name="",
+                status="inbox_seen",
+                extra_notes="scan: web markdown/package",
+            ))
+
+    if norm_dir.exists():
+        for chunk_name, chunk_dir, md_path in find_chunk_markdowns(norm_dir):
+            rows.append(make_return_identity_row(
+                project,
+                candidate_names=[chunk_name, md_path.name, chunk_dir.name],
+                return_kind="normalized_chunk",
+                source_path=str(md_path),
+                return_name=md_path.name,
+                return_container=chunk_dir.name,
+                inner_name=md_path.name,
+                working_name=chunk_name,
+                normalized_name=chunk_name,
+                status="normalized_seen",
+                extra_notes="scan: normalized output",
+            ))
+
+    if not rows:
+        raise SystemExit("No return objects found in 03_return_inbox or 04_normalized_mineru.")
+    upsert_return_identity_rows(project, rows)
+    print(f"Return identity rows written/updated: {len(rows)}")
+    print(f"Manifest: {return_identity_manifest_path(project)}")
+    print(f"Report: {return_identity_report_path(project)}")
+
+
+def command_ingest_returns(args) -> None:
+    project = Path(args.project).resolve()
+    ensure_minimal_manifest(project, book_id=args.book_id)
+    maybe_copy_self_to_project(project, overwrite=args.copy_script)
+    rows = copy_return_source_into_inbox(Path(args.source), project, kind=args.kind, overwrite=args.overwrite)
+    write_csv(project / "07_reports" / "ingest_returns_report.csv", rows, ["source_path", "dest_path", "kind", "status", "note"])
+    record_return_identity_from_ingest_rows(project, rows)
+    print(f"Ingested/copied {len(rows)} return item(s) into {project / '03_return_inbox'}")
+    print(f"Report: {project / '07_reports' / 'ingest_returns_report.csv'}")
+
+    if args.normalize:
+        normalized_any = False
+        try:
+            command_normalize_client(argparse.Namespace(
+                project=str(project),
+                in_dir="03_return_inbox/client",
+                out_dir="04_normalized_mineru",
+                reports_dir="07_reports",
+                overwrite=args.overwrite,
+                artifact_aspect_ratio=getattr(args, "artifact_aspect_ratio", 8.0),
+                artifact_max_bytes=getattr(args, "artifact_max_bytes", 4096),
+                operation=getattr(args, "operation", "copy-delete"),
+                compact_scope=getattr(args, "compact_scope", "referenced"),
+                keep_original_images=getattr(args, "keep_original_images", False),
+                copy_original_return=getattr(args, "copy_original_return", False),
+                no_compact_in_place=False,
+            ))
+            normalized_any = True
+        except SystemExit as e:
+            print(f"normalize-client skipped: {e}")
+        try:
+            command_normalize_web(argparse.Namespace(
+                project=str(project),
+                in_dir="03_return_inbox/web",
+                out_dir="04_normalized_mineru",
+                reports_dir="07_reports",
+                overwrite=args.overwrite,
+                sleep=getattr(args, "web_sleep", 0.1),
+                copy_original_return=getattr(args, "web_copy_original_return", False),
+                no_download_missing_remote=getattr(args, "web_no_download_missing_remote", False),
+            ))
+            normalized_any = True
+        except SystemExit as e:
+            print(f"normalize-web skipped: {e}")
+        except Exception as e:
+            print(f"normalize-web error: {e}")
+        if normalized_any:
+            command_register_normalized(argparse.Namespace(project=str(project), overwrite=False))
+
+
+def parse_page_range_from_name(name: str) -> tuple[str, str]:
+    m = re.search(r"p(\d{1,6})\s*-\s*p?(\d{1,6})", name, flags=re.IGNORECASE)
+    if m:
+        return str(int(m.group(1))), str(int(m.group(2)))
+    m = re.search(r"(?<!\d)(\d{1,6})\s*-\s*(\d{1,6})(?!\d)", name)
+    if m:
+        return str(int(m.group(1))), str(int(m.group(2)))
+    return "", ""
+
+
+def command_register_normalized(args) -> None:
+    project = project_path_from_args(args)
+    norm_dir = project / "04_normalized_mineru"
+    chunks = find_chunk_markdowns(norm_dir) if 'find_chunk_markdowns' in globals() else []
+    if not chunks:
+        chunks = []
+        if norm_dir.exists():
+            for child in sorted(norm_dir.iterdir(), key=lambda p: p.name.lower()):
+                if child.is_dir():
+                    md = child / f"{child.name}.md"
+                    if not md.exists():
+                        candidates = sorted(child.glob("*.md"), key=lambda p: p.name.lower())
+                        md = candidates[0] if candidates else md
+                    if md.exists():
+                        chunks.append((child.name, child, md))
+    if not chunks:
+        raise SystemExit(f"No normalized Markdown chunks found under: {norm_dir}")
+
+    manifest_path = project / "01_plan" / "upload_manifest.csv"
+    existing = read_csv(manifest_path)
+    fields = [
+        "upload_index", "batch_id", "chunk_id", "unit_id", "title", "pdf_start", "pdf_end", "page_count",
+        "quality", "expected_pdf_name", "process_status", "upload_method", "api_task_id", "api_state",
+        "api_error", "return_path", "normalized_path"
+    ]
+    for row in existing:
+        for field in fields:
+            row.setdefault(field, "")
+
+    rows = existing[:]
+    authority = IdentityAuthority(project)
+    existing_ids = {r.get("chunk_id", "") for r in rows if r.get("chunk_id")}
+    updated_existing = 0
+    adopted_new = 0
+
+    def existing_upload_index_for_identity(identity_row: dict) -> int | None:
+        best_idx: int | None = None
+        best_score = 0
+        for i, upload_row in enumerate(rows):
+            score, _reason = score_identity_against_upload(identity_row, upload_row)
+            if score > best_score:
+                best_idx, best_score = i, score
+        return best_idx if best_idx is not None and best_score >= 200 else None
+
+    for chunk_id, chunk_dir, md_path in chunks:
+        rel_norm = rel_to_project(project, chunk_dir)
+        rid_row, rid_score, _rid_reason = authority.best_identity_for_chunk(chunk_id, md_path)
+
+        match_idx: int | None = None
+        if rid_row is not None:
+            match_idx = existing_upload_index_for_identity(rid_row)
+        if match_idx is None:
+            for i, row in enumerate(rows):
+                aliases = return_identity_candidate_names(chunk_id, md_path.name, chunk_dir.name)
+                row_aliases = return_identity_candidate_names(*upload_row_candidate_names(row))
+                if aliases & row_aliases:
+                    match_idx = i
+                    break
+        if match_idx is not None:
+            rows[match_idx]["normalized_path"] = rel_norm
+            rows[match_idx]["process_status"] = "normalized"
+            if rid_row is not None and not rows[match_idx].get("return_path"):
+                source = resolve_project_path(project, rid_row.get("source_path", ""))
+                if source is not None and source.exists() and not path_is_inside(source, norm_dir):
+                    rows[match_idx]["return_path"] = rel_to_project(project, source)
+            updated_existing += 1
+            existing_ids.add(rows[match_idx].get("chunk_id", ""))
+            continue
+
+        if chunk_id in existing_ids:
+            continue
+
+        if rid_row is not None:
+            upload_index = to_int_or_none(rid_row.get("upload_index", ""))
+            p_start = str(to_int_or_none(rid_row.get("page_start", "")) or "")
+            p_end = str(to_int_or_none(rid_row.get("page_end", "")) or "")
+            quality = rid_row.get("quality", "") or "unknown"
+            manifest_chunk_id = rid_row.get("upload_name", "") or chunk_id
+            unit_id = rid_row.get("unit_id", "") or manifest_chunk_id
+            expected_pdf_name = f"{manifest_chunk_id}.pdf" if manifest_chunk_id and not str(manifest_chunk_id).lower().endswith(".pdf") else manifest_chunk_id
+            row_index = f"{upload_index:03d}" if upload_index is not None else f"{len(rows) + 1:03d}"
+        else:
+            p_start, p_end = parse_page_range_from_name(chunk_id)
+            quality = "unknown"
+            manifest_chunk_id = chunk_id
+            unit_id = chunk_id
+            expected_pdf_name = ""
+            row_index = f"{len(rows) + 1:03d}"
+
+        rows.append({
+            "upload_index": row_index,
+            "batch_id": "adopted_returns",
+            "chunk_id": manifest_chunk_id,
+            "unit_id": unit_id,
+            "title": unit_id,
+            "pdf_start": p_start,
+            "pdf_end": p_end,
+            "page_count": "",
+            "quality": quality,
+            "expected_pdf_name": expected_pdf_name,
+            "process_status": "normalized_adopted",
+            "upload_method": "manual_or_unknown",
+            "api_task_id": "",
+            "api_state": "",
+            "api_error": "",
+            "return_path": "",
+            "normalized_path": rel_norm,
+        })
+        existing_ids.add(manifest_chunk_id)
+        adopted_new += 1
+
+    write_csv(manifest_path, rows, fields)
+    print(f"Registered normalized chunks into: {manifest_path}")
+    print(f"Total manifest rows: {len(rows)}")
+    print(f"Updated existing rows by identity: {updated_existing}; adopted new rows: {adopted_new}")
+
+
+def command_adopt_returns(args) -> None:
+    """
+    Extreme convenience: source returns -> project -> inbox -> normalize -> minimal manifest.
+    This deliberately works without a PDF, chapter plan, or prior registration.
+    """
+    project = Path(args.project).resolve()
+    ensure_minimal_manifest(project, book_id=args.book_id)
+    maybe_copy_self_to_project(project, overwrite=args.copy_script)
+    command_ingest_returns(argparse.Namespace(project=str(project), source=args.source, kind=args.kind, overwrite=args.overwrite, normalize=True, copy_script=args.copy_script, book_id=args.book_id))
+    print("\nAdopt returns complete.")
+    print(f"Project: {project}")
+    print(f"Normalized output: {project / '04_normalized_mineru'}")
+    print("You can now run: audit-images, repair-init/repair-scan, context-scan, assemble.")
+
+# -----------------------------------------------------------------------------
+# Chapter plan convenience: selected-outline rows -> merged units
+# -----------------------------------------------------------------------------
+
+CHAPTER_PLAN_FIELDS = [
+    "unit_id", "title", "pdf_start", "pdf_end", "printed_start", "printed_end",
+    "process_now", "quality", "notes", "detection_source", "confidence"
+]
+
+
+def read_pdf_page_count_from_info(project: Path) -> int | None:
+    info = project / "01_plan" / "pdf_info.txt"
+    if info.exists():
+        for line in read_text_safely(info).splitlines():
+            if line.startswith("physical_page_count:"):
+                try:
+                    return int(line.split(":", 1)[1].strip())
+                except Exception:
+                    pass
+    try:
+        pdf = get_source_pdf(project, None)
+        pymupdf = import_pymupdf()
+        doc = pymupdf.open(str(pdf))
+        return len(doc)
+    except Exception:
+        return None
+
+
+def parse_index_ranges(value: str) -> set[int]:
+    """
+    Parse strings like: 1,2,5-8 into {1,2,5,6,7,8}.
+    """
+    out: set[int] = set()
+    value = (value or "").strip()
+    if not value:
+        return out
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            try:
+                start, end = int(a.strip()), int(b.strip())
+                for i in range(min(start, end), max(start, end) + 1):
+                    out.add(i)
+            except Exception:
+                continue
+        else:
+            try:
+                out.add(int(part))
+            except Exception:
+                continue
+    return out
+
+
+def outline_rows_to_chapter_plan(selected_outline_rows: list[dict], page_count: int, default_quality: str = "moderate") -> list[dict]:
+    """
+    Selected outline rows become boundaries. Unselected subsections between two selected rows are absorbed into the earlier selected row.
+    """
+    usable = []
+    for r in selected_outline_rows:
+        try:
+            p = int(r.get("pdf_page", ""))
+            idx = int(r.get("index", len(usable) + 1))
+        except Exception:
+            continue
+        if 1 <= p <= page_count:
+            usable.append({**r, "pdf_page": p, "index": idx})
+    usable.sort(key=lambda r: (int(r["pdf_page"]), int(r.get("index", 0))))
+
+    # If multiple selected outline rows begin on the same physical page, keep the
+    # deepest / latest row as the boundary. This avoids zero-length units such as
+    # a chapter title and its first subsection both starting on page 14. If the
+    # user wants the parent chapter row instead, they can uncheck the child row in
+    # the app or pass explicit indices.
+    by_page: dict[int, dict] = {}
+    for r in usable:
+        page = int(r["pdf_page"])
+        try:
+            level = int(r.get("level", ""))
+        except Exception:
+            level = 0
+        old = by_page.get(page)
+        if old is None:
+            by_page[page] = r
+        else:
+            try:
+                old_level = int(old.get("level", ""))
+            except Exception:
+                old_level = 0
+            if level >= old_level:
+                by_page[page] = r
+    usable = [by_page[p] for p in sorted(by_page)]
+
+    rows = []
+    for i, r in enumerate(usable):
+        start = int(r["pdf_page"])
+        end = (int(usable[i + 1]["pdf_page"]) - 1) if i + 1 < len(usable) else page_count
+        title = str(r.get("title", "")).strip() or f"Unit {i+1}"
+        idx = int(r.get("index", i + 1))
+        level = str(r.get("level", "")).strip()
+        q = str(r.get("quality", "")).strip() or default_quality
+        pn = str(r.get("process_now", "")).strip() or "yes"
+        rows.append({
+            "unit_id": infer_unit_id(title, idx),
+            "title": title,
+            "pdf_start": start,
+            "pdf_end": end,
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": pn,
+            "quality": q,
+            "notes": f"from selected PDF outline row {idx}; outline level {level}; unselected child rows absorbed into this unit",
+            "detection_source": "outline_selected",
+            "confidence": "reviewed",
+        })
+    return rows
+
+
+def normalize_outline_like_rows(rows: list[dict], source_name: str = "outline", default_level: int = 1) -> list[dict]:
+    """Normalize embedded/detected/merged source rows into index, level, title, pdf_page.
+
+    This deliberately does not decide which source is authoritative. It only
+    makes rows comparable so UI/CLI can choose embedded bookmarks, text-detected
+    headings, or a merge.
+    """
+    out = []
+    for i, r in enumerate(rows, start=1):
+        try:
+            page = int(r.get("pdf_page", r.get("source_pdf_page", r.get("page", ""))))
+        except Exception:
+            continue
+        try:
+            level = int(r.get("level", r.get("toc_level", default_level)) or default_level)
+        except Exception:
+            level = int(default_level)
+        title = (
+            str(r.get("title", "")).strip()
+            or str(r.get("detected_title", "")).strip()
+            or str(r.get("unit_id", "")).strip()
+            or f"{source_name} row {i}"
+        )
+        try:
+            idx = int(r.get("index", i) or i)
+        except Exception:
+            idx = i
+        out.append({
+            "index": str(idx),
+            "level": level,
+            "title": title,
+            "pdf_page": page,
+            "source": source_name,
+            "confidence": str(r.get("confidence", "")).strip(),
+        })
+    out.sort(key=lambda x: (int(x["pdf_page"]), int(x["level"]), int(x["index"])))
+    return out
+
+
+def read_embedded_outline_rows(project: Path) -> list[dict]:
+    return normalize_outline_like_rows(read_csv(project / "01_plan" / "pdf_outline.csv"), source_name="embedded", default_level=1)
+
+
+def read_detected_heading_rows(project: Path, detected_level: int = 3) -> list[dict]:
+    rows = []
+    candidates = read_csv(project / "01_plan" / "chapter_candidates.csv")
+    for i, r in enumerate(candidates, start=1):
+        try:
+            page = int(r.get("pdf_page", r.get("page", "")))
+        except Exception:
+            continue
+        confidence = str(r.get("confidence", "")).strip()
+        if confidence == "low_toc_page":
+            continue
+        title = str(r.get("detected_title", "")).strip() or f"Detected heading {i}"
+        rows.append({
+            "index": str(i),
+            "level": int(detected_level),
+            "title": title,
+            "pdf_page": page,
+            "source": "detected",
+            "confidence": confidence or "medium",
+        })
+    rows.sort(key=lambda x: (int(x["pdf_page"]), int(x["level"]), int(x["index"])))
+    return rows
+
+
+def parse_level_ranges(value: str, default: set[int] | None = None) -> set[int]:
+    levels = parse_index_ranges(value or "")
+    return levels if levels else (default or set())
+
+
+def filter_rows_by_levels(rows: list[dict], levels: set[int]) -> list[dict]:
+    if not levels:
+        return list(rows)
+    out = []
+    for r in rows:
+        try:
+            if int(r.get("level", 0)) in levels:
+                out.append(r)
+        except Exception:
+            continue
+    return out
+
+
+def dedupe_outline_like_rows(rows: list[dict], page_window: int = 0, conflict_policy: str = "prefer-embedded") -> list[dict]:
+    """Deduplicate rows that are on the same / nearby page.
+
+    Conflict policy only applies when rows collide within the page window.
+    """
+    if not rows:
+        return []
+    rows = sorted(rows, key=lambda r: (int(r.get("pdf_page", 0)), int(r.get("level", 0)), int(r.get("index", 0))))
+    if str(conflict_policy) == "keep-both":
+        return rows
+
+    def priority(r: dict) -> tuple[int, int]:
+        src = str(r.get("source", ""))
+        if conflict_policy == "prefer-detected":
+            src_priority = 0 if src == "detected" else 1
+        else:
+            src_priority = 0 if src == "embedded" else 1
+        # For embedded parent/detected child collisions, prefer shallower row if
+        # source priority ties. This keeps chapter boundaries stable.
+        return (src_priority, int(r.get("level", 999)))
+
+    kept: list[dict] = []
+    for r in rows:
+        try:
+            page = int(r.get("pdf_page", 0))
+        except Exception:
+            continue
+        collision_index = None
+        for i, old in enumerate(kept):
+            try:
+                if abs(int(old.get("pdf_page", 0)) - page) <= int(page_window):
+                    collision_index = i
+                    break
+            except Exception:
+                continue
+        if collision_index is None:
+            kept.append(r)
+        else:
+            old = kept[collision_index]
+            if priority(r) < priority(old):
+                kept[collision_index] = r
+    return sorted(kept, key=lambda r: (int(r.get("pdf_page", 0)), int(r.get("level", 0)), int(r.get("index", 0))))
+
+
+
+def chapter_plan_is_placeholder(rows: list[dict]) -> bool:
+    """Return True for quick-start/inspection fallbacks that should not beat real sources."""
+    if not rows:
+        return False
+    if len(rows) > 1:
+        return False
+    row = rows[0]
+    unit_id = str(row.get("unit_id", "")).strip().lower()
+    source = str(row.get("detection_source", "")).strip().lower()
+    notes = str(row.get("notes", "")).strip().lower()
+    confidence = str(row.get("confidence", "")).strip().lower()
+    if source in {"quick_start_fallback", "fallback"}:
+        return True
+    if unit_id == "whole_book" and confidence in {"", "low"} and "fallback" in notes:
+        return True
+    return False
+
+
+def chapter_inspection_artifacts_missing(project: Path) -> list[str]:
+    missing: list[str] = []
+    for rel in ["01_plan/pdf_info.txt", "01_plan/pdf_outline.csv", "01_plan/chapter_candidates.csv"]:
+        if not (project / rel).exists():
+            missing.append(rel)
+    return missing
+
+
+def ensure_chapter_inspection_artifacts(
+    project: Path,
+    pdf_arg: str | None = None,
+    *,
+    first_pages: int = 30,
+    toc_score_threshold: int = 5,
+    render_review_pages: bool = False,
+    force: bool = False,
+) -> list[str]:
+    """Create inspection artifacts on demand without overwriting chapter_plan.csv."""
+    missing = chapter_inspection_artifacts_missing(project)
+    if not missing and not force:
+        return []
+    pdf_path = get_source_pdf(project, pdf_arg)
+    command_inspect(argparse.Namespace(
+        project=str(project),
+        pdf=str(pdf_path),
+        first_pages=int(first_pages),
+        toc_score_threshold=int(toc_score_threshold),
+        render_review_pages=bool(render_review_pages),
+        overwrite_chapter_plan=False,
+    ))
+    return missing or ["forced_refresh"]
+
+
+def build_chapter_plan_from_source(
+    project: Path,
+    source: str,
+    page_count: int,
+    quality: str,
+    embedded_levels: str = "1-2",
+    detected_level: int = 3,
+    dedupe_pages: int = 0,
+    conflict_policy: str = "prefer-embedded",
+) -> tuple[list[dict], list[dict], str]:
+    source = (source or "auto").strip().lower()
+    approved_path = project / "01_plan" / "chapter_plan.csv"
+    embedded = read_embedded_outline_rows(project)
+    detected = read_detected_heading_rows(project, detected_level=detected_level)
+    embedded_selected = filter_rows_by_levels(embedded, parse_level_ranges(embedded_levels, default={1, 2}))
+
+    if source == "approved":
+        approved = read_csv(approved_path)
+        if not approved:
+            raise SystemExit(f"No approved chapter_plan.csv found: {approved_path}")
+        return approved, [], "approved"
+
+    if source == "embedded":
+        if not embedded_selected:
+            raise SystemExit("Embedded PDF/bookmark outline is empty for the selected levels. Choose detected headings or page chunks.")
+        plan = outline_rows_to_chapter_plan(embedded_selected, page_count, default_quality=quality)
+        for r in plan:
+            r["detection_source"] = "embedded_outline"
+        return plan, embedded_selected, "embedded"
+
+    if source == "detected":
+        if not detected:
+            suggested = read_csv(project / "01_plan" / "chapter_plan_suggested.csv")
+            if suggested:
+                return suggested, [], "detected_fallback_suggested"
+            raise SystemExit("No detected heading rows found. Run inspect first or choose embedded/page chunks.")
+        # Convert detected rows as boundaries; their assigned level is cosmetic.
+        plan = outline_rows_to_chapter_plan(detected, page_count, default_quality=quality)
+        for r in plan:
+            r["detection_source"] = "detected_heading"
+            if not r.get("confidence") or r.get("confidence") == "reviewed":
+                r["confidence"] = "review_needed"
+            r["notes"] = "from detected PyMuPDF/text heading candidate; please review boundaries"
+        return plan, detected, "detected"
+
+    if source == "merged":
+        merged_rows = []
+        merged_rows.extend({**r, "source": "embedded"} for r in embedded_selected)
+        merged_rows.extend({**r, "source": "detected", "level": int(detected_level)} for r in detected)
+        merged_rows = dedupe_outline_like_rows(merged_rows, page_window=dedupe_pages, conflict_policy=conflict_policy)
+        if not merged_rows:
+            raise SystemExit("No rows available to merge. Run inspect first or choose page chunks.")
+        plan = outline_rows_to_chapter_plan(merged_rows, page_count, default_quality=quality)
+        for r in plan:
+            r["detection_source"] = "merged_embedded_detected"
+            r["confidence"] = "review_needed"
+            r["notes"] = f"merged source; embedded_levels={embedded_levels}; detected_level={detected_level}; conflict_policy={conflict_policy}; dedupe_pages={dedupe_pages}"
+        return plan, merged_rows, "merged"
+
+    # auto: approved > detected > embedded > suggested, except a one-row
+    # quick-start fallback is only a placeholder and must not mask real sources
+    # generated later by on-demand inspection.
+    if source == "auto":
+        approved = read_csv(approved_path)
+        approved_is_placeholder = chapter_plan_is_placeholder(approved)
+        if approved and not approved_is_placeholder:
+            return approved, [], "auto_approved"
+        if detected:
+            plan = outline_rows_to_chapter_plan(detected, page_count, default_quality=quality)
+            for r in plan:
+                r["detection_source"] = "detected_heading"
+                r["confidence"] = "review_needed"
+                r["notes"] = "auto-selected detected heading candidate; please review boundaries"
+            return plan, detected, "auto_detected"
+        if embedded_selected:
+            plan = outline_rows_to_chapter_plan(embedded_selected, page_count, default_quality=quality)
+            for r in plan:
+                r["detection_source"] = "embedded_outline"
+            return plan, embedded_selected, "auto_embedded"
+        suggested = read_csv(project / "01_plan" / "chapter_plan_suggested.csv")
+        if suggested and not chapter_plan_is_placeholder(suggested):
+            return suggested, [], "auto_suggested"
+        if approved:
+            return approved, [], "auto_placeholder_approved"
+        if suggested:
+            return suggested, [], "auto_placeholder_suggested"
+        raise SystemExit("No approved, detected, embedded, or suggested chapter source found. Use page chunks.")
+
+    raise SystemExit(f"Unknown chapter source: {source}")
+
+
+def command_chapter_plan_source(args) -> None:
+    project = project_path_from_args(args)
+    manifest = parse_simple_manifest(project)
+    page_count = read_pdf_page_count_from_info(project)
+    if not page_count:
+        pdf_path = get_source_pdf(project, getattr(args, "pdf", None))
+        pymupdf = import_pymupdf()
+        doc = pymupdf.open(str(pdf_path))
+        page_count = len(doc)
+    quality = args.quality or manifest.get("default_quality") or "moderate"
+    if bool(getattr(args, "auto_inspect", True)) and str(args.source).strip().lower() in {"auto", "detected", "embedded", "merged"}:
+        refreshed = ensure_chapter_inspection_artifacts(
+            project,
+            getattr(args, "pdf", None),
+            first_pages=int(getattr(args, "inspect_first_pages", 30)),
+            toc_score_threshold=int(getattr(args, "inspect_toc_score_threshold", 5)),
+            render_review_pages=bool(getattr(args, "render_review_pages", False)),
+            force=bool(getattr(args, "force_inspect_refresh", False)),
+        )
+        if refreshed:
+            print("Chapter-source inspection artifacts were created/refreshed before source selection:")
+            for rel in refreshed:
+                print(f"  - {rel}")
+    plan, preview_rows, chosen = build_chapter_plan_from_source(
+        project=project,
+        source=args.source,
+        page_count=int(page_count),
+        quality=quality,
+        embedded_levels=args.embedded_levels,
+        detected_level=int(args.detected_level),
+        dedupe_pages=int(args.dedupe_pages),
+        conflict_policy=args.merge_conflict_policy,
+    )
+
+    before_merge_count = len(plan)
+    merge_enabled = bool(getattr(args, "merge_small_pages", False))
+    if merge_enabled:
+        plan = merge_small_units(
+            plan,
+            min_pages=int(getattr(args, "min_pages", 10)),
+            hard_max_pages=int(getattr(args, "hard_max_pages", 200)),
+        )
+        for r in plan:
+            notes = str(r.get("notes", "")).strip()
+            page_merge_note = (
+                f"post-source page merge enabled; min_pages={int(getattr(args, 'min_pages', 10))}; "
+                f"hard_max_pages={int(getattr(args, 'hard_max_pages', 200))}; "
+                f"before_rows={before_merge_count}; after_rows={len(plan)}"
+            )
+            r["notes"] = (notes + " | " if notes else "") + page_merge_note
+            if str(r.get("confidence", "")).strip() in {"", "reviewed"}:
+                r["confidence"] = "review_needed"
+
+    out = project / "01_plan" / "chapter_plan.csv"
+    should_write_chapter_plan = args.source != "approved" or merge_enabled
+    if out.exists() and not args.overwrite and should_write_chapter_plan:
+        raise SystemExit(f"chapter_plan.csv already exists. Use --overwrite to replace: {out}")
+    if should_write_chapter_plan:
+        write_csv(out, plan, CHAPTER_PLAN_FIELDS)
+    write_csv(project / "01_plan" / "chapter_source_preview.csv", preview_rows, ["index", "level", "title", "pdf_page", "source", "confidence"])
+    write_csv(project / "01_plan" / "chapter_plan_from_source.csv", plan, CHAPTER_PLAN_FIELDS)
+    if merge_enabled:
+        write_csv(project / "01_plan" / "chapter_plan_page_merge_report.csv", plan, CHAPTER_PLAN_FIELDS)
+    print(f"Chapter source selected: {chosen}")
+    if merge_enabled:
+        print(f"Post-source page merge: before={before_merge_count}, after={len(plan)}, min_pages={int(getattr(args, 'min_pages', 10))}, hard_max_pages={int(getattr(args, 'hard_max_pages', 200))}")
+    print(f"Rows written: {len(plan)}")
+    print(f"chapter_plan.csv: {out}")
+    print(f"Preview: {project / '01_plan' / 'chapter_source_preview.csv'}")
+
+
+def command_chapter_plan_from_outline(args) -> None:
+    project = project_path_from_args(args)
+    outline_path = project / "01_plan" / "pdf_outline.csv"
+    outline_rows = read_csv(outline_path)
+    if not outline_rows:
+        raise SystemExit(f"No outline rows found. Run inspect first or create {outline_path}.")
+    page_count = read_pdf_page_count_from_info(project)
+    if not page_count:
+        raise SystemExit("Could not determine PDF page count. Run inspect first or keep the source PDF in 00_source_pdf/.")
+
+    selected = []
+    if args.indices:
+        idxs = parse_index_ranges(args.indices)
+        selected = [r for r in outline_rows if int(str(r.get("index", "0") or "0")) in idxs]
+    else:
+        max_level = int(args.max_level)
+        for r in outline_rows:
+            try:
+                if int(r.get("level", "")) <= max_level:
+                    selected.append(r)
+            except Exception:
+                continue
+
+    if not selected:
+        raise SystemExit("No outline rows selected.")
+    for r in selected:
+        r["quality"] = args.quality
+        r["process_now"] = args.process_now
+
+    plan = outline_rows_to_chapter_plan(selected, page_count, default_quality=args.quality)
+    out = project / "01_plan" / "chapter_plan.csv"
+    if out.exists() and not args.overwrite:
+        raise SystemExit(f"chapter_plan.csv already exists. Use --overwrite to replace: {out}")
+    write_csv(out, plan, CHAPTER_PLAN_FIELDS)
+    write_csv(project / "01_plan" / "chapter_plan_from_outline_selected.csv", plan, CHAPTER_PLAN_FIELDS)
+    print(f"Wrote {len(plan)} merged outline unit(s) to {out}")
+    print("Unselected subsections are absorbed into the preceding selected outline row.")
+
+
+# -----------------------------------------------------------------------------
+# Immediate usability patch: page-based queue, smart chapter collapse, selected returns
+# -----------------------------------------------------------------------------
+
+def command_make_page_upload_queue(args) -> None:
+    """Create upload PDFs directly from page ranges, without requiring chapter_plan.csv."""
+    pymupdf = import_pymupdf()
+    project = project_path_from_args(args)
+    ensure_minimal_manifest(project, book_id=args.book_id)
+    manifest = parse_simple_manifest(project)
+    pdf_path = get_source_pdf(project, args.pdf)
+    doc = pymupdf.open(str(pdf_path))
+    page_count = len(doc)
+
+    start = int(args.start_page or 1)
+    end = int(args.end_page or page_count)
+    if start < 1 or end > page_count or start > end:
+        raise SystemExit(f"Invalid page range {start}-{end}; PDF has {page_count} pages.")
+
+    quality = (args.quality or manifest.get("default_quality") or "moderate").strip().lower()
+    max_pages = int(args.max_pages or quality_max_pages(quality, args, manifest))
+    batch_size = int(args.batch_size or manifest.get("batch_size") or 20)
+    prefix = sanitize_name(args.prefix or Path(pdf_path).stem or "pages").lower()
+
+    upload_dir = project / "02_upload_queue"
+    if upload_dir.exists() and args.overwrite:
+        shutil.rmtree(upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    upload_rows: list[dict] = []
+    for upload_index, (a, b) in enumerate(split_ranges(start, end, max_pages), start=1):
+        batch_id = f"batch_{((upload_index - 1) // batch_size) + 1:03d}"
+        batch_folder = upload_dir / batch_id
+        batch_folder.mkdir(parents=True, exist_ok=True)
+        unit_id = f"{prefix}_p{a:04d}-p{b:04d}"
+        expected_stem = f"{upload_index:03d}__{unit_id}__{quality}"
+        pdf_name = expected_stem + ".pdf"
+        out_pdf = batch_folder / pdf_name
+        split_pdf_range(doc, a, b, out_pdf)
+        upload_rows.append({
+            "upload_index": f"{upload_index:03d}",
+            "batch_id": batch_id,
+            "chunk_id": expected_stem,
+            "unit_id": unit_id,
+            "title": f"Page chunk {a}-{b}",
+            "pdf_start": a,
+            "pdf_end": b,
+            "page_count": b - a + 1,
+            "quality": quality,
+            "expected_pdf_name": pdf_name,
+            "process_status": "queued",
+            "upload_method": manifest.get("upload_method_default", "manual"),
+            "api_task_id": "",
+            "api_state": "",
+            "api_error": "",
+            "return_path": "",
+            "normalized_path": "",
+        })
+    fields = ["upload_index", "batch_id", "chunk_id", "unit_id", "title", "pdf_start", "pdf_end", "page_count", "quality", "expected_pdf_name", "process_status", "upload_method", "api_task_id", "api_state", "api_error", "return_path", "normalized_path"]
+    write_csv(project / "01_plan" / "upload_manifest.csv", upload_rows, fields)
+    write_text_safely(project / "08_deferred_scope" / "deferred_chapters.md", "# Deferred scope\n\nPage-based upload queue was created directly from the PDF. No chapter plan was required.\n")
+    print(f"Created {len(upload_rows)} page-based upload PDF chunk(s).")
+    print(f"Upload queue: {upload_dir}")
+    print(f"Upload manifest: {project / '01_plan' / 'upload_manifest.csv'}")
+
+
+def read_outline_rows(project: Path) -> list[dict]:
+    outline_path = project / "01_plan" / "pdf_outline.csv"
+    rows = read_csv(outline_path)
+    if not rows:
+        raise SystemExit(f"No PDF outline found: {outline_path}. Run inspect first, or use make-page-upload-queue.")
+    # Normalise likely columns from older/newer outputs.
+    out = []
+    for i, r in enumerate(rows, start=1):
+        try:
+            level = int(r.get("level", r.get("toc_level", "")))
+            page = int(r.get("source_pdf_page", r.get("pdf_page", r.get("page", ""))))
+        except Exception:
+            continue
+        title = r.get("title", "").strip() or f"Outline row {i}"
+        out.append({"index": str(r.get("index", i) or i), "level": level, "title": title, "pdf_page": page})
+    out.sort(key=lambda x: (int(x["pdf_page"]), int(x["level"]), int(x["index"])))
+    return out
+
+
+def outline_units_from_levels(outline_rows: list[dict], page_count: int, max_level: int, quality: str) -> list[dict]:
+    selected = [r for r in outline_rows if int(r["level"]) <= max_level]
+    if not selected:
+        return []
+    # If multiple selected rows begin on same page, keep the shallowest row by default.
+    by_page = {}
+    for r in selected:
+        page = int(r["pdf_page"])
+        old = by_page.get(page)
+        if old is None or int(r["level"]) < int(old["level"]):
+            by_page[page] = r
+    selected = sorted(by_page.values(), key=lambda r: (int(r["pdf_page"]), int(r["index"])))
+    units = []
+    for pos, r in enumerate(selected):
+        start = int(r["pdf_page"])
+        end = int(selected[pos + 1]["pdf_page"]) - 1 if pos + 1 < len(selected) else page_count
+        if start > page_count or end < start:
+            continue
+        end = min(end, page_count)
+        idx = sanitize_name(str(r["index"])).lower()
+        title = str(r["title"])
+        unit_id = sanitize_name(f"{idx}_{title}").lower()
+        units.append({
+            "unit_id": unit_id,
+            "title": title,
+            "pdf_start": start,
+            "pdf_end": end,
+            "printed_start": "",
+            "printed_end": "",
+            "process_now": "yes",
+            "quality": quality,
+            "notes": f"selected from outline level<={max_level}; lower-level subsections absorbed",
+            "detection_source": "outline_smart_level",
+            "confidence": "review_needed",
+        })
+    return units
+
+
+def unit_pages(u: dict) -> int:
+    try:
+        return int(u["pdf_end"]) - int(u["pdf_start"]) + 1
+    except Exception:
+        return 0
+
+
+def merge_two_units(left: dict, right: dict, reason: str) -> dict:
+    merged = dict(left)
+    merged["pdf_start"] = str(min(int(left["pdf_start"]), int(right["pdf_start"])))
+    merged["pdf_end"] = str(max(int(left["pdf_end"]), int(right["pdf_end"])))
+    merged["notes"] = (str(left.get("notes", "")) + " | " if left.get("notes") else "") + f"merged with '{right.get('title','')}' ({reason})"
+    merged["detection_source"] = "outline_smart_merged"
+    merged["confidence"] = "review_needed"
+    return merged
+
+
+def merge_small_units(units: list[dict], min_pages: int, hard_max_pages: int) -> list[dict]:
+    if min_pages <= 1 or len(units) <= 1:
+        return units
+    units = [dict(u) for u in units]
+    changed = True
+    while changed and len(units) > 1:
+        changed = False
+        for i, u in enumerate(list(units)):
+            if unit_pages(u) >= min_pages:
+                continue
+            # Prefer merging into previous unit if it doesn't exceed hard_max_pages too badly.
+            if i > 0 and (unit_pages(units[i-1]) + unit_pages(u) <= hard_max_pages or unit_pages(units[i-1]) < min_pages):
+                units[i-1] = merge_two_units(units[i-1], u, f"small unit under {min_pages} pages")
+                del units[i]
+                changed = True
+                break
+            # Otherwise merge with next.
+            if i + 1 < len(units):
+                units[i] = merge_two_units(u, units[i+1], f"small unit under {min_pages} pages")
+                del units[i+1]
+                changed = True
+                break
+    return units
+
+
+def command_chapter_plan_smart(args) -> None:
+    """Deprecated compatibility wrapper for the old smart-plan command.
+
+    The app now uses chapter-plan-source with post-source page merging. This
+    wrapper remains for CLI compatibility, but it no longer goes through the
+    older read_outline_rows() path that failed when embedded PDF bookmarks were
+    empty.
+    """
+    project = project_path_from_args(args)
+    manifest = parse_simple_manifest(project)
+    page_count = read_pdf_page_count_from_info(project)
+    if not page_count:
+        pdf_path = get_source_pdf(project, args.pdf)
+        pymupdf = import_pymupdf()
+        doc = pymupdf.open(str(pdf_path))
+        page_count = len(doc)
+    quality = args.quality or manifest.get("default_quality") or "moderate"
+
+    embedded_levels = f"1-{int(args.max_level)}" if int(args.max_level) > 1 else "1"
+    units, preview_rows, chosen = build_chapter_plan_from_source(
+        project=project,
+        source="embedded",
+        page_count=int(page_count),
+        quality=quality,
+        embedded_levels=embedded_levels,
+        detected_level=3,
+        dedupe_pages=0,
+        conflict_policy="prefer-embedded",
+    )
+    if not units:
+        raise SystemExit("Could not build units from embedded outline. Use chapter-plan-source --source detected or make-page-upload-queue.")
+
+    before = len(units)
+    units = merge_small_units(units, min_pages=int(args.min_pages), hard_max_pages=int(args.hard_max_pages))
+    for r in units:
+        notes = str(r.get("notes", "")).strip()
+        r["notes"] = (notes + " | " if notes else "") + f"deprecated smart wrapper; page merged from {before} to {len(units)} rows"
+        r["confidence"] = "review_needed"
+    path = project / "01_plan" / "chapter_plan.csv"
+    if path.exists() and not args.overwrite:
+        raise SystemExit(f"chapter_plan.csv already exists. Use --overwrite to replace: {path}")
+    write_csv(path, units, CHAPTER_PLAN_FIELDS)
+    write_csv(project / "01_plan" / "chapter_plan_page_merge_report.csv", units, CHAPTER_PLAN_FIELDS)
+    print(f"Wrote {len(units)} smart/deprecated chapter unit(s) to {path}")
+    print(f"Settings: source={chosen}, embedded_levels={embedded_levels}, min_pages={args.min_pages}, hard_max_pages={args.hard_max_pages}")
+
+
+def possible_return_key(source: Path) -> str:
+    name = source.name
+    if source.is_file():
+        name = source.stem
+    return sanitize_name(strip_known_return_wrappers(name))
+
+
+def existing_normalized_for_return_source(project: Path, source: Path) -> Path | None:
+    authority = IdentityAuthority(project)
+    found = authority.normalized_for_return_source(source)
+    if found is not None:
+        return found
+    key = possible_return_key(source)
+    return normalized_chunk_dir_exists(project, key)
+
+
+def already_normalized(project: Path, source: Path) -> bool:
+    return existing_normalized_for_return_source(project, source) is not None
+
+
+def command_ingest_selected_returns(args) -> None:
+    """Ingest explicitly selected files/folders instead of a whole source folder."""
+    project = Path(args.project).resolve()
+    ensure_minimal_manifest(project, book_id=args.book_id)
+    maybe_copy_self_to_project(project, overwrite=args.copy_script)
+
+    sources: list[Path] = []
+    for item in args.sources or []:
+        if str(item).strip():
+            sources.append(Path(item).expanduser().resolve())
+    if args.paths_file:
+        path_file = Path(args.paths_file).expanduser().resolve()
+        if not path_file.exists():
+            raise SystemExit(f"Path list file not found: {path_file}")
+        for line in path_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip().strip('"')
+            if line:
+                sources.append(Path(line).expanduser().resolve())
+
+    if not sources:
+        raise SystemExit("No sources supplied. Use --sources file1 file2 folder1 or --paths-file list.txt")
+
+    all_rows: list[dict] = []
+    skipped_rows: list[dict] = []
+    for source in sources:
+        if not source.exists():
+            skipped_rows.append({"source_path": str(source), "dest_path": "", "kind": args.kind, "status": "missing", "note": "source path does not exist"})
+            continue
+        existing_normalized = existing_normalized_for_return_source(project, source) if args.skip_existing else None
+        if existing_normalized is not None:
+            skipped_rows.append({"source_path": str(source), "dest_path": str(existing_normalized), "kind": args.kind, "status": "skipped_already_normalized", "note": "normalized folder already exists via return identity"})
+            continue
+        try:
+            rows = copy_return_source_into_inbox(source, project, kind=args.kind, overwrite=args.overwrite)
+            all_rows.extend(rows)
+        except Exception as e:
+            skipped_rows.append({"source_path": str(source), "dest_path": "", "kind": args.kind, "status": "error", "note": repr(e)})
+
+    rows_out = all_rows + skipped_rows
+    write_csv(project / "07_reports" / "ingest_selected_returns_report.csv", rows_out, ["source_path", "dest_path", "kind", "status", "note"])
+    record_return_identity_from_ingest_rows(project, rows_out)
+    print(f"Processed {len(sources)} selected source(s). Copied/extracted rows: {len(all_rows)}. Skipped/error rows: {len(skipped_rows)}")
+    print(f"Report: {project / '07_reports' / 'ingest_selected_returns_report.csv'}")
+
+    if args.normalize:
+        normalized_any = False
+        try:
+            command_normalize_client(argparse.Namespace(
+                project=str(project),
+                in_dir="03_return_inbox/client",
+                out_dir="04_normalized_mineru",
+                reports_dir="07_reports",
+                overwrite=args.overwrite,
+                artifact_aspect_ratio=getattr(args, "artifact_aspect_ratio", 8.0),
+                artifact_max_bytes=getattr(args, "artifact_max_bytes", 4096),
+                operation=getattr(args, "operation", "copy-delete"),
+                compact_scope=getattr(args, "compact_scope", "referenced"),
+                keep_original_images=getattr(args, "keep_original_images", False),
+                copy_original_return=getattr(args, "copy_original_return", False),
+                no_compact_in_place=False,
+            ))
+            normalized_any = True
+        except SystemExit as e:
+            print(f"normalize-client skipped: {e}")
+        try:
+            command_normalize_web(argparse.Namespace(
+                project=str(project),
+                in_dir="03_return_inbox/web",
+                out_dir="04_normalized_mineru",
+                reports_dir="07_reports",
+                overwrite=args.overwrite,
+                sleep=getattr(args, "web_sleep", 0.1),
+                copy_original_return=getattr(args, "web_copy_original_return", False),
+                no_download_missing_remote=getattr(args, "web_no_download_missing_remote", False),
+            ))
+            normalized_any = True
+        except SystemExit as e:
+            print(f"normalize-web skipped: {e}")
+        except Exception as e:
+            print(f"normalize-web error: {e}")
+        if normalized_any:
+            command_register_normalized(argparse.Namespace(project=str(project)))
+
+
+# -----------------------------------------------------------------------------
+# Easy OCR/text fixes
+# -----------------------------------------------------------------------------
+
+OCR_FIX_FIELDS = ["enabled", "mode", "find", "replace", "flags", "note"]
+OCR_REPORT_FIELDS = ["source_file", "out_file", "rule_find", "mode", "replacements", "status", "note"]
+
+
+def default_ocr_fix_rows() -> list[dict]:
+    return [
+        {"enabled": "yes", "mode": "literal", "find": "ﬁ", "replace": "fi", "flags": "", "note": "Common OCR ligature."},
+        {"enabled": "yes", "mode": "literal", "find": "ﬂ", "replace": "fl", "flags": "", "note": "Common OCR ligature."},
+        {"enabled": "yes", "mode": "literal", "find": "ﬀ", "replace": "ff", "flags": "", "note": "Common OCR ligature."},
+        {"enabled": "yes", "mode": "literal", "find": "ﬃ", "replace": "ffi", "flags": "", "note": "Common OCR ligature."},
+        {"enabled": "yes", "mode": "literal", "find": "ﬄ", "replace": "ffl", "flags": "", "note": "Common OCR ligature."},
+        {"enabled": "yes", "mode": "literal", "find": "\u00a0", "replace": " ", "flags": "", "note": "Non-breaking space to normal space."},
+        {"enabled": "no", "mode": "regex", "find": r"(?m)^\s*Page\s+\d+\s*$", "replace": "", "flags": "IGNORECASE", "note": "Example disabled rule: remove standalone page-number headers."},
+    ]
+
+
+def ocr_fix_path(project: Path) -> Path:
+    return project / "05_review" / "easy_ocr_fixes.csv"
+
+
+def command_ocr_fix_init(args) -> None:
+    project = project_path_from_args(args)
+    path = ocr_fix_path(project)
+    if path.exists() and not getattr(args, "overwrite", False):
+        print(f"OCR fix table already exists: {path}")
+        return
+    write_csv(path, default_ocr_fix_rows(), OCR_FIX_FIELDS)
+    print(f"Wrote easy OCR fix table: {path}")
+
+
+def parse_ocr_flags(flag_text: str) -> int:
+    flags = 0
+    for part in str(flag_text or "").replace("|", ",").split(","):
+        part = part.strip().upper()
+        if not part:
+            continue
+        if part in {"I", "IGNORECASE"}:
+            flags |= re.IGNORECASE
+        elif part in {"M", "MULTILINE"}:
+            flags |= re.MULTILINE
+        elif part in {"S", "DOTALL"}:
+            flags |= re.DOTALL
+    return flags
+
+
+def iter_layer_markdowns(layer_dir: Path) -> list[Path]:
+    if not layer_dir.exists():
+        return []
+    return sorted([p for p in layer_dir.rglob("*.md") if p.is_file()], key=lambda p: natural_key(str(p.relative_to(layer_dir))))
+
+
+def apply_ocr_rules_to_text(text: str, rules: list[dict]) -> tuple[str, list[tuple[dict, int]]]:
+    counts: list[tuple[dict, int]] = []
+    for rule in rules:
+        if not boolish(rule.get("enabled", "no")):
+            continue
+        find = str(rule.get("find", ""))
+        repl = str(rule.get("replace", ""))
+        if not find:
+            continue
+        mode = str(rule.get("mode", "literal")).strip().lower()
+        try:
+            if mode == "regex":
+                new_text, n = re.subn(find, lambda m: repl, text, flags=parse_ocr_flags(rule.get("flags", "")))
+            else:
+                n = text.count(find)
+                new_text = text.replace(find, repl)
+            text = new_text
+            counts.append((rule, n))
+        except Exception:
+            counts.append((rule, -1))
+    return text, counts
+
+
+def copy_layer_assets(src_dir: Path, dst_dir: Path) -> None:
+    # Copy non-md assets such as images while keeping the repaired layer usable.
+    for src in src_dir.rglob("*"):
+        if not src.is_file() or src.suffix.lower() == ".md":
+            continue
+        rel = src.relative_to(src_dir)
+        dst = dst_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if not dst.exists():
+            try:
+                shutil.copy2(src, dst)
+            except Exception:
+                pass
+
+
+def command_apply_ocr_fixes(args) -> None:
+    project = project_path_from_args(args)
+    rules_path = project / getattr(args, "rules", "05_review/easy_ocr_fixes.csv")
+    if not rules_path.exists():
+        write_csv(rules_path, default_ocr_fix_rows(), OCR_FIX_FIELDS)
+        print(f"Created default OCR fix table first: {rules_path}")
+    rules = read_csv(rules_path)
+    src_dir = project / getattr(args, "source_layer", "04_normalized_mineru")
+    out_dir = project / getattr(args, "out_dir", "04_text_repaired")
+    if out_dir.exists() and getattr(args, "overwrite", False):
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    src_files = iter_layer_markdowns(src_dir)
+    if not src_files:
+        raise SystemExit(f"No Markdown files found under {src_dir}")
+    copy_layer_assets(src_dir, out_dir)
+    report: list[dict] = []
+    for src in src_files:
+        rel = src.relative_to(src_dir)
+        dst = out_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        text0 = read_text_safely(src)
+        text1, counts = apply_ocr_rules_to_text(text0, rules)
+        write_text_safely(dst, text1)
+        for rule, n in counts:
+            report.append({"source_file": str(src), "out_file": str(dst), "rule_find": rule.get("find", ""), "mode": rule.get("mode", ""), "replacements": n, "status": "error" if n == -1 else "ok", "note": rule.get("note", "")})
+    write_csv(project / "07_reports" / "easy_ocr_fix_report.csv", report, OCR_REPORT_FIELDS)
+    print(f"Applied OCR fixes to {len(src_files)} Markdown file(s). Output: {out_dir}")
+
+# -----------------------------------------------------------------------------
+# MinerU provenance trace / review package
+# -----------------------------------------------------------------------------
+
+def write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def read_json_safely_any(path: Path):
+    try:
+        return json.loads(read_text_safely(path))
+    except Exception:
+        return None
+
+
+def trace_safe_id(text: str) -> str:
+    raw = str(text or "mineru_return").strip()
+    raw = re.sub(r"[^A-Za-z0-9._=-]+", "_", raw)
+    raw = raw.strip("._- ") or "mineru_return"
+    if len(raw) <= 80:
+        return raw
+    digest = hashlib.sha1(raw.encode("utf-8", errors="ignore")).hexdigest()[:8]
+    return raw[:71].rstrip("._-") + "_" + digest
+
+
+def trace_data_id_from_folder(folder: Path) -> str:
+    for candidate in [folder, folder.parent]:
+        meta = candidate / "_mineru_api_meta.json"
+        if meta.exists():
+            data = read_json_safely_any(meta)
+            if isinstance(data, dict) and data.get("data_id"):
+                return trace_safe_id(str(data.get("data_id")))
+    name = folder.name
+    if name.lower() in {"extracted", "output", "result"} and folder.parent.name:
+        name = folder.parent.name
+    return trace_safe_id(name)
+
+
+def trace_find_full_md(folder: Path) -> Path | None:
+    if folder.is_file() and folder.suffix.lower() == ".md":
+        return folder
+    direct = folder / "full.md"
+    if direct.exists():
+        return direct
+    matches = sorted([p for p in folder.rglob("full.md") if p.is_file()], key=lambda p: (len(p.parts), natural_key(str(p))))
+    if matches:
+        return matches[0]
+    md_files = sorted([p for p in folder.rglob("*.md") if p.is_file()], key=lambda p: (len(p.parts), natural_key(str(p))))
+    return md_files[0] if md_files else None
+
+
+def trace_find_pdf(project: Path, folder: Path, pdf_arg: str | None = None) -> Path | None:
+    if pdf_arg:
+        p = Path(pdf_arg)
+        if not p.is_absolute():
+            p = project / p
+        if p.exists():
+            return p
+    pdfs = sorted([p for p in folder.rglob("*.pdf") if p.is_file() and not re.search(r"(layout|span)", p.name, re.I)], key=lambda p: (len(p.parts), natural_key(str(p))))
+    if pdfs:
+        return pdfs[0]
+    try:
+        return get_source_pdf(project, None)
+    except BaseException:
+        return None
+
+
+def trace_discover_input_paths(project: Path, input_arg: str = "", chunk: str = "", include_client: bool = True, include_api: bool = True) -> list[Path]:
+    paths: list[Path] = []
+    if input_arg:
+        p = Path(input_arg).expanduser()
+        if not p.is_absolute():
+            p = project / p
+        if not p.exists():
+            raise SystemExit(f"Trace input not found: {p}")
+        return [p.resolve()]
+    roots: list[Path] = []
+    if include_api:
+        roots.append(project / "03_return_inbox" / "api")
+    if include_client:
+        roots.append(project / "03_return_inbox" / "client")
+    for root in roots:
+        if not root.exists():
+            continue
+        for md in sorted(root.rglob("full.md"), key=lambda p: natural_key(str(p))):
+            folder = md.parent
+            if chunk and chunk not in str(folder):
+                continue
+            paths.append(folder)
+    if not paths:
+        raise SystemExit("No MinerU return folders found. Pass --input folder-or-zip, or use --chunk with 03_return_inbox/api/client.")
+    return sorted(set(paths), key=lambda p: natural_key(str(p)))
+
+
+def trace_prepare_input(project: Path, input_path: Path, out_root: Path, overwrite: bool = False) -> Path:
+    if input_path.is_dir():
+        return input_path
+    if input_path.is_file() and input_path.suffix.lower() == ".zip":
+        dest = out_root / "_inputs" / trace_safe_id(input_path.stem)
+        if dest.exists() and overwrite:
+            shutil.rmtree(dest)
+        safe_extract_zip_preserving_tree(input_path, dest, overwrite=overwrite)
+        return dest
+    if input_path.is_file() and input_path.suffix.lower() == ".md":
+        return input_path.parent
+    raise SystemExit(f"Unsupported trace input: {input_path}")
+
+
+def normalized_trace_text(value: str) -> str:
+    text = str(value or "").lower()
+    text = text.replace("\u00a0", " ")
+    text = re.sub(r"`+", " ", text)
+    text = re.sub(r"!\[[^\]]*]\([^)]+\)", " ", text)
+    text = re.sub(r"\[[^\]]+]\([^)]+\)", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"[^0-9a-zA-Z\u0080-\uffff]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def trace_tokens(value: str) -> set[str]:
+    return {t for t in normalized_trace_text(value).split() if len(t) >= 3}
+
+
+def extract_text_from_json_value(value, max_chars: int = 4000) -> str:
+    parts: list[str] = []
+    def walk(obj, depth: int = 0) -> None:
+        if len(" ".join(parts)) > max_chars or depth > 8:
+            return
+        if isinstance(obj, str):
+            if obj.strip():
+                parts.append(obj.strip())
+            return
+        if isinstance(obj, list):
+            for item in obj[:80]:
+                walk(item, depth + 1)
+            return
+        if isinstance(obj, dict):
+            for key in ["text", "content", "paragraph_content", "title_content", "table_body", "latex", "html", "text_content"]:
+                item = obj.get(key)
+                if isinstance(item, str) and item.strip():
+                    parts.append(item.strip())
+            for key in ["spans", "lines", "blocks", "children"]:
+                if key in obj:
+                    walk(obj.get(key), depth + 1)
+    walk(value)
+    return re.sub(r"\s+", " ", " ".join(parts)).strip()[:max_chars]
+
+
+def trace_bbox_from_obj(obj: dict):
+    for key in ["bbox", "box", "poly", "position"]:
+        value = obj.get(key)
+        if isinstance(value, (list, tuple)) and len(value) >= 4:
+            try:
+                nums = [float(x) for x in value[:4]]
+                return nums
+            except Exception:
+                continue
+    return None
+
+
+def trace_page_idx_from_obj(obj: dict, inherited=None):
+    for key in ["page_idx", "page_id", "page", "page_no", "page_num"]:
+        if key in obj:
+            try:
+                value = int(float(str(obj.get(key))))
+                # Most MinerU JSON uses zero-based page_idx; page_no often means one-based.
+                if key in {"page_no", "page_num"} and value > 0:
+                    return value - 1
+                return value
+            except Exception:
+                continue
+    return inherited
+
+
+def trace_type_from_obj(obj: dict) -> str:
+    for key in ["type", "category", "block_type", "label"]:
+        if obj.get(key):
+            return str(obj.get(key))
+    return ""
+
+
+def json_role_for_file(path: Path) -> str:
+    name = path.name.lower()
+    if "content_list_v2" in name:
+        return "content_list_v2"
+    if "content_list" in name:
+        return "content_list"
+    if "middle" in name:
+        return "middle"
+    if "block_list" in name:
+        return "block_list"
+    if "layout" in name:
+        return "layout"
+    if "model" in name:
+        return "model"
+    return "json"
+
+
+def append_source_record(rows: list[dict], *, source_file: Path, role: str, path_key: str, record_kind: str, page_idx, text: str, bbox, obj_type: str, bbox_source: str, block_id: str = "", line_id: str = "", span_id: str = "") -> None:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text and bbox is None:
+        return
+    rel_file = source_file.as_posix()
+    source_id = hashlib.sha1(f"{rel_file}|{path_key}|{record_kind}|{page_idx}|{text[:80]}|{bbox}".encode("utf-8", errors="ignore")).hexdigest()[:16]
+    rows.append({
+        "source_id": source_id,
+        "record_kind": record_kind,
+        "page_idx": page_idx if page_idx is not None else "",
+        "block_id": block_id,
+        "line_id": line_id,
+        "span_id": span_id,
+        "type": obj_type,
+        "text": text,
+        "norm_text": normalized_trace_text(text),
+        "bbox": bbox or "",
+        "bbox_source": bbox_source,
+        "source_file": source_file.name,
+        "source_file_path": rel_file,
+        "json_role": role,
+        "path": path_key,
+    })
+
+
+def build_source_blocks_from_json(json_file: Path) -> list[dict]:
+    data = read_json_safely_any(json_file)
+    if data is None:
+        return []
+    role = json_role_for_file(json_file)
+    rows: list[dict] = []
+    if role.startswith("content_list") and isinstance(data, list):
+        iterable = data
+        if data and all(isinstance(x, list) for x in data):
+            iterable = []
+            for page_idx, page_items in enumerate(data):
+                for item in page_items if isinstance(page_items, list) else []:
+                    if isinstance(item, dict):
+                        fixed = dict(item)
+                        fixed.setdefault("page_idx", page_idx)
+                        iterable.append(fixed)
+        for i, item in enumerate(iterable):
+            if not isinstance(item, dict):
+                continue
+            text = extract_text_from_json_value(item)
+            bbox = trace_bbox_from_obj(item)
+            page_idx = trace_page_idx_from_obj(item, None)
+            append_source_record(
+                rows,
+                source_file=json_file,
+                role=role,
+                path_key=f"{role}[{i}]",
+                record_kind="content_block",
+                page_idx=page_idx,
+                text=text,
+                bbox=bbox,
+                obj_type=trace_type_from_obj(item),
+                bbox_source="content_list_0_1000" if bbox else "",
+                block_id=f"content-{i:06d}",
+            )
+        return rows
+
+    def walk(obj, path_key: str, page_idx=None, block_id: str = "", line_id: str = "") -> None:
+        if isinstance(obj, dict):
+            current_page = trace_page_idx_from_obj(obj, page_idx)
+            obj_type = trace_type_from_obj(obj)
+            bbox = trace_bbox_from_obj(obj)
+            text = extract_text_from_json_value(obj)
+            local_kind = "json_node"
+            if "spans" in obj or "lines" in obj:
+                local_kind = "block"
+            if bbox is not None or text:
+                append_source_record(
+                    rows,
+                    source_file=json_file,
+                    role=role,
+                    path_key=path_key,
+                    record_kind=local_kind,
+                    page_idx=current_page,
+                    text=text,
+                    bbox=bbox,
+                    obj_type=obj_type,
+                    bbox_source=role,
+                    block_id=block_id or path_key,
+                )
+            for key in ["blocks", "para_blocks", "discarded_blocks"]:
+                children = obj.get(key)
+                if isinstance(children, list):
+                    for i, child in enumerate(children):
+                        walk(child, f"{path_key}.{key}[{i}]", current_page, block_id=f"{current_page}-{i}" if current_page is not None else f"b{i}")
+            lines = obj.get("lines")
+            if isinstance(lines, list):
+                for i, line in enumerate(lines):
+                    lid = f"{block_id or path_key}-l{i}"
+                    walk(line, f"{path_key}.lines[{i}]", current_page, block_id=block_id or path_key, line_id=lid)
+            spans = obj.get("spans")
+            if isinstance(spans, list):
+                for i, span in enumerate(spans):
+                    if isinstance(span, dict):
+                        span_text = extract_text_from_json_value(span)
+                        span_bbox = trace_bbox_from_obj(span) or bbox
+                        append_source_record(
+                            rows,
+                            source_file=json_file,
+                            role=role,
+                            path_key=f"{path_key}.spans[{i}]",
+                            record_kind="span",
+                            page_idx=trace_page_idx_from_obj(span, current_page),
+                            text=span_text,
+                            bbox=span_bbox,
+                            obj_type=trace_type_from_obj(span) or obj_type,
+                            bbox_source=role,
+                            block_id=block_id or path_key,
+                            line_id=line_id,
+                            span_id=f"{line_id or block_id or path_key}-s{i}",
+                        )
+            for key, value in obj.items():
+                if key in {"blocks", "para_blocks", "discarded_blocks", "lines", "spans"}:
+                    continue
+                if isinstance(value, (dict, list)):
+                    walk(value, f"{path_key}.{key}", current_page, block_id=block_id, line_id=line_id)
+        elif isinstance(obj, list):
+            for i, item in enumerate(obj):
+                walk(item, f"{path_key}[{i}]", page_idx, block_id=block_id, line_id=line_id)
+    walk(data, role)
+    # Drop near-duplicate broad parent records when same file/path generated too much repeated text.
+    seen = set()
+    unique: list[dict] = []
+    for row in rows:
+        key = (row.get("source_file_path"), row.get("record_kind"), row.get("page_idx"), json.dumps(row.get("bbox"), sort_keys=True, ensure_ascii=False), row.get("norm_text")[:160])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(row)
+    return unique
+
+
+def build_source_blocks(return_dir: Path) -> list[dict]:
+    json_files = sorted([p for p in return_dir.rglob("*.json") if p.is_file() and not p.name.startswith("_")], key=lambda p: natural_key(str(p)))
+    rows: list[dict] = []
+    for json_file in json_files:
+        rows.extend(build_source_blocks_from_json(json_file))
+    rows.sort(key=lambda r: (str(r.get("page_idx", "")), natural_key(str(r.get("source_file_path", ""))), str(r.get("path", ""))))
+    return rows
+
+
+def markdown_segments(md_path: Path) -> list[dict]:
+    lines = read_text_safely(md_path).splitlines()
+    rows: list[dict] = []
+    for i, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        rows.append({
+            "segment_id": f"md-line-{i:06d}",
+            "line_start": i,
+            "line_end": i,
+            "markdown_text": stripped,
+            "norm_text": normalized_trace_text(stripped),
+            "kind": "line",
+        })
+    paragraphs: list[str] = []
+    start_line = 0
+    for i, line in enumerate(lines + [""], start=1):
+        if line.strip():
+            if not paragraphs:
+                start_line = i
+            paragraphs.append(line.strip())
+            continue
+        if paragraphs:
+            text = " ".join(paragraphs)
+            if len(normalized_trace_text(text)) >= 30:
+                rows.append({
+                    "segment_id": f"md-para-{start_line:06d}-{i-1:06d}",
+                    "line_start": start_line,
+                    "line_end": i - 1,
+                    "markdown_text": text,
+                    "norm_text": normalized_trace_text(text),
+                    "kind": "paragraph",
+                })
+            paragraphs = []
+    return rows
+
+
+def source_token_index(source_rows: list[dict]) -> dict[str, list[int]]:
+    index: dict[str, list[int]] = {}
+    for i, row in enumerate(source_rows):
+        for token in trace_tokens(str(row.get("text", ""))):
+            index.setdefault(token, []).append(i)
+    return index
+
+
+def fuzzy_match_segment(segment: dict, source_rows: list[dict], token_index: dict[str, list[int]]) -> tuple[dict | None, float, str]:
+    seg_norm = str(segment.get("norm_text", ""))
+    if not seg_norm or not source_rows:
+        return None, 0.0, "empty"
+    seg_tokens = trace_tokens(seg_norm)
+    candidate_ids: set[int] = set()
+    for token in list(seg_tokens)[:80]:
+        candidate_ids.update(token_index.get(token, []))
+    if not candidate_ids:
+        candidate_ids = set(range(min(500, len(source_rows))))
+    best_row = None
+    best_score = 0.0
+    best_method = "no_match"
+    for idx in candidate_ids:
+        row = source_rows[idx]
+        src_norm = str(row.get("norm_text", ""))
+        if not src_norm:
+            continue
+        if seg_norm == src_norm:
+            return row, 1.0, "exact"
+        if len(seg_norm) >= 20 and seg_norm in src_norm:
+            score = min(0.99, 0.85 + len(seg_norm) / max(len(src_norm), 1) * 0.15)
+            method = "markdown_substring_of_source"
+        elif len(src_norm) >= 20 and src_norm in seg_norm:
+            score = min(0.98, 0.80 + len(src_norm) / max(len(seg_norm), 1) * 0.15)
+            method = "source_substring_of_markdown"
+        else:
+            ratio = difflib.SequenceMatcher(None, seg_norm, src_norm).ratio()
+            src_tokens = trace_tokens(src_norm)
+            jaccard = len(seg_tokens & src_tokens) / max(1, len(seg_tokens | src_tokens))
+            score = (0.72 * ratio) + (0.28 * jaccard)
+            method = "fuzzy"
+        if score > best_score:
+            best_row = row
+            best_score = float(score)
+            best_method = method
+    return best_row, best_score, best_method
+
+
+def bbox_to_pdf_rect(page, bbox, bbox_source: str = "", margin: float = 6.0):
+    try:
+        nums = [float(x) for x in bbox]
+        if len(nums) < 4:
+            return None, "invalid_bbox"
+        x0, y0, x1, y1 = nums[:4]
+        rect = page.rect
+        source = str(bbox_source or "")
+        max_coord = max(abs(x0), abs(y0), abs(x1), abs(y1))
+        if "0_1000" in source or (max_coord <= 1000 and (x1 > rect.width * 1.25 or y1 > rect.height * 1.25)):
+            x0, x1 = x0 / 1000.0 * rect.width, x1 / 1000.0 * rect.width
+            y0, y1 = y0 / 1000.0 * rect.height, y1 / 1000.0 * rect.height
+            transform = "scaled_0_1000"
+        else:
+            transform = "raw_pdf_units"
+        x0, x1 = min(x0, x1), max(x0, x1)
+        y0, y1 = min(y0, y1), max(y0, y1)
+        x0 = max(0, x0 - margin)
+        y0 = max(0, y0 - margin)
+        x1 = min(rect.width, x1 + margin)
+        y1 = min(rect.height, y1 + margin)
+        if x1 <= x0 or y1 <= y0:
+            return None, "empty_rect"
+        pymupdf = import_pymupdf()
+        return pymupdf.Rect(x0, y0, x1, y1), transform
+    except Exception as e:
+        return None, f"bbox_error:{repr(e)}"
+
+
+def pdf_text_for_mapping(pdf_path: Path | None, mapping: dict) -> tuple[str, str]:
+    if not pdf_path or not pdf_path.exists():
+        return "", "no_pdf"
+    bbox = mapping.get("bbox")
+    page_idx = mapping.get("page_idx")
+    if bbox is None or bbox == "" or page_idx in {"", None}:
+        return "", "no_bbox"
+    try:
+        pymupdf = import_pymupdf()
+        doc = pymupdf.open(str(pdf_path))
+        page_no = int(float(str(page_idx)))
+        if page_no < 0 or page_no >= len(doc):
+            return "", "page_out_of_range"
+        page = doc[page_no]
+        rect, transform = bbox_to_pdf_rect(page, bbox, str(mapping.get("bbox_source", "")))
+        if rect is None:
+            return "", transform
+        text = page.get_textbox(rect).strip()
+        doc.close()
+        return re.sub(r"\s+", " ", text), transform
+    except Exception as e:
+        return "", f"pdf_text_error:{repr(e)}"
+
+
+def render_crop_for_mapping(project: Path, pdf_path: Path | None, mapping: dict, crop_dir: Path, max_dim: int = 1600) -> tuple[str, str]:
+    if not pdf_path or not pdf_path.exists():
+        return "", "no_pdf"
+    bbox = mapping.get("bbox")
+    page_idx = mapping.get("page_idx")
+    if bbox is None or bbox == "" or page_idx in {"", None}:
+        return "", "no_bbox"
+    try:
+        pymupdf = import_pymupdf()
+        doc = pymupdf.open(str(pdf_path))
+        page_no = int(float(str(page_idx)))
+        if page_no < 0 or page_no >= len(doc):
+            return "", "page_out_of_range"
+        page = doc[page_no]
+        rect, transform = bbox_to_pdf_rect(page, bbox, str(mapping.get("bbox_source", "")), margin=12.0)
+        if rect is None:
+            return "", transform
+        zoom = min(3.0, max(1.25, max_dim / max(rect.width, rect.height, 1)))
+        mat = pymupdf.Matrix(zoom, zoom)
+        pix = page.get_pixmap(matrix=mat, clip=rect, alpha=False)
+        crop_dir.mkdir(parents=True, exist_ok=True)
+        out = crop_dir / f"page_{page_no + 1:04d}_{str(mapping.get('matched_source_id','src'))[:12]}_{mapping.get('markdown_line_start','')}.png"
+        pix.save(str(out))
+        doc.close()
+        return rel_to_project(project, out), transform
+    except Exception as e:
+        return "", f"crop_error:{repr(e)}"
+
+
+def anomaly_reasons_for_mapping(mapping: dict, threshold: float) -> list[str]:
+    reasons: list[str] = []
+    text = str(mapping.get("markdown_text", ""))
+    if "\ufffd" in text:
+        reasons.append("replacement_character")
+    if "??" in text:
+        reasons.append("suspicious_question_tokens")
+    try:
+        score = float(mapping.get("match_confidence", 0) or 0)
+    except Exception:
+        score = 0.0
+    if score <= 0:
+        reasons.append("unmapped_markdown")
+    elif score < threshold:
+        reasons.append("low_match_confidence")
+    pdf_text = str(mapping.get("pdf_text_from_bbox", ""))
+    if pdf_text:
+        md_norm = normalized_trace_text(text)
+        pdf_norm = normalized_trace_text(pdf_text)
+        if md_norm and pdf_norm:
+            ratio = difflib.SequenceMatcher(None, md_norm, pdf_norm).ratio()
+            mapping["pdf_text_similarity"] = round(ratio, 4)
+            if ratio < 0.62 and len(md_norm) >= 20 and len(pdf_norm) >= 20:
+                reasons.append("pdf_text_layer_differs")
+    return reasons
+
+
+def build_markdown_map(md_path: Path, source_rows: list[dict], *, threshold: float = 0.55) -> list[dict]:
+    segments = [s for s in markdown_segments(md_path) if s.get("kind") == "line"]
+    token_idx = source_token_index(source_rows)
+    rows: list[dict] = []
+    for segment in segments:
+        match, score, method = fuzzy_match_segment(segment, source_rows, token_idx)
+        row = {
+            "segment_id": segment["segment_id"],
+            "markdown_line_start": segment["line_start"],
+            "markdown_line_end": segment["line_end"],
+            "markdown_text": segment["markdown_text"],
+            "matched_source_id": match.get("source_id", "") if match else "",
+            "match_confidence": round(score, 4),
+            "match_method": method if score >= threshold else "unmatched_or_low_confidence",
+            "page_idx": match.get("page_idx", "") if match and score >= threshold else "",
+            "block_id": match.get("block_id", "") if match and score >= threshold else "",
+            "line_id": match.get("line_id", "") if match and score >= threshold else "",
+            "span_id": match.get("span_id", "") if match and score >= threshold else "",
+            "bbox": match.get("bbox", "") if match and score >= threshold else "",
+            "bbox_source": match.get("bbox_source", "") if match and score >= threshold else "",
+            "source_file": match.get("source_file", "") if match and score >= threshold else "",
+            "source_file_path": match.get("source_file_path", "") if match and score >= threshold else "",
+            "source_text": match.get("text", "") if match and score >= threshold else "",
+        }
+        rows.append(row)
+    return rows
+
+
+def page_summary_rows(source_rows: list[dict], mappings: list[dict], anomalies: list[dict]) -> list[dict]:
+    pages: dict[str, dict] = {}
+    for row in source_rows:
+        page = str(row.get("page_idx", "unknown"))
+        item = pages.setdefault(page, {
+            "page_idx": page,
+            "source_records": 0,
+            "blocks": 0,
+            "lines": 0,
+            "spans": 0,
+            "images": 0,
+            "tables": 0,
+            "equations": 0,
+            "discarded_or_header_footer": 0,
+            "mapped_markdown_lines": 0,
+            "anomalies": 0,
+        })
+        item["source_records"] += 1
+        kind = str(row.get("record_kind", "")).lower()
+        typ = str(row.get("type", "")).lower()
+        if kind == "span":
+            item["spans"] += 1
+        elif "line" in kind:
+            item["lines"] += 1
+        else:
+            item["blocks"] += 1
+        if "image" in typ:
+            item["images"] += 1
+        if "table" in typ:
+            item["tables"] += 1
+        if "equation" in typ or "formula" in typ:
+            item["equations"] += 1
+        if any(x in typ for x in ["discard", "header", "footer"]):
+            item["discarded_or_header_footer"] += 1
+    for row in mappings:
+        page = str(row.get("page_idx", "unknown") or "unknown")
+        pages.setdefault(page, {
+            "page_idx": page,
+            "source_records": 0,
+            "blocks": 0,
+            "lines": 0,
+            "spans": 0,
+            "images": 0,
+            "tables": 0,
+            "equations": 0,
+            "discarded_or_header_footer": 0,
+            "mapped_markdown_lines": 0,
+            "anomalies": 0,
+        })["mapped_markdown_lines"] += 1
+    for row in anomalies:
+        page = str(row.get("page_idx", "unknown") or "unknown")
+        pages.setdefault(page, {
+            "page_idx": page,
+            "source_records": 0,
+            "blocks": 0,
+            "lines": 0,
+            "spans": 0,
+            "images": 0,
+            "tables": 0,
+            "equations": 0,
+            "discarded_or_header_footer": 0,
+            "mapped_markdown_lines": 0,
+            "anomalies": 0,
+        })["anomalies"] += 1
+    def key(item):
+        try:
+            return (0, int(item[0]))
+        except Exception:
+            return (1, item[0])
+    return [pages[k] for k in sorted(pages.keys(), key=lambda x: key((x, pages[x])))]
+
+
+def write_anomalies_markdown(path: Path, anomalies: list[dict], data_id: str) -> None:
+    lines = [f"# MinerU provenance anomalies: {data_id}", "", f"Items flagged: {len(anomalies)}", ""]
+    if not anomalies:
+        lines.append("No anomalies found by the current rules.")
+    else:
+        lines.append("| line | page | reasons | confidence | text | crop |")
+        lines.append("|---:|---:|---|---:|---|---|")
+        for row in anomalies[:500]:
+            text = str(row.get("markdown_text", "")).replace("|", "\\|")[:160]
+            reasons = ", ".join(row.get("review_reason", [])) if isinstance(row.get("review_reason"), list) else str(row.get("review_reason", ""))
+            crop = row.get("crop_image", "")
+            crop_cell = f"[crop]({crop})" if crop else ""
+            lines.append(f"| {row.get('markdown_line', '')} | {row.get('page_idx', '')} | {reasons} | {row.get('match_confidence', '')} | {text} | {crop_cell} |")
+    write_text_safely(path, "\n".join(lines) + "\n")
+
+
+def write_debug_markdown(md_path: Path, mappings: list[dict], out_path: Path) -> None:
+    by_line = {int(r.get("markdown_line_start")): r for r in mappings if str(r.get("markdown_line_start", "")).strip().isdigit()}
+    out_lines: list[str] = []
+    for i, line in enumerate(read_text_safely(md_path).splitlines(), start=1):
+        r = by_line.get(i)
+        if r and r.get("matched_source_id"):
+            comment = (
+                f"<!-- source: page={r.get('page_idx','')} block={r.get('block_id','')} "
+                f"line={r.get('line_id','')} span={r.get('span_id','')} "
+                f"bbox={r.get('bbox','')} source_file={r.get('source_file','')} "
+                f"confidence={r.get('match_confidence','')} -->"
+            )
+            out_lines.append(comment)
+        out_lines.append(line)
+    write_text_safely(out_path, "\n".join(out_lines) + "\n")
+
+
+def evidence_role_paths(return_dir: Path) -> dict[str, list[Path]]:
+    files = [p for p in return_dir.rglob("*") if p.is_file()]
+    roles: dict[str, list[Path]] = {
+        "markdown": [],
+        "images": [],
+        "pdf": [],
+        "json": [],
+        "middle_json": [],
+        "content_list_json": [],
+        "content_list_v2_json": [],
+        "model_json": [],
+        "layout_json": [],
+        "block_list_json": [],
+        "layout_pdf": [],
+        "span_pdf": [],
+        "origin_html": [],
+    }
+    for path in files:
+        name = path.name.lower()
+        suffix = path.suffix.lower()
+        if suffix == ".md":
+            roles["markdown"].append(path)
+        if suffix in IMAGE_EXTS:
+            roles["images"].append(path)
+        if suffix == ".pdf":
+            roles["pdf"].append(path)
+            if "layout" in name:
+                roles["layout_pdf"].append(path)
+            if "span" in name:
+                roles["span_pdf"].append(path)
+        if suffix == ".json" and not name.startswith("_"):
+            roles["json"].append(path)
+            if "middle" in name:
+                roles["middle_json"].append(path)
+            if "content_list_v2" in name:
+                roles["content_list_v2_json"].append(path)
+            elif "content_list" in name:
+                roles["content_list_json"].append(path)
+            if "model" in name:
+                roles["model_json"].append(path)
+            if "layout" in name:
+                roles["layout_json"].append(path)
+            if "block_list" in name or "blocklist" in name:
+                roles["block_list_json"].append(path)
+        if suffix in {".html", ".htm"} and ("origin" in name or "source" in name):
+            roles["origin_html"].append(path)
+    for key in roles:
+        roles[key] = sorted(set(roles[key]), key=lambda p: natural_key(str(p)))
+    return roles
+
+
+def rel_join(project: Path, paths: list[Path], limit: int = 20) -> str:
+    return "; ".join(rel_to_project(project, p) for p in paths[:limit])
+
+
+def evidence_strength_from_roles(roles: dict[str, list[Path]], md_path: Path | None, pdf_path: Path | None) -> str:
+    has_json = bool(roles.get("json"))
+    has_structured = any(bool(roles.get(key)) for key in ["middle_json", "content_list_json", "content_list_v2_json", "model_json", "layout_json", "block_list_json"])
+    has_pdf = bool(pdf_path) or bool(roles.get("pdf"))
+    if md_path and has_structured and has_pdf:
+        return "markdown_json_pdf"
+    if md_path and has_structured:
+        return "markdown_json"
+    if md_path and has_json:
+        return "markdown_generic_json"
+    if md_path:
+        return "markdown_only"
+    return "insufficient"
+
+
+def evidence_availability_row(project: Path, data_id: str, return_dir: Path, md_path: Path | None = None, pdf_path: Path | None = None) -> dict:
+    roles = evidence_role_paths(return_dir)
+    non_debug_pdf = [p for p in roles["pdf"] if p not in set(roles["layout_pdf"]) and p not in set(roles["span_pdf"])]
+    source_pdf = pdf_path or (non_debug_pdf[0] if non_debug_pdf else None)
+    notes: list[str] = []
+    if not md_path:
+        notes.append("no_markdown")
+    if not roles["json"]:
+        notes.append("no_json_evidence")
+    if not source_pdf:
+        notes.append("no_source_pdf")
+    if roles["json"] and not any(roles[key] for key in ["middle_json", "content_list_json", "content_list_v2_json", "model_json", "layout_json", "block_list_json"]):
+        notes.append("json_present_but_unrecognised_role")
+    row = {
+        "data_id": data_id,
+        "return_dir": rel_to_project(project, return_dir) if path_is_inside(return_dir, project) else str(return_dir),
+        "full_md": rel_to_project(project, md_path) if md_path and path_is_inside(md_path, project) else (str(md_path) if md_path else ""),
+        "markdown_files": len(roles["markdown"]),
+        "image_files": len(roles["images"]),
+        "pdf_files": len(roles["pdf"]),
+        "json_files": len(roles["json"]),
+        "has_markdown": "yes" if md_path or roles["markdown"] else "no",
+        "has_images": "yes" if roles["images"] else "no",
+        "has_source_pdf": "yes" if source_pdf else "no",
+        "has_json": "yes" if roles["json"] else "no",
+        "has_middle_json": "yes" if roles["middle_json"] else "no",
+        "has_content_list_json": "yes" if roles["content_list_json"] else "no",
+        "has_content_list_v2_json": "yes" if roles["content_list_v2_json"] else "no",
+        "has_model_json": "yes" if roles["model_json"] else "no",
+        "has_layout_json": "yes" if roles["layout_json"] else "no",
+        "has_block_list_json": "yes" if roles["block_list_json"] else "no",
+        "has_layout_pdf": "yes" if roles["layout_pdf"] else "no",
+        "has_span_pdf": "yes" if roles["span_pdf"] else "no",
+        "has_origin_html": "yes" if roles["origin_html"] else "no",
+        "middle_json_files": rel_join(project, roles["middle_json"]),
+        "content_list_json_files": rel_join(project, roles["content_list_json"]),
+        "content_list_v2_json_files": rel_join(project, roles["content_list_v2_json"]),
+        "model_json_files": rel_join(project, roles["model_json"]),
+        "layout_json_files": rel_join(project, roles["layout_json"]),
+        "block_list_json_files": rel_join(project, roles["block_list_json"]),
+        "layout_pdf_files": rel_join(project, roles["layout_pdf"]),
+        "span_pdf_files": rel_join(project, roles["span_pdf"]),
+        "origin_html_files": rel_join(project, roles["origin_html"]),
+        "evidence_strength": evidence_strength_from_roles(roles, md_path, source_pdf),
+        "notes": "; ".join(notes),
+    }
+    return row
+
+
+def write_evidence_availability(project: Path, out_dir: Path, row: dict) -> None:
+    write_json_safely(out_dir / "evidence_availability.json", row)
+    write_csv(out_dir / "evidence_availability.csv", [row], EVIDENCE_AVAILABILITY_FIELDS)
+
+
+
+def trace_one_mineru_return(project: Path, input_path: Path, out_root: Path, args) -> dict:
+    prepared = trace_prepare_input(project, input_path, out_root, overwrite=bool(getattr(args, "overwrite", False)))
+    md_path = trace_find_full_md(prepared)
+    if md_path is None:
+        raise SystemExit(f"No full.md/Markdown found under: {prepared}")
+    return_dir = md_path.parent
+    data_id = trace_data_id_from_folder(return_dir)
+    out_dir = out_root / data_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    pdf_path = trace_find_pdf(project, return_dir, getattr(args, "pdf", None))
+    availability = evidence_availability_row(project, data_id, return_dir, md_path, pdf_path)
+    write_evidence_availability(project, out_dir, availability)
+
+    source_rows = build_source_blocks(return_dir)
+    mappings = build_markdown_map(md_path, source_rows, threshold=float(getattr(args, "match_threshold", 0.55)))
+
+    anomalies: list[dict] = []
+    max_crops = int(getattr(args, "max_crops", 80) or 80)
+    crop_count = 0
+    for mapping in mappings:
+        if bool(getattr(args, "pdf_text", False)) and mapping.get("bbox"):
+            pdf_text, transform = pdf_text_for_mapping(pdf_path, mapping)
+            mapping["pdf_text_from_bbox"] = pdf_text
+            mapping["bbox_transform"] = transform
+        reasons = anomaly_reasons_for_mapping(mapping, float(getattr(args, "match_threshold", 0.55)))
+        if reasons:
+            anomaly = {
+                "markdown_line": mapping.get("markdown_line_start", ""),
+                "markdown_text": mapping.get("markdown_text", ""),
+                "matched_source": {
+                    "page_idx": mapping.get("page_idx", ""),
+                    "block_id": mapping.get("block_id", ""),
+                    "line_id": mapping.get("line_id", ""),
+                    "span_ids": [mapping.get("span_id", "")] if mapping.get("span_id") else [],
+                    "bbox": mapping.get("bbox", ""),
+                    "source_file": mapping.get("source_file", ""),
+                    "source_id": mapping.get("matched_source_id", ""),
+                },
+                "page_idx": mapping.get("page_idx", ""),
+                "bbox": mapping.get("bbox", ""),
+                "match_confidence": mapping.get("match_confidence", ""),
+                "pdf_text_from_bbox": mapping.get("pdf_text_from_bbox", ""),
+                "review_reason": reasons,
+                "crop_image": "",
+            }
+            if bool(getattr(args, "render_crops", False)) and crop_count < max_crops and mapping.get("bbox"):
+                crop, crop_note = render_crop_for_mapping(project, pdf_path, mapping, out_dir / "crops")
+                anomaly["crop_image"] = crop
+                anomaly["crop_status"] = crop_note
+                crop_count += 1
+            anomalies.append(anomaly)
+
+    source_unmapped_limit = int(getattr(args, "source_unmapped_limit", 200) or 200)
+    mapped_sources = {str(r.get("matched_source_id", "")) for r in mappings if r.get("matched_source_id")}
+    source_unmapped = 0
+    for row in source_rows:
+        text = str(row.get("text", ""))
+        if len(normalized_trace_text(text)) < 40:
+            continue
+        if str(row.get("source_id", "")) in mapped_sources:
+            continue
+        typ = str(row.get("type", "")).lower()
+        if any(x in typ for x in ["discard", "header", "footer"]) or source_unmapped < source_unmapped_limit:
+            anomalies.append({
+                "markdown_line": "",
+                "markdown_text": "",
+                "matched_source": {
+                    "page_idx": row.get("page_idx", ""),
+                    "block_id": row.get("block_id", ""),
+                    "line_id": row.get("line_id", ""),
+                    "span_ids": [row.get("span_id", "")] if row.get("span_id") else [],
+                    "bbox": row.get("bbox", ""),
+                    "source_file": row.get("source_file", ""),
+                    "source_id": row.get("source_id", ""),
+                },
+                "page_idx": row.get("page_idx", ""),
+                "bbox": row.get("bbox", ""),
+                "match_confidence": "",
+                "pdf_text_from_bbox": "",
+                "review_reason": ["source_text_not_mapped_to_markdown"],
+                "source_text": text[:300],
+                "crop_image": "",
+            })
+            source_unmapped += 1
+
+    write_jsonl(out_dir / "source_blocks.jsonl", source_rows)
+    write_jsonl(out_dir / "markdown_map.jsonl", mappings)
+    write_jsonl(out_dir / "anomalies.jsonl", anomalies)
+    write_jsonl(out_dir / "page_summary.jsonl", page_summary_rows(source_rows, mappings, anomalies))
+    write_anomalies_markdown(out_dir / "anomalies.md", anomalies, data_id)
+    write_debug_markdown(md_path, mappings, out_dir / "full.debug.md")
+
+    summary = {
+        "data_id": data_id,
+        "input_path": str(input_path),
+        "return_dir": str(return_dir),
+        "markdown": str(md_path),
+        "pdf": str(pdf_path or ""),
+        "source_blocks": len(source_rows),
+        "markdown_mappings": len(mappings),
+        "anomalies": len(anomalies),
+        "evidence_strength": availability.get("evidence_strength", ""),
+        "has_json": availability.get("has_json", ""),
+        "has_source_pdf": availability.get("has_source_pdf", ""),
+        "has_images": availability.get("has_images", ""),
+        "out_dir": str(out_dir),
+        "evidence_availability": availability,
+    }
+    write_jsonl(out_root / "trace_summary.jsonl", [summary])
+    return summary
+
+
+def command_trace_mineru_evidence(args) -> None:
+    project = project_path_from_args(args)
+    out_root = project / getattr(args, "out_dir", "07_reports/provenance")
+    inputs = trace_discover_input_paths(
+        project,
+        input_arg=str(getattr(args, "input", "") or ""),
+        chunk=str(getattr(args, "chunk", "") or ""),
+        include_client=bool(getattr(args, "include_client", False)),
+        include_api=not bool(getattr(args, "client_only", False)),
+    )
+    summaries: list[dict] = []
+    for input_path in inputs:
+        try:
+            summaries.append(trace_one_mineru_return(project, input_path, out_root, args))
+        except SystemExit:
+            raise
+        except Exception as e:
+            summaries.append({"input_path": str(input_path), "status": "error", "error": repr(e)})
+    write_jsonl(out_root / "trace_summary.jsonl", summaries)
+    availability_rows = [item.get("evidence_availability") for item in summaries if isinstance(item.get("evidence_availability"), dict)]
+    if availability_rows:
+        write_csv(out_root / "evidence_availability.csv", availability_rows, EVIDENCE_AVAILABILITY_FIELDS)
+    print(f"Traced MinerU return(s): {len(summaries)}")
+    print(f"Summary: {out_root / 'trace_summary.jsonl'}")
+    for item in summaries:
+        if item.get("out_dir"):
+            print(f"- {item.get('data_id')}: {item.get('out_dir')}")
+
+
+
+
+# -----------------------------------------------------------------------------
+# Parser
+# -----------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Phase 2 book-to-MinerU pipeline manager.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="Create a new book conversion project folder.")
+    p.add_argument("--project", required=True, help="Project folder to create/use.")
+    p.add_argument("--pdf", default=None, help="Source PDF to copy into 00_source_pdf.")
+    p.add_argument("--book-id", default=None, help="Short stable book ID, e.g. shum_mtp.")
+    p.add_argument("--project-id", default="", help="Global project ID, e.g. b001. Defaults to book-id.")
+    p.add_argument("--short-name", default="", help="Short machine-safe project/book name.")
+    p.add_argument("--display-title", default="", help="Human-readable title stored in the manifest, not used as a path.")
+    p.add_argument("--workspace", default="", help="Optional workspace root. If supplied, projects.csv is updated.")
+    p.add_argument("--overwrite", action="store_true", help="Overwrite generated setup files if present.")
+    p.set_defaults(func=command_init)
+
+    p = sub.add_parser("inspect", help="Inspect PDF, extract outline/TOC/chapter candidates, and create chapter_plan.csv.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--pdf", default=None)
+    p.add_argument("--first-pages", type=int, default=30, help="How many first pages to scan for printed TOC text.")
+    p.add_argument("--toc-score-threshold", type=int, default=5)
+    p.add_argument("--render-review-pages", action="store_true", help="Render TOC/chapter-start page previews into 05_review/page_previews.")
+    p.add_argument("--overwrite-chapter-plan", action="store_true", help="Overwrite existing 01_plan/chapter_plan.csv.")
+    p.set_defaults(func=command_inspect)
+
+    p = sub.add_parser("make-upload-queue", help="Split selected chapter_plan.csv units into uploadable PDF chunks and batch folders.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--pdf", default=None)
+    p.add_argument("--quality-default", default="moderate")
+    p.add_argument("--noisy-pages", type=int, default=None)
+    p.add_argument("--moderate-pages", type=int, default=None)
+    p.add_argument("--pristine-pages", type=int, default=None)
+    p.add_argument("--batch-size", type=int, default=None)
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_make_upload_queue)
+
+    p = sub.add_parser("normalize-client", help="Normalize MinerU client/UI folders containing full.md.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--in-dir", default="03_return_inbox/client")
+    p.add_argument("--out-dir", default="04_normalized_mineru")
+    p.add_argument("--reports-dir", default="07_reports")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--artifact-aspect-ratio", type=float, default=8.0, help="Flag compact-step artifact candidates with aspect ratio >= N or <= 1/N.")
+    p.add_argument("--artifact-max-bytes", type=int, default=4096, help="Flag compact-step artifact candidates at or below this byte size.")
+    p.add_argument("--operation", choices=["copy-delete", "rename"], default="copy-delete", help="How compact-client-images runs before normalization. copy-delete is safer on Windows long paths; rename is faster on short paths.")
+    p.add_argument("--compact-scope", choices=["referenced", "all"], default="referenced", help="Compact only Markdown-referenced images, or every image in the MinerU images folder.")
+    p.add_argument("--keep-original-images", action="store_true", help="After copy-delete compaction, keep old long MinerU image files beside short files.")
+    p.add_argument("--copy-original-return", action="store_true", help="Copy the bulky original_return snapshot into 04_normalized_mineru. Off by default for speed.")
+    p.add_argument("--no-compact-in-place", action="store_true", help="Skip compact-client-images before normalization.")
+    p.set_defaults(func=command_normalize_client)
+
+    p = sub.add_parser("compact-client-images", help="Compact MinerU client images in-place and rewrite full.md/JSON references.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--in-dir", default="03_return_inbox/client")
+    p.add_argument("--artifact-aspect-ratio", type=float, default=8.0)
+    p.add_argument("--artifact-max-bytes", type=int, default=4096)
+    p.add_argument("--operation", choices=["copy-delete", "rename"], default="copy-delete")
+    p.add_argument("--compact-scope", choices=["referenced", "all"], default="referenced")
+    p.add_argument("--keep-original-images", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=command_compact_client_images)
+
+    p = sub.add_parser("cleanup-client-returns", help="Dry-run/apply cleanup for client inbox evidence and images not referenced by full.md.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--in-dir", default="03_return_inbox/client")
+    p.add_argument("--reports-dir", default="07_reports")
+    p.add_argument("--apply", action="store_true", help="Actually delete candidate files. Default is dry-run audit only.")
+    p.add_argument("--remove-pdf-json", action="store_true", help="Also target client-return .pdf/.json evidence files. Default preserves them.")
+    p.add_argument("--keep-pdf-json", action="store_true", help="Compatibility alias: preserve client-return .pdf/.json evidence files.")
+    p.add_argument("--keep-unreferenced-images", action="store_true", help="Do not target images that full.md does not reference.")
+    p.set_defaults(func=command_cleanup_client_returns)
+
+    p = sub.add_parser("audit-storage", help="Write storage size summary and dry-run client-return cleanup report.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--client-in-dir", default="03_return_inbox/client")
+    p.set_defaults(func=command_audit_storage)
+
+    p = sub.add_parser("mineru-api-submit", help="Submit upload queue PDFs through the MinerU standard API signed-upload flow.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--token-env", default="MINERU_API_TOKEN", help="Environment variable name containing the token, not the token itself.")
+    p.add_argument("--token-value", default="", help="One-off runtime token value. Not written to project files, but may appear in shell history.")
+    p.add_argument("--token-file", default="", help="Path to a local file containing the token. Not copied into the project.")
+    p.add_argument("--token-label", default="", help="Non-secret label for local usage tracking, e.g. mineru_tok_july.")
+    p.add_argument("--token-page-limit", type=int, default=1000, help="Local tracking reminder only; MinerU dashboard is authoritative.")
+    p.add_argument("--token-expires-on", default="", help="Optional YYYY-MM-DD reminder for token expiry.")
+    p.add_argument("--model-version", choices=["pipeline", "vlm", "MinerU-HTML"], default="vlm")
+    p.add_argument("--language", default="", help="Optional MinerU language parameter, e.g. ch or en.")
+    p.add_argument("--is-ocr", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-formula", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-table", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--extra-formats", default="", help="Comma-separated extra exports: docx, html, latex.")
+    p.add_argument("--max-files", type=int, default=50, help="MinerU limit is 50 files per signed upload request.")
+    p.add_argument("--limit", type=int, default=0, help="Optional local limit for trial runs.")
+    p.add_argument("--start-index", default="", help="Optional upload_index start, e.g. 1 or 001.")
+    p.add_argument("--end-index", default="", help="Optional upload_index end.")
+    p.add_argument("--only-missing", action="store_true", help="Skip rows already marked done/normalized.")
+    p.add_argument("--dry-run", action="store_true", help="Write request preview and jobs CSV without calling MinerU.")
+    p.add_argument("--timeout", type=int, default=90)
+    p.add_argument("--upload-timeout", type=int, default=900)
+    p.set_defaults(func=command_mineru_api_submit)
+
+    p = sub.add_parser("mineru-api-poll", help="Poll MinerU API batch result states and full_zip_url values.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--token-env", default="MINERU_API_TOKEN", help="Environment variable name containing the token, not the token itself.")
+    p.add_argument("--token-value", default="", help="One-off runtime token value. Not written to project files, but may appear in shell history.")
+    p.add_argument("--token-file", default="", help="Path to a local file containing the token. Not copied into the project.")
+    p.add_argument("--batch-id", default="")
+    p.add_argument("--timeout", type=int, default=90)
+    p.set_defaults(func=command_mineru_api_poll)
+
+    p = sub.add_parser("mineru-api-token-status", help="Summarise local non-secret MinerU token page-usage estimates.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_mineru_api_token_status)
+
+    p = sub.add_parser("mineru-api-fetch", help="Download/extract MinerU API full ZIP returns and preserve evidence.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--results-csv", default="")
+    p.add_argument("--include-not-done", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--timeout", type=int, default=900)
+    p.set_defaults(func=command_mineru_api_fetch)
+
+    p = sub.add_parser("normalize-api-returns", help="Normalize API returns into 04_normalized_mineru while preserving JSON/PDF evidence in 03_return_inbox/api.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--in-dir", default="03_return_inbox/api")
+    p.add_argument("--out-dir", default="04_normalized_mineru")
+    p.add_argument("--reports-dir", default="07_reports")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_normalize_api_returns)
+
+    p = sub.add_parser("index-mineru-evidence", help="Index MinerU JSON/PDF/debug evidence for assistant-readable review.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--in-dir", default="03_return_inbox/api")
+    p.add_argument("--reports-dir", default="07_reports")
+    p.add_argument("--include-client", action="store_true", help="Also index client return folders under 03_return_inbox/client.")
+    p.set_defaults(func=command_index_mineru_evidence)
+
+    p = sub.add_parser("inspect-mineru-evidence", help="Write a focused Markdown summary for one API evidence chunk.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--chunk", required=True)
+    p.add_argument("--in-dir", default="03_return_inbox/api")
+    p.set_defaults(func=command_inspect_mineru_evidence)
+
+    p = sub.add_parser("trace-mineru-evidence", help="Create Markdown-to-MinerU/PDF provenance maps and review files.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--input", default="", help="MinerU output folder or ZIP. If blank, scans 03_return_inbox/api by default.")
+    p.add_argument("--chunk", default="", help="Optional substring to select a return folder/data_id.")
+    p.add_argument("--pdf", default=None, help="Optional source PDF path for PDF text/crop evidence.")
+    p.add_argument("--out-dir", default="07_reports/provenance")
+    p.add_argument("--match-threshold", type=float, default=0.55)
+    p.add_argument("--render-crops", action="store_true", help="Render crop images for flagged mapped regions.")
+    p.add_argument("--pdf-text", action="store_true", help="Extract native PDF text from matched bboxes when PDF is available.")
+    p.add_argument("--max-crops", type=int, default=80)
+    p.add_argument("--source-unmapped-limit", type=int, default=200)
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--include-client", action="store_true", help="Also scan 03_return_inbox/client when --input is blank.")
+    p.add_argument("--client-only", action="store_true", help="Scan only 03_return_inbox/client when --input is blank.")
+    p.set_defaults(func=command_trace_mineru_evidence)
+
+    p = sub.add_parser("normalize-web", help="Normalize MinerU web Markdown returns; downloads remote images and copies local image assets.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--in-dir", default="03_return_inbox/web")
+    p.add_argument("--out-dir", default="04_normalized_mineru")
+    p.add_argument("--reports-dir", default="07_reports")
+    p.add_argument("--sleep", type=float, default=0.1)
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--copy-original-return", action="store_true", help="Archive original web Markdown in original_return/. Off by default to avoid duplicate storage.")
+    p.add_argument("--no-download-missing-remote", action="store_true", help="Do not download remote URLs when no matching local image exists.")
+    p.set_defaults(func=command_normalize_web)
+
+    p = sub.add_parser("compact-normalized-web-assets", help="In-place repair for 04_normalized_mineru Markdown+images: rename local images and rewrite links before any download.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--normalized-dir", default="04_normalized_mineru")
+    p.add_argument("--reports-dir", default="07_reports")
+    p.add_argument("--operation", choices=["rename", "copy-delete", "copy"], default="rename")
+    p.add_argument("--download-missing-remote", action="store_true")
+    p.add_argument("--sleep", type=float, default=0.1)
+    p.set_defaults(func=command_compact_normalized_web_assets)
+
+    p = sub.add_parser("return-identity-scan", help="Scan inbox/normalized returns and rebuild 01_plan/return_identity_manifest.csv.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_return_identity_scan)
+
+    p = sub.add_parser("discover-inbox", help="Scan 03_return_inbox and write 07_reports/return_index.csv without requiring registry rows.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--inbox-dir", default="03_return_inbox")
+    p.add_argument("--reports-dir", default="07_reports")
+    p.set_defaults(func=command_discover_inbox)
+
+    p = sub.add_parser("ocr-fix-init", help="Create editable easy OCR/text-fix rules CSV.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_ocr_fix_init)
+
+    p = sub.add_parser("apply-ocr-fixes", help="Apply easy OCR/text-fix rules into 04_text_repaired.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--rules", default="05_review/easy_ocr_fixes.csv")
+    p.add_argument("--source-layer", default="04_normalized_mineru")
+    p.add_argument("--out-dir", default="04_text_repaired")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_apply_ocr_fixes)
+
+    p = sub.add_parser("audit-images", help="Create an HTML/CSV image audit for QED-square and image review.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--normalized-dir", default="04_normalized_mineru")
+    p.add_argument("--tiny-px", type=int, default=32)
+    p.add_argument("--tiny-bytes", type=int, default=2500)
+    p.set_defaults(func=command_audit_images)
+
+    p = sub.add_parser("apply-image-actions", help="Apply image_audit.csv actions: replace_square or delete image references in Markdown.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--normalized-dir", default="04_normalized_mineru")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=command_apply_image_actions)
+
+    p = sub.add_parser("scan-obvious", help="Scan normalized Markdown for obvious issues before assembly.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--normalized-dir", default="04_normalized_mineru")
+    p.add_argument("--min-chars", type=int, default=500)
+    p.add_argument("--long-line-chars", type=int, default=1000)
+    p.set_defaults(func=command_scan_obvious)
+
+    p = sub.add_parser("assembly-order-init", help="Scan a normalized layer and create editable 01_plan/assembly_order.csv for orphan/manual chunks.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--source-layer", default="04_normalized_mineru")
+    p.add_argument("--order-mode", choices=["week-first", "chapter-first", "filename-only"], default="week-first")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_assembly_order_init)
+
+    p = sub.add_parser("assemble", help="Assemble normalized/repaired/marked Markdown into one book-level Markdown file with provenance.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--normalized-dir", default="04_normalized_mineru")
+    p.add_argument("--out", default=None, help="Output path relative to project. Default: 06_assembled/<book_id>_combined_raw.md")
+    p.add_argument("--line-map", choices=["chunk", "full", "none"], default="chunk", help="Write compact chunk map, full per-line map, or no line map.")
+    p.add_argument("--ignore-assembly-order", action="store_true", help="Ignore 01_plan/assembly_order.csv and use automatic order detection.")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_assemble)
+
+    p = sub.add_parser("regex-init", help="Create default assembled-file regex rules for structural handles.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_regex_init)
+
+    p = sub.add_parser("regex-import-rules", help="Import assistant/user regex rules from CSV.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--file", required=True)
+    p.add_argument("--append", action="store_true")
+    p.set_defaults(func=command_regex_import_rules)
+
+    p = sub.add_parser("regex-scan", help="Run enabled regex rules on assembled Markdown and create review CSV.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--input", default=None, help="Assembled Markdown path. Defaults to latest file in 06_assembled.")
+    p.add_argument("--overwrite-review", action="store_true", help="Overwrite 05_review/regex/regex_review.csv from fresh matches.")
+    p.set_defaults(func=command_regex_scan)
+
+    p = sub.add_parser("regex-review-html", help="Render regex_review.csv as an HTML review page.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_regex_review_html)
+
+    p = sub.add_parser("insert-handles", help="Insert accepted regex handles into assembled Markdown.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--input", default=None, help="Assembled Markdown path. Defaults to latest file in 06_assembled.")
+    p.add_argument("--review", default="05_review/regex/regex_review.csv")
+    p.add_argument("--out", default=None, help="Output marked Markdown path. Default: beside input as *_marked.md")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--accept-all", action="store_true", help="Treat all non-error/non-rejected rows as accepted for this insert run, without editing regex_review.csv.")
+    p.set_defaults(func=command_insert_handles)
+
+    p = sub.add_parser("handle-map", help="Regenerate handle_map.csv by searching inserted BK handles in a marked file.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--input", default=None)
+    p.set_defaults(func=command_handle_map)
+
+    p = sub.add_parser("regex-status", help="Summarise assembled-first regex/handle layer.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--print", action="store_true")
+    p.set_defaults(func=command_regex_status)
+
+    p = sub.add_parser("approve-regex-review", help="Set regex_review.csv rows to status=accept in one operation.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--review", default="05_review/regex/regex_review.csv")
+    p.add_argument("--only-pending", action="store_true", help="Only change empty/pending/review rows; leave other statuses alone.")
+    p.add_argument("--only-with-handle", action="store_true", help="Only approve rows that have handle_preview or edited_handle.")
+    p.set_defaults(func=command_approve_regex_review)
+
+    p = sub.add_parser("assistant-patch-template", help="Write assistant_patch_template.json for batch bookmark/header corrections.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--out", default=None)
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_assistant_patch_template)
+
+    p = sub.add_parser("apply-assistant-patch", help="Apply assistant_patch.json to regex_review.csv and/or regex_rules.csv.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--file", required=True)
+    p.add_argument("--review", default="05_review/regex/regex_review.csv")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=command_apply_assistant_patch)
+
+    p = sub.add_parser("export-assistant-work-packet", help="Create a ZIP packet containing assembled Markdown, regex rules/review, reports, and patch template for another assistant.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--input", default=None, help="Optional assembled Markdown path. Defaults to latest in 06_assembled.")
+    p.add_argument("--out", default=None, help="Output ZIP path. Default: 05_review/assistant_packets/assistant_work_packet_<timestamp>.zip")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_export_assistant_packet)
+
+    p = sub.add_parser("clean-assembled-headings", help="Remove/demote false MinerU top-level headings like # Proof or # Examples in an assembled file.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--input", default=None, help="Assembled Markdown path. Defaults to latest file in 06_assembled.")
+    p.add_argument("--out", default=None, help="Output path. Default: beside input as *_heading_cleaned.md")
+    p.add_argument("--regex", default=None, help="Optional custom regex. Must capture (?P<title>...) or the whole line is stripped of #.")
+    p.add_argument("--mode", choices=["plain", "demote", "bold"], default="plain")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_clean_assembled_headings)
+
+    p = sub.add_parser("tag-cluster-map", help="Group inserted BK handles under chapter/section handles for assistant-readable review.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--section-as-group", action="store_true", help="Start a new group at section handles as well as chapter handles.")
+    p.set_defaults(func=command_tag_cluster_map)
+
+
+    p = sub.add_parser("refresh-manifest", help="Update upload_manifest.csv with return/normalized paths and write pipeline_status.csv.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_refresh_manifest)
+
+    p = sub.add_parser("status", help="Create project status reports showing selected/deferred/queued/returned/normalized state.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--update-manifest", action="store_true", help="Also update upload_manifest.csv paths/statuses.")
+    p.add_argument("--print", action="store_true", help="Print status Markdown to terminal.")
+    p.set_defaults(func=command_status)
+
+    p = sub.add_parser("deferred-note", help="Regenerate 08_deferred_scope/deferred_chapters.md from chapter_plan.csv.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_deferred_note)
+
+    p = sub.add_parser("manual-packet", help="Create a manual MinerU upload/download checklist grouped by batch.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_manual_packet)
+
+    p = sub.add_parser("doctor", help="Check project structure and manifest consistency.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--fail-on-error", action="store_true")
+    p.set_defaults(func=command_doctor)
+
+
+    p = sub.add_parser("register-project", help="Register/lightly adopt an existing project folder into workspace/projects.csv.")
+    p.add_argument("--workspace", required=True)
+    p.add_argument("--project", required=True)
+    p.add_argument("--project-id", default="")
+    p.add_argument("--book-id", default="")
+    p.add_argument("--short-name", default="")
+    p.add_argument("--display-title", default="")
+    p.add_argument("--status", default="active")
+    p.add_argument("--last-stage", default="registered")
+    p.add_argument("--notes", default="")
+    p.add_argument("--overwrite-manifest", action="store_true")
+    p.set_defaults(func=command_register_project)
+
+    p = sub.add_parser("rescue-adopt-project", help="Copy/salvage an old folder/file into a new short safe project with an adoption report.")
+    p.add_argument("--workspace", required=True)
+    p.add_argument("--source", required=True, help="Old folder, loose PDF/Markdown/ZIP, or uploaded-rescue buffer to salvage.")
+    p.add_argument("--project", default="", help="Optional explicit target project path. Default: workspace/projects/<short-name>.")
+    p.add_argument("--project-id", default="")
+    p.add_argument("--book-id", default="")
+    p.add_argument("--short-name", default="")
+    p.add_argument("--display-title", default="")
+    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--status", default="active")
+    p.add_argument("--notes", default="")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--overwrite-manifest", action="store_true")
+    p.add_argument("--normalize", action="store_true", help="Normalize copied inbox returns after rescue.")
+    p.set_defaults(func=command_rescue_adopt_project)
+
+
+    p = sub.add_parser("quick-start-pdf", help="Convenience: PDF + project folder -> init/inspect/upload queue.")
+    p.add_argument("--project", required=True)
+    p.add_argument("--pdf", required=True)
+    p.add_argument("--book-id", default=None)
+    p.add_argument("--project-id", default="")
+    p.add_argument("--short-name", default="")
+    p.add_argument("--display-title", default="")
+    p.add_argument("--workspace", default="")
+    p.add_argument("--quality-default", default="moderate")
+    p.add_argument("--noisy-pages", type=int, default=None)
+    p.add_argument("--moderate-pages", type=int, default=None)
+    p.add_argument("--pristine-pages", type=int, default=None)
+    p.add_argument("--batch-size", type=int, default=None)
+    p.add_argument("--first-pages", type=int, default=30)
+    p.add_argument("--toc-score-threshold", type=int, default=5)
+    p.add_argument("--render-review-pages", action="store_true")
+    p.add_argument("--overwrite-chapter-plan", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--skip-inspect", action="store_true")
+    p.add_argument("--make-upload-queue", action="store_true", default=True)
+    p.set_defaults(func=command_quick_start_pdf)
+
+    p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--source", required=True, help="Folder/file containing downloaded MinerU returns.")
+    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--book-id", default=None)
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--normalize", action="store_true")
+    p.add_argument("--copy-script", action="store_true", help="Copy this book_pipeline.py into the target project root.")
+    p.set_defaults(func=command_ingest_returns)
+
+    p = sub.add_parser("adopt-returns", help="No prior setup needed: create/adopt project from MinerU returns and normalize them.")
+    p.add_argument("--project", required=True)
+    p.add_argument("--source", required=True)
+    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--book-id", default=None)
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--copy-script", action="store_true")
+    p.set_defaults(func=command_adopt_returns)
+
+    p = sub.add_parser("register-normalized", help="Create/update upload_manifest.csv from existing normalized MinerU chunks.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_register_normalized)
+
+
+    p = sub.add_parser("chapter-plan-from-outline", help="Create chapter_plan.csv from selected PDF outline rows, absorbing unselected subsections.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--max-level", type=int, default=1, help="Select outline rows with level <= this value when --indices is not supplied.")
+    p.add_argument("--indices", default="", help="Comma/range list of outline row indices, e.g. 1,2,5-8. Overrides --max-level.")
+    p.add_argument("--quality", default="moderate")
+    p.add_argument("--process-now", default="yes")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_chapter_plan_from_outline)
+
+
+    p = sub.add_parser("make-page-upload-queue", help="Create upload queue directly from PDF page chunks without chapter_plan.csv.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--pdf", default=None)
+    p.add_argument("--book-id", default="adopted_book")
+    p.add_argument("--start-page", type=int, default=1)
+    p.add_argument("--end-page", type=int, default=None)
+    p.add_argument("--max-pages", type=int, default=180)
+    p.add_argument("--quality", default="moderate")
+    p.add_argument("--quality-default", default="moderate")
+    p.add_argument("--noisy-pages", type=int, default=20)
+    p.add_argument("--moderate-pages", type=int, default=40)
+    p.add_argument("--pristine-pages", type=int, default=200)
+    p.add_argument("--batch-size", type=int, default=20)
+    p.add_argument("--prefix", default="pages")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_make_page_upload_queue)
+
+    p = sub.add_parser("chapter-plan-smart", help="Build a less-fragmented chapter_plan.csv from outline levels and merge tiny units.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--pdf", default=None)
+    p.add_argument("--max-level", type=int, default=1)
+    p.add_argument("--min-pages", type=int, default=10)
+    p.add_argument("--hard-max-pages", type=int, default=200)
+    p.add_argument("--quality", default="moderate")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_chapter_plan_smart)
+
+    p = sub.add_parser("chapter-plan-source", help="Choose chapter_plan.csv source: approved, detected headings, embedded bookmarks, merged, or auto.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--pdf", default=None)
+    p.add_argument("--source", choices=["approved", "detected", "embedded", "merged", "auto"], default="auto")
+    p.add_argument("--embedded-levels", default="1-2", help="Embedded/bookmark outline levels to use, e.g. 1-2 or 1,2.")
+    p.add_argument("--detected-level", type=int, default=3, help="Virtual level assigned to detected headings when merging.")
+    p.add_argument("--dedupe-pages", type=int, default=0, help="Treat rows within this many pages as conflicting during merge.")
+    p.add_argument("--merge-conflict-policy", choices=["prefer-embedded", "prefer-detected", "keep-both"], default="prefer-embedded")
+    p.add_argument("--quality", default="moderate")
+    p.add_argument("--merge-small-pages", action="store_true", help="After selecting/merging chapter source rows, absorb units shorter than --min-pages into neighbours.")
+    p.add_argument("--min-pages", type=int, default=10, help="Minimum desired unit length when --merge-small-pages is enabled.")
+    p.add_argument("--hard-max-pages", type=int, default=200, help="Avoid creating merged units above this size where possible.")
+    p.add_argument("--inspect-first-pages", type=int, default=30, help="When inspection artifacts are missing, scan this many first pages before choosing source.")
+    p.add_argument("--inspect-toc-score-threshold", type=int, default=5)
+    p.add_argument("--render-review-pages", action="store_true", help="When on-demand inspection runs, render review page previews too.")
+    p.add_argument("--force-inspect-refresh", action="store_true", help="Refresh inspection artifacts before selecting chapter source.")
+    p.add_argument("--no-auto-inspect", dest="auto_inspect", action="store_false", help="Do not run on-demand inspection when selected source artifacts are missing.")
+    p.set_defaults(auto_inspect=True)
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_chapter_plan_source)
+
+    p = sub.add_parser("ingest-selected-returns", help="Ingest explicitly selected MinerU return files/folders instead of a whole folder.")
+    p.add_argument("--project", required=True)
+    p.add_argument("--sources", nargs="*", default=[])
+    p.add_argument("--paths-file", default=None)
+    p.add_argument("--kind", choices=["auto", "client", "web", "zip"], default="auto")
+    p.add_argument("--book-id", default="adopted_book")
+    p.add_argument("--copy-script", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--normalize", action="store_true")
+    p.add_argument("--skip-existing", action="store_true")
+    # Client-return normalization controls, forwarded from the Streamlit controls.
+    p.add_argument("--artifact-aspect-ratio", type=float, default=8.0)
+    p.add_argument("--artifact-max-bytes", type=int, default=4096)
+    p.add_argument("--operation", choices=["copy-delete", "rename"], default="copy-delete")
+    p.add_argument("--compact-scope", choices=["referenced", "all"], default="referenced")
+    p.add_argument("--keep-original-images", action="store_true")
+    p.add_argument("--copy-original-return", action="store_true")
+    # Web-return normalization controls. Web normalization is local-first; remote
+    # download is only attempted when this flag is NOT supplied.
+    p.add_argument("--web-sleep", type=float, default=0.1)
+    p.add_argument("--web-copy-original-return", action="store_true")
+    p.add_argument("--web-no-download-missing-remote", action="store_true")
+    p.set_defaults(func=command_ingest_selected_returns)
+
+    p = sub.add_parser("workflow", help="Print the recommended command sequence.")
+    p.set_defaults(func=command_workflow)
+
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
