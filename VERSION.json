@@ -1,9 +1,9 @@
 {
-  "version": "3.4.8",
-  "name": "active_evidence_layout_patch",
-  "base_version": "3.4.7",
+  "version": "3.4.8.1",
+  "name": "existing_project_evidence_migration_cleanup_patch",
+  "base_version": "3.4.8",
   "created_at": "2026-07-05",
-  "notes": "Adds editable project_storage_layout.json, promotes full API/client evidence returns into an active normalized/evidence package, scans Markdown/JSON/HTML image references, writes image_evidence_inventory.csv focused on image role classification, avoids giant JSON .bak duplication, and keeps original_return.zip as the reversible checkpoint when available.",
+  "notes": "Adds audit/adopt/cleanup tools for existing projects using older evidence layouts, prevents JSON .bak duplication during client image compaction, and adds Streamlit controls/reports for evidence storage migration.",
   "required_files": [
     "book_pipeline.py",
     "book_pipeline_milestone3_4_pipeline_app.py",

@@ -642,13 +642,36 @@ with tab_returns:
             else:
                 st.warning("Enter part of a data_id/upload name first.")
 
+    st.markdown("**Existing project evidence migration / cleanup**")
+    st.caption("Safe-by-default tools for old projects: audit first, then adopt evidence layout, then clean duplicate JSON backups only if safe.")
+    mig1, mig2, mig3, mig4 = st.columns(4)
+    with mig1:
+        if st.button("Audit evidence storage"):
+            run_cmd(["audit-evidence-storage", "--project", str(PROJECT)])
+    with mig2:
+        if st.button("Plan evidence layout adoption"):
+            run_cmd(["adopt-evidence-layout", "--project", str(PROJECT)])
+    with mig3:
+        if st.button("Apply evidence layout adoption"):
+            run_cmd(["adopt-evidence-layout", "--project", str(PROJECT), "--apply"])
+    with mig4:
+        cleanup_include_extracted = st.checkbox("Cleanup: include API extracted dirs", value=False, help="Only targets extracted dirs when original_return.zip is available.")
+        if st.button("Dry-run duplicate cleanup"):
+            cmd = ["cleanup-evidence-duplicates", "--project", str(PROJECT)]
+            if cleanup_include_extracted:
+                cmd.append("--include-extracted")
+            run_cmd(cmd)
+
     api_jobs_df = read_csv(PROJECT / "07_reports" / "mineru_api_jobs.csv")
     api_results_df = read_csv(PROJECT / "07_reports" / "mineru_api_results.csv")
     api_evidence_df = read_csv(PROJECT / "07_reports" / "mineru_evidence_index.csv")
     api_token_status_df = read_csv(PROJECT / "07_reports" / "mineru_token_status.csv")
     api_normalize_df = read_csv(PROJECT / "07_reports" / "api_normalize_report.csv")
     storage_layout_df = read_csv(PROJECT / "07_reports" / "project_storage_layout_status.csv")
-    if not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty:
+    evidence_storage_audit_df = read_csv(PROJECT / "07_reports" / "evidence_storage_audit.csv")
+    evidence_migration_df = read_csv(PROJECT / "07_reports" / "evidence_layout_migration_plan.csv")
+    evidence_cleanup_df = read_csv(PROJECT / "07_reports" / "evidence_duplicate_cleanup_report.csv")
+    if not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty or not evidence_storage_audit_df.empty or not evidence_migration_df.empty or not evidence_cleanup_df.empty:
         with st.expander("MinerU API / evidence reports", expanded=False):
             if not api_token_status_df.empty:
                 st.markdown("**mineru_token_status.csv**")
@@ -668,6 +691,15 @@ with tab_returns:
             if not storage_layout_df.empty:
                 st.markdown("**project_storage_layout_status.csv**")
                 st.dataframe(storage_layout_df, width="stretch")
+            if not evidence_storage_audit_df.empty:
+                st.markdown("**evidence_storage_audit.csv**")
+                st.dataframe(evidence_storage_audit_df, width="stretch")
+            if not evidence_migration_df.empty:
+                st.markdown("**evidence_layout_migration_plan.csv**")
+                st.dataframe(evidence_migration_df, width="stretch")
+            if not evidence_cleanup_df.empty:
+                st.markdown("**evidence_duplicate_cleanup_report.csv**")
+                st.dataframe(evidence_cleanup_df, width="stretch")
 
     st.divider()
     st.markdown("**Manual fallback: client image compaction / normalization controls**")

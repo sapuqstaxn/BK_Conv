@@ -299,6 +299,41 @@ PROJECT_STORAGE_LAYOUT_ROLE_FIELDS = [
     "notes",
 ]
 
+EVIDENCE_STORAGE_AUDIT_FIELDS = [
+    "path",
+    "rel_path",
+    "item_kind",
+    "category",
+    "size_bytes",
+    "safe_to_delete",
+    "reason",
+    "recommended_action",
+    "status",
+]
+
+EVIDENCE_LAYOUT_MIGRATION_FIELDS = [
+    "chunk_id",
+    "source_path",
+    "dest_path",
+    "item_kind",
+    "action",
+    "status",
+    "size_bytes",
+    "notes",
+]
+
+EVIDENCE_DUPLICATE_CLEANUP_FIELDS = [
+    "path",
+    "rel_path",
+    "item_kind",
+    "category",
+    "size_bytes",
+    "safe_to_delete",
+    "action",
+    "status",
+    "reason",
+]
+
 MINERU_EVIDENCE_INDEX_FIELDS = [
     "data_id",
     "return_dir",
@@ -1836,7 +1871,8 @@ def compact_one_client_return_images_in_place(parent: Path, project: Path, *, ar
                 original = read_text_safely(tf)
                 new_text = replace_refs_in_text(original, mapping)
                 if new_text != original:
-                    backup_once(tf, ".bak_before_image_compact")
+                    if tf.suffix.lower() != ".json":
+                        backup_once(tf, ".bak_before_image_compact")
                     write_text_safely(tf, new_text)
             except Exception as e:
                 rows.append({
@@ -2286,6 +2322,300 @@ def command_audit_storage(args) -> None:
     )
     print(f"Wrote storage audit summary: {project / '07_reports' / 'storage_audit_summary.csv'}")
     print(f"Wrote client cleanup dry-run: {project / '07_reports' / 'client_return_storage_cleanup_report.csv'}")
+
+
+# -----------------------------------------------------------------------------
+# Existing-project evidence layout migration / duplicate cleanup
+# -----------------------------------------------------------------------------
+
+def file_size_safely(path: Path) -> int:
+    try:
+        return int(path.stat().st_size)
+    except Exception:
+        return 0
+
+
+def evidence_backup_original_candidate(path: Path) -> Path | None:
+    name = path.name
+    m = re.match(r"^(?P<base>.+\.json)(?:\.bak(?:[_\-.].*)?|\.bak_before.*)$", name, flags=re.IGNORECASE)
+    if m:
+        return path.with_name(m.group("base"))
+    if ".json.bak" in name.lower():
+        prefix = name[: name.lower().find(".json.bak") + len(".json")]
+        return path.with_name(prefix)
+    if name.lower().endswith(".bak_before_image_compact") and ".json" in name.lower():
+        prefix = name[: name.lower().find(".json") + len(".json")]
+        return path.with_name(prefix)
+    if name.lower().endswith(".bak_before_direct_image_rename") and ".json" in name.lower():
+        prefix = name[: name.lower().find(".json") + len(".json")]
+        return path.with_name(prefix)
+    return None
+
+
+def is_json_backup_file(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    return evidence_backup_original_candidate(path) is not None
+
+
+def nearest_original_return_zip(path: Path, project: Path) -> Path | None:
+    current = path if path.is_dir() else path.parent
+    project_resolved = project.resolve()
+    while True:
+        candidate = current / "original_return.zip"
+        if candidate.exists() and candidate.is_file():
+            return candidate
+        try:
+            if current.resolve() == project_resolved:
+                return None
+        except Exception:
+            return None
+        if current.parent == current:
+            return None
+        current = current.parent
+
+
+def active_evidence_manifest_near(path: Path, project: Path) -> Path | None:
+    normalized_dir = role_path(project, "normalized_dir", "04_normalized_mineru")
+    try:
+        rel = path.resolve().relative_to(normalized_dir.resolve())
+    except Exception:
+        return None
+    if not rel.parts:
+        return None
+    chunk_id = rel.parts[0]
+    manifest = active_chunk_paths(project, chunk_id)["evidence_manifest"]
+    return manifest if manifest.exists() else None
+
+
+def evidence_storage_audit_rows(project: Path) -> list[dict]:
+    load_project_storage_layout(project, create=True)
+    rows: list[dict] = []
+    normalized_dir = role_path(project, "normalized_dir", "04_normalized_mineru")
+    api_dir = role_path(project, "api_return_dir", "03_return_inbox/api")
+    client_dir = role_path(project, "client_return_dir", "03_return_inbox/client")
+
+    def add(path: Path, item_kind: str, category: str, safe: bool, reason: str, recommended_action: str, status: str = "candidate") -> None:
+        rows.append({
+            "path": str(path),
+            "rel_path": rel_to_project(project, path),
+            "item_kind": item_kind,
+            "category": category,
+            "size_bytes": file_size_safely(path) if path.is_file() else dir_size_summary(path)[1],
+            "safe_to_delete": "yes" if safe else "no",
+            "reason": reason,
+            "recommended_action": recommended_action,
+            "status": status,
+        })
+
+    for path in project.rglob("*"):
+        if not path.is_file():
+            continue
+        if is_json_backup_file(path):
+            original = evidence_backup_original_candidate(path)
+            original_exists = bool(original and original.exists())
+            zip_exists = nearest_original_return_zip(path, project) is not None
+            manifest_exists = active_evidence_manifest_near(path, project) is not None
+            safe = original_exists or zip_exists or manifest_exists
+            reason_parts = []
+            if original_exists:
+                reason_parts.append(f"original_exists={rel_to_project(project, original)}")
+            if zip_exists:
+                reason_parts.append("original_return_zip_available")
+            if manifest_exists:
+                reason_parts.append("active_evidence_manifest_available")
+            if not reason_parts:
+                reason_parts.append("no_original_or_zip_checkpoint_found")
+            add(path, "file", "json_backup_duplicate", safe, "; ".join(reason_parts), "delete_if_safe" if safe else "inspect_before_delete")
+
+    if normalized_dir.exists():
+        for chunk_dir in sorted([p for p in normalized_dir.iterdir() if p.is_dir()], key=lambda p: natural_key(p.name)):
+            old_original = chunk_dir / "original_return"
+            if old_original.exists() and old_original.is_dir():
+                manifest = active_chunk_paths(project, chunk_dir.name)["evidence_manifest"]
+                safe = manifest.exists() or (old_original / "original_return.zip").exists()
+                add(old_original, "dir", "old_original_return_dir", safe, "old normalized original_return snapshot", "adopt_evidence_layout_then_cleanup")
+
+    if api_dir.exists():
+        for extracted in sorted([p for p in api_dir.rglob("extracted") if p.is_dir()], key=lambda p: natural_key(str(p))):
+            if find_full_md_under(extracted) is not None:
+                zip_exists = nearest_original_return_zip(extracted, project) is not None
+                add(extracted, "dir", "api_extracted_source_dir", zip_exists, "API extracted source tree with full.md", "cleanup_after_promote" if zip_exists else "keep_until_zip_checkpoint_exists")
+
+    if client_dir.exists():
+        for folder in find_return_folders(client_dir):
+            manifest = active_evidence_manifest_near(folder, project)
+            add(folder, "dir", "client_full_return_source_dir", False, "client source folder has no guaranteed original ZIP checkpoint", "normalize_or_adopt_then_keep_or_manual_cleanup", status="info")
+
+    rows.sort(key=lambda r: (r.get("category", ""), natural_key(r.get("rel_path", ""))))
+    return rows
+
+
+def command_audit_evidence_storage(args) -> None:
+    project = project_path_from_args(args)
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    rows = evidence_storage_audit_rows(project)
+    out = reports_dir / "evidence_storage_audit.csv"
+    write_csv(out, rows, EVIDENCE_STORAGE_AUDIT_FIELDS)
+    print(f"Wrote evidence storage audit with {len(rows)} row(s): {out}")
+
+
+def evidence_source_files_for_migration(source: Path) -> list[Path]:
+    exts = {".json", ".pdf", ".html", ".htm"}
+    return sorted([p for p in source.rglob("*") if p.is_file() and p.suffix.lower() in exts and not is_json_backup_file(p)], key=lambda p: natural_key(str(p)))
+
+
+def copy_evidence_file_to_active(project: Path, chunk_id: str, source_file: Path, apply: bool) -> tuple[Path, str]:
+    paths = active_chunk_paths(project, chunk_id)
+    suffix = source_file.suffix.lower()
+    if suffix == ".json":
+        dest = paths["evidence_json_dir"] / safe_filename_for_copy(source_file.name, max_stem_len=96, default_ext=".json")
+    elif suffix in {".html", ".htm"}:
+        dest = paths["evidence_json_dir"] / safe_filename_for_copy(source_file.name, max_stem_len=96, default_ext=suffix)
+    else:
+        dest = paths["evidence_dir"] / safe_filename_for_copy(source_file.name, max_stem_len=96, default_ext=suffix)
+    if apply:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        copy_file_safely(source_file, dest, overwrite=True)
+    return dest, "copy"
+
+
+def migration_sources_for_project(project: Path) -> list[tuple[str, Path, str]]:
+    normalized_dir = role_path(project, "normalized_dir", "04_normalized_mineru")
+    api_dir = role_path(project, "api_return_dir", "03_return_inbox/api")
+    sources: list[tuple[str, Path, str]] = []
+    if normalized_dir.exists():
+        for chunk_dir in sorted([p for p in normalized_dir.iterdir() if p.is_dir()], key=lambda p: natural_key(p.name)):
+            old_original = chunk_dir / "original_return"
+            if old_original.exists() and old_original.is_dir():
+                sources.append((chunk_dir.name, old_original, "normalized_original_return"))
+    if api_dir.exists():
+        for extracted in sorted([p for p in api_dir.rglob("extracted") if p.is_dir()], key=lambda p: natural_key(str(p))):
+            if find_full_md_under(extracted) is None:
+                continue
+            chunk_id = api_return_data_id(project, extracted)
+            sources.append((chunk_id, extracted, "api_extracted"))
+    return sources
+
+
+def build_evidence_layout_migration_plan(project: Path, apply: bool = False) -> list[dict]:
+    load_project_storage_layout(project, create=True)
+    rows: list[dict] = []
+    for chunk_id, source, source_kind in migration_sources_for_project(project):
+        clean_id = mineru_data_id_from_upload_row({"chunk_id": chunk_id})
+        paths = active_chunk_paths(project, clean_id)
+        if apply:
+            paths["evidence_dir"].mkdir(parents=True, exist_ok=True)
+            paths["evidence_json_dir"].mkdir(parents=True, exist_ok=True)
+        evidence_files = evidence_source_files_for_migration(source)
+        copied = 0
+        for src in evidence_files:
+            dest, action = copy_evidence_file_to_active(project, clean_id, src, apply=apply)
+            copied += 1 if apply else 0
+            rows.append({
+                "chunk_id": clean_id,
+                "source_path": rel_to_project(project, src),
+                "dest_path": rel_to_project(project, dest),
+                "item_kind": "file",
+                "action": action,
+                "status": "copied" if apply else "planned",
+                "size_bytes": file_size_safely(src),
+                "notes": source_kind,
+            })
+        zip_path = nearest_original_return_zip(source, project)
+        if zip_path is not None:
+            dest = paths["original_zip"]
+            if apply:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                copy_file_safely(zip_path, dest, overwrite=True)
+            rows.append({
+                "chunk_id": clean_id,
+                "source_path": rel_to_project(project, zip_path),
+                "dest_path": rel_to_project(project, dest),
+                "item_kind": "zip",
+                "action": "copy",
+                "status": "copied" if apply else "planned",
+                "size_bytes": file_size_safely(zip_path),
+                "notes": source_kind,
+            })
+        if apply:
+            manifest = {
+                "schema_version": "1",
+                "chunk_id": clean_id,
+                "adopted_from": rel_to_project(project, source),
+                "source_kind": source_kind,
+                "evidence_files_adopted": copied,
+                "original_zip": rel_to_project(project, paths["original_zip"]) if paths["original_zip"].exists() else "",
+                "backup_policy": "original_zip_or_active_evidence",
+                "notes": "Created by adopt-evidence-layout for an existing/old project.",
+            }
+            write_json_safely(paths["evidence_manifest"], manifest)
+            write_json_safely(paths["chunk_dir"] / "_mineru_evidence.json", manifest)
+            rows.append({
+                "chunk_id": clean_id,
+                "source_path": rel_to_project(project, source),
+                "dest_path": rel_to_project(project, paths["evidence_manifest"]),
+                "item_kind": "manifest",
+                "action": "write",
+                "status": "written",
+                "size_bytes": "",
+                "notes": source_kind,
+            })
+    return rows
+
+
+def command_adopt_evidence_layout(args) -> None:
+    project = project_path_from_args(args)
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    apply = bool(getattr(args, "apply", False))
+    rows = build_evidence_layout_migration_plan(project, apply=apply)
+    out = reports_dir / "evidence_layout_migration_plan.csv"
+    write_csv(out, rows, EVIDENCE_LAYOUT_MIGRATION_FIELDS)
+    mode = "APPLY" if apply else "DRY RUN"
+    print(f"{mode}: wrote evidence layout migration plan with {len(rows)} row(s): {out}")
+
+
+def command_cleanup_evidence_duplicates(args) -> None:
+    project = project_path_from_args(args)
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    apply = bool(getattr(args, "apply", False))
+    include_extracted = bool(getattr(args, "include_extracted", False))
+    audit_rows = evidence_storage_audit_rows(project)
+    out_rows: list[dict] = []
+    for row in audit_rows:
+        category = row.get("category", "")
+        safe = row.get("safe_to_delete") == "yes"
+        path = Path(row.get("path", ""))
+        should_target = category == "json_backup_duplicate" or (include_extracted and category == "api_extracted_source_dir")
+        if not should_target:
+            continue
+        action = "delete" if safe else "skip_unsafe"
+        status = "would_delete" if safe and not apply else ("skipped_unsafe" if not safe else "deleted")
+        if safe and apply:
+            try:
+                if path.is_dir():
+                    shutil.rmtree(path)
+                elif path.is_file():
+                    path.unlink()
+            except Exception as e:
+                status = "error"
+                action = "delete_failed"
+                row["reason"] = str(row.get("reason", "")) + f"; delete_failed={repr(e)}"
+        out_rows.append({
+            "path": row.get("path", ""),
+            "rel_path": row.get("rel_path", ""),
+            "item_kind": row.get("item_kind", ""),
+            "category": category,
+            "size_bytes": row.get("size_bytes", ""),
+            "safe_to_delete": row.get("safe_to_delete", ""),
+            "action": action,
+            "status": status,
+            "reason": row.get("reason", ""),
+        })
+    out = reports_dir / "evidence_duplicate_cleanup_report.csv"
+    write_csv(out, out_rows, EVIDENCE_DUPLICATE_CLEANUP_FIELDS)
+    mode = "APPLY" if apply else "DRY RUN"
+    print(f"{mode}: wrote evidence duplicate cleanup report with {len(out_rows)} row(s): {out}")
 
 # -----------------------------------------------------------------------------
 # Normalize web returns
@@ -10728,6 +11058,21 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("storage-layout-status", help="Report resolved project storage role paths.")
     p.add_argument("--project", default=".")
     p.set_defaults(func=command_storage_layout_status)
+
+    p = sub.add_parser("audit-evidence-storage", help="Audit old evidence duplicates, JSON backups, and extracted source trees.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_audit_evidence_storage)
+
+    p = sub.add_parser("adopt-evidence-layout", help="Plan/apply adoption of old evidence folders into the active evidence layout.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--apply", action="store_true", help="Copy evidence files and write manifests. Default writes a dry-run plan.")
+    p.set_defaults(func=command_adopt_evidence_layout)
+
+    p = sub.add_parser("cleanup-evidence-duplicates", help="Dry-run/apply cleanup of safe duplicate evidence backups.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--apply", action="store_true", help="Actually delete safe duplicate files/dirs. Default is dry-run.")
+    p.add_argument("--include-extracted", action="store_true", help="Also target API extracted source dirs when original_return.zip is available.")
+    p.set_defaults(func=command_cleanup_evidence_duplicates)
 
     p = sub.add_parser("mineru-api-submit", help="Submit upload queue PDFs through the MinerU standard API signed-upload flow.")
     p.add_argument("--project", default=".")

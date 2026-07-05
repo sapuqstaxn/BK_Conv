@@ -161,3 +161,8 @@ python -m unittest discover -s tests -v
 ```
 
 Expected: all tests pass.
+
+
+## Follow-up 3.4.8.1
+
+See `README_EXISTING_PROJECT_EVIDENCE_MIGRATION_PATCH.md` for old-project evidence adoption and JSON backup cleanup.
