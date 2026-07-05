@@ -1674,11 +1674,53 @@ def section3_api_artifact_audit_for_result(project: Path, result_row: dict, uplo
     }
 
 
+def mineru_api_result_rows_with_manifest_fallback(project: Path, upload_rows: list[dict] | None = None) -> list[dict]:
+    """Return API result rows plus upload_manifest full_zip_url fallbacks.
+
+    MinerU may have already reported a successful task and full_zip_url even when
+    a later local download/extract produced a bad ZIP. Refetch must be possible
+    from the durable upload_manifest URL even if mineru_api_results.csv is stale
+    or missing.
+    """
+    result_rows = [dict(r) for r in read_csv(mineru_api_results_path(project))]
+    upload_rows = upload_rows or section3_upload_rows(project)
+    seen_with_url: set[str] = set()
+    for row in result_rows:
+        data_id = str(row.get("data_id") or Path(str(row.get("file_name", ""))).stem).strip()
+        data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
+        row["data_id"] = data_id
+        if str(row.get("full_zip_url") or "").strip():
+            seen_with_url.add(data_id)
+
+    for upload_row in upload_rows:
+        data_id = mineru_data_id_from_upload_row(upload_row)
+        full_zip_url = str(upload_row.get("api_full_zip_url") or "").strip()
+        if not data_id or not full_zip_url or data_id in seen_with_url:
+            continue
+        result_rows.append({
+            "api_batch_id": str(upload_row.get("api_batch_id") or upload_row.get("api_task_id") or "manifest_fallback"),
+            "file_name": str(upload_row.get("expected_pdf_name") or f"{data_id}.pdf"),
+            "data_id": data_id,
+            "state": str(upload_row.get("api_state") or "done"),
+            "err_msg": str(upload_row.get("api_error") or ""),
+            "full_zip_url": full_zip_url,
+            "extracted_pages": "",
+            "total_pages": str(upload_row.get("page_count") or ""),
+            "start_time": "",
+            "poll_status": "manifest_fallback",
+            "trace_id": "",
+            "result_json_path": "",
+            "polled_at": "",
+        })
+        seen_with_url.add(data_id)
+    return result_rows
+
+
 def section3_api_artifact_audit_rows(project: Path, upload_rows: list[dict] | None = None) -> list[dict]:
     upload_lookup = {section3_upload_chunk_id(r): r for r in (upload_rows or section3_upload_rows(project))}
     rows: list[dict] = []
     seen: set[tuple[str, str]] = set()
-    for result_row in read_csv(mineru_api_results_path(project)):
+    for result_row in mineru_api_result_rows_with_manifest_fallback(project, upload_rows):
         data_id = str(result_row.get("data_id") or Path(str(result_row.get("file_name", ""))).stem).strip()
         data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
         api_batch_id = str(result_row.get("api_batch_id") or "unknown_batch").strip()
@@ -2191,9 +2233,9 @@ def section3_selected_adapter(observations: list[dict]) -> str:
 def section3_recommend_action(row: dict, observations: list[dict], normalized_status: str, return_shape: str, api_artifact: dict | None = None) -> tuple[str, str, str]:
     """Return a machine/debug action, reason, and retry status.
 
-    This is intentionally conservative. UI must not present this as a direct
-    recommendation; the compact UI shows status only and opens the full reports
-    for debugging.
+    UI must not present this as a direct recommendation. API transport/artifact
+    problems are recovered by refetching the existing full_zip_url before any
+    conversion re-submission is attempted.
     """
     project = Path(row.get("_project", "."))
     upload_pdf_status, _upload_pdf_suffix = section2_upload_pdf_status_for_manifest_row(project, row)
@@ -2203,13 +2245,20 @@ def section3_recommend_action(row: dict, observations: list[dict], normalized_st
 
     api_status = str((api_artifact or {}).get("artifact_status", "") or "")
     api_exception = str((api_artifact or {}).get("exception_code", "") or "")
+    api_url_status = str((api_artifact or {}).get("api_result_url_status", "") or "")
+    api_has_download_url = api_url_status == "available"
+
     if api_status in {"running"}:
         return "wait_for_api", api_exception or "API_RUNNING", "api_running"
     if api_status in {"missing_result_url"}:
         return "fetch_api_result", api_exception or "API_DONE_MISSING_FULL_ZIP_URL", "api_retry_available"
     if api_status in {"not_fetched", "transport_only"}:
+        if api_has_download_url:
+            return "api_refetch_artifact", api_exception or "API_ZIP_NOT_FETCHED_OR_NOT_EXTRACTED", "api_refetch_available"
         return "fetch_api_result", api_exception or "API_ZIP_NOT_FETCHED_OR_NOT_EXTRACTED", "api_retry_available"
     if api_status in {"failed", "partial"}:
+        if api_has_download_url and api_exception.startswith("API_ZIP_"):
+            return "api_refetch_artifact", api_exception or "API_ARTIFACT_INVALID_OR_PARTIAL", "api_refetch_available"
         return "api_retry_failed", api_exception or "API_ARTIFACT_INVALID_OR_PARTIAL", "api_retry_available" if upload_pdf_status == "available" else "blocked_missing_upload_pdf"
     if api_status == "ready_for_normalize":
         # A verified fetched API return is already present. It may still need
@@ -2235,7 +2284,6 @@ def section3_recommend_action(row: dict, observations: list[dict], normalized_st
     if upload_pdf_status == "available":
         return "api_submit_missing", "MISSING_RETURN", "manual_or_api_upload_needed"
     return "restore_upload_queue_pdf", "MISSING_RETURN_AND_UPLOAD_PDF", "blocked_missing_upload_pdf"
-
 
 def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict], list[dict], list[dict], list[dict]]:
     meta = section3_report_meta()
@@ -2374,8 +2422,10 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
                 command = f"python book_pipeline.py mineru-api-run --project <PROJECT> --scope return-coverage-missing --chunks {chunk_id}"
             elif action == "api_retry_failed":
                 command = f"python book_pipeline.py mineru-api-run --project <PROJECT> --scope return-coverage-missing --retry-failed --chunks {chunk_id}"
+            elif action == "api_refetch_artifact":
+                command = f"python book_pipeline.py mineru-api-fetch --project <PROJECT> --chunks {chunk_id} --overwrite --clear-degenerate"
             elif action == "fetch_api_result":
-                command = "python book_pipeline.py mineru-api-fetch --project <PROJECT>"
+                command = f"python book_pipeline.py mineru-api-fetch --project <PROJECT> --chunks {chunk_id}"
             elif action == "restore_upload_queue_pdf":
                 command = "Regenerate/restore Section 2 upload queue PDF for this chunk before API retry."
             queue_rows.append({
@@ -6693,17 +6743,68 @@ def update_upload_manifest_api_state(project: Path, updates_by_data_id: dict[str
 
 
 
+def section3_status_needs_api_refetch(row: dict) -> bool:
+    """True when an API task produced a URL but the local artifact needs refetch/extract."""
+    current = str(row.get("current_return_status", "")).lower()
+    reason = str(row.get("retry_reason_code", "")).upper()
+    retry = str(row.get("retry_status", "")).lower()
+    url_status = str(row.get("api_result_url_status", "")).lower()
+    task_status = str(row.get("api_task_status", "")).lower()
+    if url_status != "available":
+        return False
+    if task_status and task_status not in {"done", "success", "completed"}:
+        return False
+    if "api_refetch" in retry:
+        return True
+    if current in {"return_transport_only", "return_partial_api_artifact"}:
+        return True
+    if current == "failed" and reason.startswith("API_ZIP_"):
+        return True
+    return False
+
+
 def section3_status_needs_api_return(row: dict) -> bool:
+    """True when a chunk needs a fresh API conversion submission.
+
+    Successful API tasks with bad local ZIP artifacts are deliberately excluded:
+    those must be refetched from full_zip_url first.
+    """
     current = str(row.get("current_return_status", "")).lower()
     retry = str(row.get("retry_status", "")).lower()
     reason = str(row.get("retry_reason_code", "")).upper()
     if str(row.get("upload_pdf_status", "")) != "available":
         return False
-    if current in {"missing", "failed"}:
+    if section3_status_needs_api_refetch(row):
+        return False
+    if current == "missing":
         return True
-    if "api_retry" in retry or reason in {"MISSING_RETURN", "API_FAILED"}:
+    if current == "failed" and reason in {"API_FAILED", "API_TASK_FAILED"}:
+        return True
+    if "api_retry" in retry and not reason.startswith("API_ZIP_"):
+        return True
+    if reason in {"MISSING_RETURN", "API_FAILED", "API_TASK_FAILED"}:
         return True
     return False
+
+def section3_chunks_for_api_artifact_refetch(project: Path, args) -> list[str]:
+    """Chunks whose existing successful API result URL should be downloaded again."""
+    section3_write_return_status_reports(project, source_command="mineru-api-refetch-scope")
+    rows = read_csv(section3_reports_dir(project) / "section3_upload_coverage.csv")
+    chunks_text = str(getattr(args, "chunks", "") or "").strip()
+    chunk_filter = {c.strip() for c in re.split(r"[,;\n]+", chunks_text) if c.strip()}
+    selected: list[str] = []
+    for row in rows:
+        chunk_id = str(row.get("chunk_id", "")).strip()
+        if not chunk_id:
+            continue
+        if chunk_filter and chunk_id not in chunk_filter:
+            continue
+        if section3_status_needs_api_refetch(row):
+            selected.append(chunk_id)
+    limit = int(getattr(args, "limit", 0) or 0)
+    if limit:
+        selected = selected[:limit]
+    return selected
 
 
 def section3_chunks_for_api_return_coverage(project: Path, args) -> list[str]:
@@ -6722,7 +6823,7 @@ def section3_chunks_for_api_return_coverage(project: Path, args) -> list[str]:
             continue
         current = str(row.get("current_return_status", "")).lower()
         reason = str(row.get("retry_reason_code", "")).upper()
-        if retry_failed and "FAILED" not in reason and "failed" not in current:
+        if retry_failed and reason not in {"API_FAILED", "API_TASK_FAILED"} and "failed" not in current:
             continue
         if only_missing and current != "missing":
             continue
@@ -6733,10 +6834,9 @@ def section3_chunks_for_api_return_coverage(project: Path, args) -> list[str]:
         selected = selected[:limit]
     return selected
 
-
 def mineru_api_states_for_chunks(project: Path, chunks: list[str]) -> dict[str, str]:
     latest: dict[str, tuple[str, str]] = {}
-    for row in read_csv(mineru_api_results_path(project)):
+    for row in mineru_api_result_rows_with_manifest_fallback(project):
         data_id = str(row.get("data_id") or "").strip()
         if not data_id:
             continue
@@ -6752,9 +6852,40 @@ def command_mineru_api_run(args) -> None:
     submit_args.dry_run = bool(getattr(args, "dry_run", False))
 
     if scope == "return-coverage-missing":
-        chunks = section3_chunks_for_api_return_coverage(project, args)
+        # Coverage scope is deliberately different from raw API submission filters:
+        # first refetch/re-extract successful API artifacts with bad local ZIPs,
+        # then submit only true missing/task-failed chunks that still have PDFs.
+        refetch_chunks = section3_chunks_for_api_artifact_refetch(project, args)
+        if refetch_chunks:
+            print(f"MinerU API coverage scope: refetching {len(refetch_chunks)} existing full_zip_url artifact(s) before re-submission.")
+            if bool(getattr(args, "dry_run", False)):
+                print("Dry run refetch chunks: " + ", ".join(refetch_chunks))
+            else:
+                fetch_args = argparse.Namespace(
+                    project=str(project),
+                    results_csv="",
+                    include_not_done=False,
+                    overwrite=True,
+                    clear_degenerate=True,
+                    chunks=",".join(refetch_chunks),
+                    timeout=int(getattr(args, "fetch_timeout", 900) or 900),
+                )
+                command_mineru_api_fetch(fetch_args)
+                section3_write_return_status_reports(project, source_command="mineru-api-run-refetch-first")
+
+        coverage_submit_args = argparse.Namespace(**vars(args))
+        # The "missing/failed coverage" button means all actionable coverage gaps.
+        # Do not inherit the generic "Only missing API rows" checkbox.
+        coverage_submit_args.only_missing = False
+        if not bool(getattr(args, "retry_failed", False)):
+            coverage_submit_args.retry_failed = False
+        chunks = section3_chunks_for_api_return_coverage(project, coverage_submit_args)
         if not chunks:
-            raise SystemExit("No return-coverage missing/failed chunks with available Section 2 upload PDFs were found.")
+            if refetch_chunks:
+                print("No true API re-submission chunks remain after refetch/extract. Refresh Section 3 coverage and inspect the API artifact audit if gaps remain.")
+                section3_write_return_status_reports(project, source_command="mineru-api-run")
+                return
+            raise SystemExit("No return-coverage missing/task-failed chunks with available Section 2 upload PDFs were found. If the queue contains API_ZIP_* rows, run artifact refetch first or use this command without --only-missing.")
         submit_args.chunks = ",".join(chunks)
         submit_args.only_missing = False
     else:
@@ -6788,6 +6919,8 @@ def command_mineru_api_run(args) -> None:
             results_csv="",
             include_not_done=False,
             overwrite=bool(getattr(args, "overwrite", False)),
+            clear_degenerate=False,
+            chunks=",".join(chunks),
             timeout=int(getattr(args, "fetch_timeout", 900) or 900),
         )
         try:
@@ -7052,23 +7185,30 @@ def find_api_return_meta(path: Path) -> dict:
 
 def command_mineru_api_fetch(args) -> None:
     project = project_path_from_args(args)
-    results = read_csv(mineru_api_results_path(project))
+    upload_rows = section3_upload_rows(project)
     if getattr(args, "results_csv", ""):
         results = read_csv(resolve_project_path(project, getattr(args, "results_csv")) or Path(getattr(args, "results_csv")))
+    else:
+        results = mineru_api_result_rows_with_manifest_fallback(project, upload_rows)
     if not results:
-        raise SystemExit("No MinerU API results found. Run mineru-api-poll first.")
+        raise SystemExit("No MinerU API results found. Run mineru-api-poll first or keep api_full_zip_url in upload_manifest.csv.")
+    chunks_text = str(getattr(args, "chunks", "") or "").strip()
+    chunk_filter = {c.strip() for c in re.split(r"[,;\n]+", chunks_text) if c.strip()}
     rows: list[dict] = []
     identity_rows: list[dict] = []
     updates: dict[str, dict] = {}
     for r in results:
+        data_id = str(r.get("data_id") or Path(str(r.get("file_name", ""))).stem).strip()
+        data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
+        candidate_names = {data_id, str(r.get("file_name", "")).strip(), Path(str(r.get("file_name", ""))).stem}
+        if chunk_filter and not (candidate_names & chunk_filter):
+            continue
         if str(r.get("state", "")).lower() != "done" and not bool(getattr(args, "include_not_done", False)):
             continue
         full_zip_url = str(r.get("full_zip_url", "")).strip()
         if not full_zip_url:
             continue
         api_batch_id = str(r.get("api_batch_id") or "unknown_batch").strip()
-        data_id = str(r.get("data_id") or Path(str(r.get("file_name", ""))).stem).strip()
-        data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
         return_dir = mineru_api_root(project) / api_batch_id / data_id
         zip_path = return_dir / "original_return.zip"
         extract_dir = return_dir / "extracted"
@@ -7076,15 +7216,21 @@ def command_mineru_api_fetch(args) -> None:
         notes = ""
         bytes_written = 0
         try:
+            if bool(getattr(args, "clear_degenerate", False)):
+                if zip_path.exists():
+                    zip_path.unlink()
+                if extract_dir.exists():
+                    shutil.rmtree(extract_dir)
+                notes = "cleared_existing_artifact"
             if not zip_path.exists() or bool(getattr(args, "overwrite", False)):
                 bytes_written = local_or_remote_download_to_file(full_zip_url, zip_path, timeout=int(getattr(args, "timeout", 900) or 900))
             else:
                 bytes_written = zip_path.stat().st_size
-                notes = "zip_exists"
-            safe_extract_zip(zip_path, extract_dir, overwrite=bool(getattr(args, "overwrite", False)))
+                notes = "zip_exists" if not notes else f"{notes};zip_exists"
+            safe_extract_zip(zip_path, extract_dir, overwrite=bool(getattr(args, "overwrite", False)) or bool(getattr(args, "clear_degenerate", False)))
         except Exception as e:
             status = "error"
-            notes = repr(e)
+            notes = repr(e) if not notes else f"{notes};{repr(e)}"
         full_md = find_full_md_under(extract_dir) if extract_dir.exists() else None
         meta = {
             "api_batch_id": api_batch_id,
@@ -7141,6 +7287,7 @@ def command_mineru_api_fetch(args) -> None:
                 "api_state": "done",
                 "return_path": rel_to_project(project, full_md),
                 "process_status": "api_fetched",
+                "api_full_zip_url": full_zip_url,
             }
     write_csv(mineru_api_fetch_report_path(project), rows, MINERU_API_FETCH_FIELDS)
     if identity_rows:
@@ -13697,6 +13844,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--results-csv", default="")
     p.add_argument("--include-not-done", action="store_true")
     p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--clear-degenerate", action="store_true", help="Delete existing local ZIP/extracted tree for selected chunks before refetching.")
+    p.add_argument("--chunks", default="", help="Comma/semicolon/newline list of chunk_id/data_id values to fetch/refetch.")
     p.add_argument("--timeout", type=int, default=900)
     p.set_defaults(func=command_mineru_api_fetch)
 

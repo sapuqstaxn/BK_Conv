@@ -629,6 +629,10 @@ with tab_returns:
     def mineru_run_cmd(scope: str) -> list[str]:
         cmd = mineru_submit_cmd(dry_run=False)
         cmd[0] = "mineru-api-run"
+        if scope == "return-coverage-missing":
+            # Coverage-gap recovery must not inherit the generic submit filters.
+            # It first refetches bad full_zip_url artifacts, then submits true missing/task-failed chunks.
+            cmd = [part for part in cmd if part not in {"--only-missing", "--retry-failed"}]
         cmd.extend([
             "--scope", scope,
             "--poll-rounds", str(int(mineru_poll_rounds)),
@@ -686,9 +690,9 @@ with tab_returns:
             if run_cmd(mineru_run_cmd("upload-queue"), extra_env=mineru_api_extra_env()):
                 trigger_browser_notification("Book Pipeline API run finished", "Upload-queue API run finished. Check Section 3 coverage for ZIP/artifact validation.")
     with api_run2:
-        if st.button("Run API for missing/failed coverage", help="Uses Section 3 coverage gaps, but only where the Section 2 upload PDF still exists."):
+        if st.button("Refetch/retry API for missing/failed coverage", help="Uses Section 3 coverage gaps, but only where the Section 2 upload PDF still exists."):
             if run_cmd(mineru_run_cmd("return-coverage-missing"), extra_env=mineru_api_extra_env()):
-                trigger_browser_notification("Book Pipeline API retry finished", "Missing/failed coverage API run finished. Check Section 3 coverage and artifact audit.")
+                trigger_browser_notification("Book Pipeline API retry finished", "Coverage-gap API recovery finished. Check Section 3 coverage and artifact audit.")
     with api_run3:
         if st.button("Refresh return coverage after API run"):
             run_cmd(["section3-return-status", "--project", str(PROJECT)])

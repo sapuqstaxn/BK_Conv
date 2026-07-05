@@ -214,5 +214,73 @@ class UnifiedReturnObjectIngestionTests(unittest.TestCase):
         self.assertEqual(row["api_zip_required_files_status"], "zip_valid_not_extracted")
 
 
+
+    def test_api_zip_invalid_prefers_refetch_not_resubmit(self) -> None:
+        project = self.make_project()
+        data_id = "001__pages_p0001-p0010__pristine"
+        (project / "02_upload_queue" / f"{data_id}.pdf").write_bytes(b"%PDF-1.4")
+        source_zip = project / "_source_good.zip"
+        with zipfile.ZipFile(source_zip, "w") as zf:
+            zf.writestr("full.md", "# ok\n")
+            zf.writestr("middle.json", "{}")
+        rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+        rows[0]["api_state"] = "done"
+        rows[0]["api_batch_id"] = "batch_manifest"
+        rows[0]["api_full_zip_url"] = str(source_zip)
+        fields = list(rows[0].keys())
+        write_csv(project / "01_plan" / "upload_manifest.csv", rows, fields)
+
+        bad_dir = project / "03_return_inbox" / "api" / "batch_manifest" / data_id
+        bad_dir.mkdir(parents=True, exist_ok=True)
+        (bad_dir / "original_return.zip").write_bytes(b"not a zip")
+
+        bp.section3_write_return_status_reports(project, source_command="test")
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        self.assertEqual(coverage[data_id]["current_return_status"], "failed")
+        self.assertEqual(coverage[data_id]["retry_status"], "api_refetch_available")
+        self.assertEqual(
+            bp.section3_chunks_for_api_artifact_refetch(project, argparse.Namespace(chunks="", limit=0)),
+            [data_id],
+        )
+        self.assertEqual(
+            bp.section3_chunks_for_api_return_coverage(project, argparse.Namespace(chunks="", limit=0, retry_failed=False, only_missing=False)),
+            [],
+        )
+
+    def test_api_fetch_can_refetch_from_manifest_url_and_clear_bad_zip(self) -> None:
+        project = self.make_project()
+        data_id = "001__pages_p0001-p0010__pristine"
+        source_zip = project / "_source_good.zip"
+        with zipfile.ZipFile(source_zip, "w") as zf:
+            zf.writestr("full.md", "# ok\n")
+            zf.writestr("middle.json", "{}")
+        rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+        rows[0]["api_state"] = "done"
+        rows[0]["api_batch_id"] = "batch_manifest"
+        rows[0]["api_full_zip_url"] = str(source_zip)
+        fields = list(rows[0].keys())
+        write_csv(project / "01_plan" / "upload_manifest.csv", rows, fields)
+
+        bad_dir = project / "03_return_inbox" / "api" / "batch_manifest" / data_id
+        bad_dir.mkdir(parents=True, exist_ok=True)
+        (bad_dir / "original_return.zip").write_bytes(b"not a zip")
+        (bad_dir / "extracted").mkdir()
+
+        bp.command_mineru_api_fetch(argparse.Namespace(
+            project=str(project),
+            results_csv="",
+            include_not_done=False,
+            overwrite=True,
+            clear_degenerate=True,
+            chunks=data_id,
+            timeout=900,
+        ))
+
+        self.assertTrue((bad_dir / "extracted" / "full.md").exists())
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        self.assertEqual(coverage[data_id]["current_return_status"], "return_available")
+        self.assertEqual(coverage[data_id]["api_zip_required_files_status"], "complete")
+
+
 if __name__ == "__main__":
     unittest.main()

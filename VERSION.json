@@ -1,9 +1,9 @@
 {
-  "version": "3.4.8.6",
-  "name": "api_artifact_validation_patch",
-  "base_version": "3.4.8.5",
+  "version": "3.4.8.7",
+  "name": "api_refetch_before_retry_patch",
+  "base_version": "3.4.8.6",
   "created_at": "2026-07-05",
-  "notes": "Validates MinerU API ZIP artifacts before Section 3 coverage can pass, adds grouped API artifact audit report, treats invalid/degenerate/missing-content ZIPs as failed/transport-only/partial, and adds Streamlit browser notifications for bounded API-run buttons.",
+  "notes": "Refetches successful MinerU API full_zip_url artifacts before re-submitting conversion. Adds chunk-scoped mineru-api-fetch --clear-degenerate and prevents coverage-gap API run from inheriting generic only-missing filters.",
   "required_files": [
     "book_pipeline.py",
     "book_pipeline_milestone3_4_pipeline_app.py",
