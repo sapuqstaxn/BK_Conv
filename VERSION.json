@@ -1,9 +1,9 @@
 {
-  "version": "3.4.8.2",
-  "name": "legacy_client_evidence_repair_patch",
-  "base_version": "3.4.8.1",
+  "version": "3.4.8.3",
+  "name": "section3_storage_contract_patch",
+  "base_version": "3.4.8.2",
   "created_at": "2026-07-05",
-  "notes": "Repairs existing-project/client evidence migration: detects extensionless MinerU JSON, copies JSON-referenced evidence images, synthesizes checkpoint ZIPs for folder-style returns, adds safe cleanup for old original_return/client source folders, and audits/archives stale derived CSV reports.",
+  "notes": "Adds strict Section 3 no-duplication reporting: grouped path/operation/chunk/storage/cleanup summaries, optional compressed verbose file logs, evidence manifests with role summaries, and grouped legacy report aliases.",
   "required_files": [
     "book_pipeline.py",
     "book_pipeline_milestone3_4_pipeline_app.py",

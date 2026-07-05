@@ -649,21 +649,33 @@ with tab_returns:
         value=True,
         help="Recommended for old client/original_return folders. Creates evidence/original_return.zip before duplicate source folders are eligible for cleanup.",
     )
+    section3_verbose_log = st.checkbox(
+        "Section 3: write compressed per-file debug logs",
+        value=False,
+        help="Default reports are grouped. Enable only when debugging a broken migration/cleanup.",
+    )
     mig1, mig2, mig3, mig4 = st.columns(4)
     with mig1:
         if st.button("Audit evidence storage"):
-            run_cmd(["audit-evidence-storage", "--project", str(PROJECT)])
+            cmd = ["audit-evidence-storage", "--project", str(PROJECT)]
+            if section3_verbose_log:
+                cmd.append("--verbose-file-log")
+            run_cmd(cmd)
     with mig2:
         if st.button("Plan evidence layout adoption"):
             cmd = ["adopt-evidence-layout", "--project", str(PROJECT)]
             if not checkpoint_source_zip:
                 cmd.append("--no-create-source-zip")
+            if section3_verbose_log:
+                cmd.append("--verbose-file-log")
             run_cmd(cmd)
     with mig3:
         if st.button("Apply evidence layout adoption"):
             cmd = ["adopt-evidence-layout", "--project", str(PROJECT), "--apply"]
             if not checkpoint_source_zip:
                 cmd.append("--no-create-source-zip")
+            if section3_verbose_log:
+                cmd.append("--verbose-file-log")
             run_cmd(cmd)
     with mig4:
         cleanup_include_extracted = st.checkbox("Cleanup: include API extracted dirs", value=False, help="Only targets extracted dirs when original_return.zip is available.")
@@ -677,6 +689,8 @@ with tab_returns:
                 cmd.append("--include-old-original-return")
             if cleanup_include_client_source:
                 cmd.append("--include-client-return-source")
+            if section3_verbose_log:
+                cmd.append("--verbose-file-log")
             run_cmd(cmd)
         if st.button("Apply duplicate cleanup"):
             cmd = ["cleanup-evidence-duplicates", "--project", str(PROJECT), "--apply"]
@@ -686,6 +700,8 @@ with tab_returns:
                 cmd.append("--include-old-original-return")
             if cleanup_include_client_source:
                 cmd.append("--include-client-return-source")
+            if section3_verbose_log:
+                cmd.append("--verbose-file-log")
             run_cmd(cmd)
 
     st.markdown("**Derived report freshness**")
@@ -707,11 +723,25 @@ with tab_returns:
     api_token_status_df = read_csv(PROJECT / "07_reports" / "mineru_token_status.csv")
     api_normalize_df = read_csv(PROJECT / "07_reports" / "api_normalize_report.csv")
     storage_layout_df = read_csv(PROJECT / "07_reports" / "project_storage_layout_status.csv")
+    section3_path_groups_df = read_csv(PROJECT / "07_reports" / "section3_path_groups.csv")
+    section3_operation_groups_df = read_csv(PROJECT / "07_reports" / "section3_operation_groups.csv")
+    section3_chunk_groups_df = read_csv(PROJECT / "07_reports" / "section3_chunk_group_summary.csv")
+    section3_storage_df = read_csv(PROJECT / "07_reports" / "section3_storage_summary.csv")
+    section3_cleanup_df = read_csv(PROJECT / "07_reports" / "section3_cleanup_plan.csv")
+    section3_exceptions_df = read_csv(PROJECT / "07_reports" / "section3_exceptions.csv")
     evidence_storage_audit_df = read_csv(PROJECT / "07_reports" / "evidence_storage_audit.csv")
     evidence_migration_df = read_csv(PROJECT / "07_reports" / "evidence_layout_migration_plan.csv")
     evidence_cleanup_df = read_csv(PROJECT / "07_reports" / "evidence_duplicate_cleanup_report.csv")
     report_freshness_df = read_csv(PROJECT / "07_reports" / "report_freshness_audit.csv")
-    if not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty or not evidence_storage_audit_df.empty or not evidence_migration_df.empty or not evidence_cleanup_df.empty or not report_freshness_df.empty:
+    if (
+        not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or
+        not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty or
+        not section3_path_groups_df.empty or not section3_operation_groups_df.empty or
+        not section3_chunk_groups_df.empty or not section3_storage_df.empty or
+        not section3_cleanup_df.empty or not section3_exceptions_df.empty or
+        not evidence_storage_audit_df.empty or not evidence_migration_df.empty or
+        not evidence_cleanup_df.empty or not report_freshness_df.empty
+    ):
         with st.expander("MinerU API / evidence reports", expanded=False):
             if not api_token_status_df.empty:
                 st.markdown("**mineru_token_status.csv**")
@@ -731,6 +761,24 @@ with tab_returns:
             if not storage_layout_df.empty:
                 st.markdown("**project_storage_layout_status.csv**")
                 st.dataframe(storage_layout_df, width="stretch")
+            if not section3_path_groups_df.empty:
+                st.markdown("**section3_path_groups.csv**")
+                st.dataframe(section3_path_groups_df, width="stretch")
+            if not section3_operation_groups_df.empty:
+                st.markdown("**section3_operation_groups.csv**")
+                st.dataframe(section3_operation_groups_df, width="stretch")
+            if not section3_chunk_groups_df.empty:
+                st.markdown("**section3_chunk_group_summary.csv**")
+                st.dataframe(section3_chunk_groups_df, width="stretch")
+            if not section3_storage_df.empty:
+                st.markdown("**section3_storage_summary.csv**")
+                st.dataframe(section3_storage_df, width="stretch")
+            if not section3_cleanup_df.empty:
+                st.markdown("**section3_cleanup_plan.csv**")
+                st.dataframe(section3_cleanup_df, width="stretch")
+            if not section3_exceptions_df.empty:
+                st.markdown("**section3_exceptions.csv**")
+                st.dataframe(section3_exceptions_df, width="stretch")
             if not evidence_storage_audit_df.empty:
                 st.markdown("**evidence_storage_audit.csv**")
                 st.dataframe(evidence_storage_audit_df, width="stretch")

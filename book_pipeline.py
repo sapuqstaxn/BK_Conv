@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import difflib
 import json
 import hashlib
@@ -299,40 +300,109 @@ PROJECT_STORAGE_LAYOUT_ROLE_FIELDS = [
     "notes",
 ]
 
-EVIDENCE_STORAGE_AUDIT_FIELDS = [
-    "path",
-    "rel_path",
+SECTION3_PATH_GROUP_FIELDS = [
+    "schema_version",
+    "pipeline_version",
+    "generated_at",
+    "path_group_id",
+    "base_path",
+    "path_scope",
+    "purpose",
+    "path_count",
+    "file_count",
+    "total_bytes",
+    "content_multiset_hash",
+]
+
+SECTION3_OPERATION_GROUP_FIELDS = [
+    "schema_version",
+    "pipeline_version",
+    "generated_at",
+    "operation_group_id",
+    "operation",
+    "item_kind",
+    "evidence_role",
+    "source_kind",
+    "source_group",
+    "dest_group",
+    "status",
+    "chunk_count",
+    "file_count",
+    "total_bytes",
+    "content_multiset_hash",
+    "notes_code",
+]
+
+SECTION3_CHUNK_GROUP_FIELDS = [
+    "schema_version",
+    "pipeline_version",
+    "generated_at",
+    "operation_group_id",
+    "chunk_id",
+    "source_suffix",
+    "dest_suffix",
+    "file_count",
+    "total_bytes",
+    "content_multiset_hash",
+    "status",
+    "notes_code",
+]
+
+SECTION3_STORAGE_SUMMARY_FIELDS = [
+    "schema_version",
+    "pipeline_version",
+    "generated_at",
+    "storage_group_id",
+    "path_group",
+    "path_suffix",
     "item_kind",
     "category",
-    "size_bytes",
+    "file_count",
+    "total_bytes",
     "safe_to_delete",
-    "reason",
     "recommended_action",
     "status",
+    "reason_code",
 ]
 
-EVIDENCE_LAYOUT_MIGRATION_FIELDS = [
-    "chunk_id",
-    "source_path",
-    "dest_path",
-    "item_kind",
-    "action",
-    "status",
-    "size_bytes",
-    "notes",
-]
-
-EVIDENCE_DUPLICATE_CLEANUP_FIELDS = [
-    "path",
-    "rel_path",
+SECTION3_CLEANUP_PLAN_FIELDS = [
+    "schema_version",
+    "pipeline_version",
+    "generated_at",
+    "cleanup_group_id",
+    "path_group",
+    "path_suffix",
     "item_kind",
     "category",
-    "size_bytes",
+    "file_count",
+    "total_bytes",
     "safe_to_delete",
     "action",
     "status",
-    "reason",
+    "reason_code",
 ]
+
+SECTION3_EXCEPTION_FIELDS = [
+    "schema_version",
+    "pipeline_version",
+    "generated_at",
+    "exception_id",
+    "chunk_id",
+    "phase",
+    "severity",
+    "item_kind",
+    "path_group",
+    "path_suffix",
+    "reason_code",
+    "action_required",
+    "status",
+]
+
+# Compact aliases retained for older UI labels. These now use grouped rows,
+# never one row per moved image/file.
+EVIDENCE_STORAGE_AUDIT_FIELDS = SECTION3_STORAGE_SUMMARY_FIELDS
+EVIDENCE_LAYOUT_MIGRATION_FIELDS = SECTION3_OPERATION_GROUP_FIELDS
+EVIDENCE_DUPLICATE_CLEANUP_FIELDS = SECTION3_CLEANUP_PLAN_FIELDS
 
 REPORT_FRESHNESS_AUDIT_FIELDS = [
     "report_path",
@@ -800,6 +870,369 @@ def rel_to_project(project: Path, path: Path) -> str:
 
 def natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+SECTION3_SCHEMA_VERSION = "section3.grouped.v1"
+
+
+def section3_timestamp() -> str:
+    return current_timestamp()
+
+
+def pipeline_version() -> str:
+    version_path = Path(__file__).resolve().parent / "VERSION.json"
+    data = read_json_safely(version_path, {})
+    if isinstance(data, dict):
+        return str(data.get("version") or data.get("tag") or "")
+    return ""
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    try:
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return "sha256:" + h.hexdigest()
+    except Exception:
+        return ""
+
+
+def content_multiset_hash(paths: list[Path]) -> str:
+    fingerprints: list[str] = []
+    for path in sorted({p for p in paths if p and p.exists() and p.is_file()}, key=lambda p: natural_key(str(p))):
+        fingerprints.append(f"{file_size_safely(path)}:{file_sha256(path)}")
+    h = hashlib.sha256()
+    for item in sorted(fingerprints):
+        h.update(item.encode("utf-8", "replace"))
+        h.update(b"\n")
+    return "sha256:" + h.hexdigest() if fingerprints else ""
+
+
+def section3_known_path_bases(project: Path) -> list[tuple[str, str, str]]:
+    """Return broad report path groups. Do not create per-chunk/per-file bases."""
+    entries = [
+        ("SRC_CLIENT", "03_return_inbox/client", "legacy/client return source"),
+        ("SRC_API", "03_return_inbox/api", "api return source"),
+        ("SRC_WEB", "03_return_inbox/web", "web return source"),
+        ("SRC_RAW", "03_return_inbox/raw", "raw/orphan return source"),
+        ("UPLOAD_QUEUE", "02_upload_queue", "upload queue"),
+        ("ACTIVE_NORMALIZED", "04_normalized_mineru", "active normalized package"),
+        ("REPORTS", "07_reports", "reports"),
+        ("IMPORT_BUFFER", "99_import_buffer", "import buffer"),
+        ("SOURCE_PDF", "00_source_pdf", "source PDF area"),
+        ("PLAN", "01_plan", "planning manifests"),
+        ("PROJECT", ".", "project root fallback"),
+    ]
+    return entries
+
+
+def section3_path_group_for(project: Path, path: Path | str) -> tuple[str, str, str]:
+    rel = rel_to_project(project, Path(path)).replace("\\", "/").strip("/")
+    if not rel:
+        return "PROJECT", ".", ""
+    best: tuple[str, str, str] | None = None
+    best_len = -1
+    for group_id, base, purpose in section3_known_path_bases(project):
+        base_norm = base.strip("/").replace("\\", "/")
+        if base_norm == ".":
+            matched = True
+            base_len = 0
+        else:
+            matched = rel == base_norm or rel.startswith(base_norm + "/")
+            base_len = len(base_norm)
+        if matched and base_len > best_len:
+            best = (group_id, base_norm if base_norm else ".", purpose)
+            best_len = base_len
+    if best is None:
+        first = rel.split("/", 1)[0]
+        return "PROJECT", ".", rel
+    group_id, base, purpose = best
+    suffix = rel
+    if base != ".":
+        suffix = rel[len(base):].lstrip("/") if rel.startswith(base) else rel
+    return group_id, base, suffix
+
+
+def section3_group_suffix(project: Path, path: Path | str) -> str:
+    return section3_path_group_for(project, path)[2]
+
+
+def section3_common_suffix(paths: list[Path], project: Path) -> str:
+    suffixes = [section3_group_suffix(project, p) for p in paths if p]
+    suffixes = [s for s in suffixes if s]
+    if not suffixes:
+        return ""
+    if len(suffixes) == 1:
+        return suffixes[0]
+    parts = [s.split("/") for s in suffixes]
+    common: list[str] = []
+    for columns in zip(*parts):
+        if len(set(columns)) == 1:
+            common.append(columns[0])
+        else:
+            break
+    if common:
+        return "/".join(common)
+    # Fall back to the shallowest differentiating suffix, not the full file paths.
+    heads = sorted({s.split("/", 1)[0] for s in suffixes if s})
+    return "{multiple:" + ",".join(heads[:8]) + ("..." if len(heads) > 8 else "") + "}"
+
+
+def section3_summary_base(path: Path, project: Path) -> dict:
+    group_id, base, suffix = section3_path_group_for(project, path)
+    return {"path_group": group_id, "base_path": base, "path_suffix": suffix}
+
+
+def section3_file_stats(paths: list[Path]) -> tuple[int, int, str]:
+    files = [p for p in paths if p and p.exists() and p.is_file()]
+    total = sum(file_size_safely(p) for p in files)
+    return len(files), total, content_multiset_hash(files)
+
+
+def section3_dir_file_paths(path: Path) -> list[Path]:
+    if path.is_file():
+        return [path]
+    if path.is_dir():
+        return sorted([p for p in path.rglob("*") if p.is_file()], key=lambda p: natural_key(str(p)))
+    return []
+
+
+def section3_write_verbose_file_log(project: Path, records: list[dict], name: str) -> Path:
+    out = role_path(project, "reports_dir", "07_reports") / "debug" / name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(out, "wt", encoding="utf-8") as f:
+        for record in records:
+            f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+    return out
+
+
+def section3_report_meta() -> dict:
+    return {
+        "schema_version": SECTION3_SCHEMA_VERSION,
+        "pipeline_version": pipeline_version(),
+        "generated_at": section3_timestamp(),
+    }
+
+
+def section3_operation_role(item_kind: str, operation: str = "") -> str:
+    if item_kind == "image":
+        return "json_referenced_images"
+    if item_kind == "file":
+        return "evidence_files"
+    if item_kind == "zip":
+        return "checkpoint"
+    if item_kind == "manifest":
+        return "manifest"
+    if item_kind == "dir":
+        return "source_tree"
+    return operation or item_kind or "unknown"
+
+
+def section3_grouped_operation_reports(project: Path, records: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    meta = section3_report_meta()
+    # Path groups are broad roots only; suffixes belong in chunk summaries.
+    used_groups: dict[str, dict] = {}
+    paths_by_group: dict[str, list[Path]] = {}
+    for rec in records:
+        for key in ("source_path", "dest_path"):
+            path = rec.get(key)
+            if not path:
+                continue
+            group_id, base, _suffix = section3_path_group_for(project, Path(path))
+            used_groups[group_id] = {
+                **meta,
+                "path_group_id": group_id,
+                "base_path": base,
+                "path_scope": "project_relative",
+                "purpose": dict((gid, purpose) for gid, _base, purpose in section3_known_path_bases(project)).get(group_id, ""),
+            }
+            paths_by_group.setdefault(group_id, []).append(Path(path))
+    path_rows: list[dict] = []
+    for group_id, row in sorted(used_groups.items(), key=lambda kv: natural_key(kv[0])):
+        files: list[Path] = []
+        path_count = 0
+        for path in paths_by_group.get(group_id, []):
+            path_count += 1
+            files.extend(section3_dir_file_paths(path))
+        file_count, total_bytes, digest = section3_file_stats(files)
+        row.update({
+            "path_count": path_count,
+            "file_count": file_count,
+            "total_bytes": total_bytes,
+            "content_multiset_hash": digest,
+        })
+        path_rows.append(row)
+
+    chunk_groups: dict[tuple, dict] = {}
+    op_groups: dict[tuple, dict] = {}
+    for rec in records:
+        src_group, _src_base, _src_suffix = section3_path_group_for(project, Path(rec.get("source_path", ""))) if rec.get("source_path") else ("", "", "")
+        dst_group, _dst_base, _dst_suffix = section3_path_group_for(project, Path(rec.get("dest_path", ""))) if rec.get("dest_path") else ("", "", "")
+        key = (
+            rec.get("operation", ""),
+            rec.get("item_kind", ""),
+            rec.get("evidence_role") or section3_operation_role(str(rec.get("item_kind", "")), str(rec.get("operation", ""))),
+            rec.get("source_kind", ""),
+            src_group,
+            dst_group,
+            rec.get("status", ""),
+            rec.get("notes_code", ""),
+        )
+        op = op_groups.setdefault(key, {
+            **meta,
+            "operation_group_id": "",
+            "operation": key[0],
+            "item_kind": key[1],
+            "evidence_role": key[2],
+            "source_kind": key[3],
+            "source_group": key[4],
+            "dest_group": key[5],
+            "status": key[6],
+            "chunk_count": 0,
+            "file_count": 0,
+            "total_bytes": 0,
+            "content_multiset_hash": "",
+            "notes_code": key[7],
+            "_paths": [],
+            "_chunks": set(),
+        })
+        path = Path(rec.get("source_path", ""))
+        if path.exists() and path.is_file():
+            op["_paths"].append(path)
+        op["file_count"] += int(rec.get("file_count") or 1)
+        op["total_bytes"] += int(rec.get("size_bytes") or 0)
+        op["_chunks"].add(rec.get("chunk_id", ""))
+
+        ckey = key + (rec.get("chunk_id", ""),)
+        ch = chunk_groups.setdefault(ckey, {
+            **meta,
+            "operation_group_id": "",
+            "chunk_id": rec.get("chunk_id", ""),
+            "source_suffix": "",
+            "dest_suffix": "",
+            "file_count": 0,
+            "total_bytes": 0,
+            "content_multiset_hash": "",
+            "status": rec.get("status", ""),
+            "notes_code": rec.get("notes_code", ""),
+            "_source_paths": [],
+            "_dest_paths": [],
+        })
+        if rec.get("source_path"):
+            ch["_source_paths"].append(Path(rec["source_path"]))
+        if rec.get("dest_path"):
+            ch["_dest_paths"].append(Path(rec["dest_path"]))
+        ch["file_count"] += int(rec.get("file_count") or 1)
+        ch["total_bytes"] += int(rec.get("size_bytes") or 0)
+
+    op_rows: list[dict] = []
+    op_id_for_key: dict[tuple, str] = {}
+    for idx, (key, row) in enumerate(sorted(op_groups.items(), key=lambda kv: natural_key("|".join(map(str, kv[0])))), start=1):
+        op_id = f"OP{idx:04d}"
+        op_id_for_key[key] = op_id
+        paths = row.pop("_paths", [])
+        chunks = row.pop("_chunks", set())
+        row["operation_group_id"] = op_id
+        row["chunk_count"] = len({c for c in chunks if c})
+        row["content_multiset_hash"] = content_multiset_hash(paths)
+        op_rows.append(row)
+
+    chunk_rows: list[dict] = []
+    for key, row in sorted(chunk_groups.items(), key=lambda kv: natural_key("|".join(map(str, kv[0])))):
+        op_key = key[:-1]
+        row["operation_group_id"] = op_id_for_key.get(op_key, "")
+        source_paths = row.pop("_source_paths", [])
+        dest_paths = row.pop("_dest_paths", [])
+        source_files = [p for p in source_paths if p.exists() and p.is_file()]
+        row["source_suffix"] = section3_common_suffix(source_paths, project)
+        row["dest_suffix"] = section3_common_suffix(dest_paths, project)
+        row["content_multiset_hash"] = content_multiset_hash(source_files)
+        chunk_rows.append(row)
+
+    return path_rows, op_rows, chunk_rows
+
+
+def section3_grouped_storage_rows(project: Path, candidates: list[dict], cleanup: bool = False) -> list[dict]:
+    meta = section3_report_meta()
+    grouped: dict[tuple, dict] = {}
+    for cand in candidates:
+        path = Path(cand.get("path", ""))
+        group_id, _base, suffix = section3_path_group_for(project, path)
+        # Group at the containing directory for files, and at the directory itself for dirs.
+        if path.is_file():
+            suffix = str(Path(suffix).parent).replace("\\", "/") if suffix else ""
+        key = (
+            group_id,
+            suffix,
+            cand.get("item_kind", ""),
+            cand.get("category", ""),
+            cand.get("safe_to_delete", ""),
+            cand.get("recommended_action" if not cleanup else "action", ""),
+            cand.get("status", ""),
+            cand.get("reason_code") or cand.get("reason", ""),
+        )
+        field_id = "cleanup_group_id" if cleanup else "storage_group_id"
+        row = grouped.setdefault(key, {
+            **meta,
+            field_id: "",
+            "path_group": group_id,
+            "path_suffix": suffix,
+            "item_kind": cand.get("item_kind", ""),
+            "category": cand.get("category", ""),
+            "file_count": 0,
+            "total_bytes": 0,
+            "safe_to_delete": cand.get("safe_to_delete", ""),
+            "recommended_action": cand.get("recommended_action", ""),
+            "action": cand.get("action", ""),
+            "status": cand.get("status", ""),
+            "reason_code": cand.get("reason_code") or cand.get("reason", ""),
+        })
+        row["file_count"] += int(cand.get("file_count") or 1)
+        row["total_bytes"] += int(cand.get("size_bytes") or 0)
+    rows: list[dict] = []
+    for idx, (_key, row) in enumerate(sorted(grouped.items(), key=lambda kv: natural_key("|".join(map(str, kv[0])))), start=1):
+        row["cleanup_group_id" if cleanup else "storage_group_id"] = ("CLN" if cleanup else "STO") + f"{idx:04d}"
+        rows.append(row)
+    return rows
+
+
+def section3_write_report_registry(project: Path, report_paths: list[Path], source_command: str) -> None:
+    registry = role_path(project, "reports_dir", "07_reports") / "_report_registry.csv"
+    rows = read_csv(registry)
+    existing = {r.get("report_path"): r for r in rows}
+    meta = section3_report_meta()
+    for report_path in report_paths:
+        rel = rel_to_project(project, report_path)
+        existing[rel] = {
+            **meta,
+            "report_path": rel,
+            "report_name": report_path.name,
+            "report_version": SECTION3_SCHEMA_VERSION,
+            "source_command": source_command,
+            "scope": "section3",
+            "row_granularity": "grouped",
+            "input_state_hash": "",
+            "status": "current",
+            "supersedes": "",
+            "notes_code": "grouped_no_duplication",
+        }
+    fields = [
+        "schema_version",
+        "pipeline_version",
+        "generated_at",
+        "report_path",
+        "report_name",
+        "report_version",
+        "source_command",
+        "scope",
+        "row_granularity",
+        "input_state_hash",
+        "status",
+        "supersedes",
+        "notes_code",
+    ]
+    write_csv(registry, list(existing.values()), fields)
 
 
 def default_project_storage_layout() -> dict:
@@ -2558,14 +2991,17 @@ def evidence_storage_audit_rows(project: Path) -> list[dict]:
     client_dir = role_path(project, "client_return_dir", "03_return_inbox/client")
 
     def add(path: Path, item_kind: str, category: str, safe: bool, reason: str, recommended_action: str, status: str = "candidate") -> None:
+        file_count, total_bytes = (1, file_size_safely(path)) if path.is_file() else dir_size_summary(path)
         rows.append({
             "path": str(path),
             "rel_path": rel_to_project(project, path),
             "item_kind": item_kind,
             "category": category,
-            "size_bytes": file_size_safely(path) if path.is_file() else dir_size_summary(path)[1],
+            "file_count": file_count,
+            "size_bytes": total_bytes,
             "safe_to_delete": "yes" if safe else "no",
             "reason": reason,
+            "reason_code": category,
             "recommended_action": recommended_action,
             "status": status,
         })
@@ -2634,10 +3070,21 @@ def evidence_storage_audit_rows(project: Path) -> list[dict]:
 def command_audit_evidence_storage(args) -> None:
     project = project_path_from_args(args)
     reports_dir = role_path(project, "reports_dir", "07_reports")
-    rows = evidence_storage_audit_rows(project)
-    out = reports_dir / "evidence_storage_audit.csv"
-    write_csv(out, rows, EVIDENCE_STORAGE_AUDIT_FIELDS)
-    print(f"Wrote evidence storage audit with {len(rows)} row(s): {out}")
+    verbose_file_log = bool(getattr(args, "verbose_file_log", False))
+    internal_rows = evidence_storage_audit_rows(project)
+    grouped_rows = section3_grouped_storage_rows(project, internal_rows, cleanup=False)
+    out = reports_dir / "section3_storage_summary.csv"
+    write_csv(out, grouped_rows, SECTION3_STORAGE_SUMMARY_FIELDS)
+    legacy_out = reports_dir / "evidence_storage_audit.csv"
+    write_csv(legacy_out, grouped_rows, SECTION3_STORAGE_SUMMARY_FIELDS)
+    written = [out, legacy_out]
+    if verbose_file_log:
+        written.append(section3_write_verbose_file_log(project, internal_rows, "section3_storage_audit_file_items.jsonl.gz"))
+    section3_write_report_registry(project, written, "audit-evidence-storage")
+    print(
+        f"Wrote grouped evidence storage audit with {len(grouped_rows)} group row(s); "
+        f"{len(internal_rows)} internal item(s) suppressed by default: {out}"
+    )
 
 
 def evidence_source_files_for_migration(source: Path) -> list[Path]:
@@ -2711,43 +3158,94 @@ def migration_sources_for_project(project: Path) -> list[tuple[str, Path, str]]:
     return sources
 
 
-def build_evidence_layout_migration_plan(project: Path, apply: bool = False, create_source_zip: bool = True) -> list[dict]:
+def section3_role_summary_for_paths(paths: list[Path]) -> dict:
+    file_count, total_bytes, digest = section3_file_stats(paths)
+    return {
+        "file_count": file_count,
+        "total_bytes": total_bytes,
+        "content_multiset_hash": digest,
+        "status": "available" if file_count else "missing",
+    }
+
+
+def section3_write_evidence_manifest(project: Path, chunk_id: str, source: Path, source_kind: str, adopted_count: int) -> dict:
+    paths = active_chunk_paths(project, chunk_id)
+    role_paths = {
+        "markdown": [paths["markdown"]] if paths["markdown"].exists() else [],
+        "json": sorted([p for p in paths["evidence_json_dir"].rglob("*") if p.is_file()], key=lambda p: natural_key(str(p))) if paths["evidence_json_dir"].exists() else [],
+        "debug_pdf": sorted([p for p in paths["evidence_dir"].glob("*.pdf") if p.is_file()], key=lambda p: natural_key(p.name)) if paths["evidence_dir"].exists() else [],
+        "evidence_images": sorted([p for p in paths["evidence_images_dir"].rglob("*") if p.is_file()], key=lambda p: natural_key(str(p))) if paths["evidence_images_dir"].exists() else [],
+        "assembly_images": sorted([p for p in paths["images_dir"].rglob("*") if p.is_file()], key=lambda p: natural_key(str(p))) if paths["images_dir"].exists() else [],
+        "checkpoint": [paths["original_zip"]] if paths["original_zip"].exists() else [],
+    }
+    manifest = {
+        "schema_version": "section3.evidence_manifest.v1",
+        "pipeline_version": pipeline_version(),
+        "generated_at": section3_timestamp(),
+        "chunk_id": chunk_id,
+        "adopted_from_group": section3_path_group_for(project, source)[0],
+        "adopted_from_suffix": section3_path_group_for(project, source)[2],
+        "source_kind": source_kind,
+        "adopted_file_count": adopted_count,
+        "backup_policy": "active_evidence_with_optional_checkpoint",
+        "evidence_roles": {role: section3_role_summary_for_paths(files) for role, files in role_paths.items()},
+        "cleanup_eligibility": {
+            "legacy_original_return": "safe_if_checkpoint_and_manifest_exist" if paths["original_zip"].exists() else "unknown",
+            "client_return_source": "safe_if_checkpoint_and_manifest_exist" if paths["original_zip"].exists() else "unknown",
+            "api_extracted_source": "safe_if_checkpoint_exists" if paths["original_zip"].exists() else "unknown",
+        },
+        "notes": "Grouped Section 3 manifest. It records roles/counts/sizes/hashes, not per-image movement ledgers.",
+    }
+    write_json_safely(paths["evidence_manifest"], manifest)
+    write_json_safely(paths["chunk_dir"] / "_mineru_evidence.json", manifest)
+    return manifest
+
+
+def build_evidence_layout_operation_records(project: Path, apply: bool = False, create_source_zip: bool = True) -> list[dict]:
     load_project_storage_layout(project, create=True)
-    rows: list[dict] = []
+    records: list[dict] = []
     for chunk_id, source, source_kind in migration_sources_for_project(project):
         clean_id = mineru_data_id_from_upload_row({"chunk_id": chunk_id})
         paths = active_chunk_paths(project, clean_id)
         if apply:
             paths["evidence_dir"].mkdir(parents=True, exist_ok=True)
             paths["evidence_json_dir"].mkdir(parents=True, exist_ok=True)
+            paths["evidence_images_dir"].mkdir(parents=True, exist_ok=True)
         evidence_files = evidence_source_files_for_migration(source)
-        copied = 0
+        adopted_count = 0
         for src in evidence_files:
             dest, action = copy_evidence_file_to_active(project, clean_id, src, apply=apply)
-            copied += 1 if apply else 0
-            rows.append({
+            adopted_count += 1 if apply else 0
+            kind = evidence_file_kind(src)
+            records.append({
                 "chunk_id": clean_id,
-                "source_path": rel_to_project(project, src),
-                "dest_path": rel_to_project(project, dest),
+                "source_path": str(src),
+                "dest_path": str(dest),
                 "item_kind": "file",
-                "action": action,
+                "operation": action,
+                "evidence_role": "json" if kind in {"json", "html"} else ("debug_pdf" if kind == "pdf" else "evidence_file"),
+                "source_kind": source_kind,
                 "status": "copied" if apply else "planned",
                 "size_bytes": file_size_safely(src),
-                "notes": source_kind,
+                "file_count": 1,
+                "notes_code": source_kind,
             })
         json_sources = [src for src in evidence_files if is_probable_json_file(src)]
         for img in json_referenced_images_for_evidence_source(source, json_sources):
             dest, action = copy_evidence_image_to_active(project, clean_id, img, apply=apply)
-            copied += 1 if apply else 0
-            rows.append({
+            adopted_count += 1 if apply else 0
+            records.append({
                 "chunk_id": clean_id,
-                "source_path": rel_to_project(project, img),
-                "dest_path": rel_to_project(project, dest),
+                "source_path": str(img),
+                "dest_path": str(dest),
                 "item_kind": "image",
-                "action": action,
+                "operation": action,
+                "evidence_role": "json_referenced_images",
+                "source_kind": source_kind,
                 "status": "copied" if apply else "planned",
                 "size_bytes": file_size_safely(img),
-                "notes": source_kind,
+                "file_count": 1,
+                "notes_code": source_kind,
             })
         zip_path = nearest_original_return_zip(source, project)
         if zip_path is not None:
@@ -2755,65 +3253,108 @@ def build_evidence_layout_migration_plan(project: Path, apply: bool = False, cre
             if apply:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 copy_file_safely(zip_path, dest, overwrite=True)
-            rows.append({
+            records.append({
                 "chunk_id": clean_id,
-                "source_path": rel_to_project(project, zip_path),
-                "dest_path": rel_to_project(project, dest),
+                "source_path": str(zip_path),
+                "dest_path": str(dest),
                 "item_kind": "zip",
-                "action": "copy",
+                "operation": "copy_checkpoint",
+                "evidence_role": "checkpoint",
+                "source_kind": source_kind,
                 "status": "copied" if apply else "planned",
                 "size_bytes": file_size_safely(zip_path),
-                "notes": source_kind,
+                "file_count": 1,
+                "notes_code": source_kind,
             })
         elif create_source_zip:
             dest = paths["original_zip"]
             file_count, action = create_source_checkpoint_zip(source, dest, apply=apply)
-            rows.append({
+            records.append({
                 "chunk_id": clean_id,
-                "source_path": rel_to_project(project, source),
-                "dest_path": rel_to_project(project, dest),
+                "source_path": str(source),
+                "dest_path": str(dest),
                 "item_kind": "zip",
-                "action": action,
+                "operation": action,
+                "evidence_role": "checkpoint",
+                "source_kind": source_kind,
                 "status": "created" if apply else "planned",
                 "size_bytes": file_size_safely(dest) if apply and dest.exists() else dir_size_summary(source)[1],
-                "notes": f"{source_kind}; synthetic_checkpoint_files={file_count}",
+                "file_count": file_count or 1,
+                "notes_code": f"{source_kind};synthetic_checkpoint",
             })
         if apply:
-            manifest = {
-                "schema_version": "1",
+            manifest = section3_write_evidence_manifest(project, clean_id, source, source_kind, adopted_count)
+            records.append({
                 "chunk_id": clean_id,
-                "adopted_from": rel_to_project(project, source),
-                "source_kind": source_kind,
-                "evidence_files_adopted": copied,
-                "original_zip": rel_to_project(project, paths["original_zip"]) if paths["original_zip"].exists() else "",
-                "backup_policy": "original_zip_or_active_evidence",
-                "notes": "Created by adopt-evidence-layout for an existing/old project.",
-            }
-            write_json_safely(paths["evidence_manifest"], manifest)
-            write_json_safely(paths["chunk_dir"] / "_mineru_evidence.json", manifest)
-            rows.append({
-                "chunk_id": clean_id,
-                "source_path": rel_to_project(project, source),
-                "dest_path": rel_to_project(project, paths["evidence_manifest"]),
+                "source_path": str(source),
+                "dest_path": str(paths["evidence_manifest"]),
                 "item_kind": "manifest",
-                "action": "write",
+                "operation": "write_evidence_manifest",
+                "evidence_role": "manifest",
+                "source_kind": source_kind,
                 "status": "written",
-                "size_bytes": "",
-                "notes": source_kind,
+                "size_bytes": file_size_safely(paths["evidence_manifest"]),
+                "file_count": 1,
+                "notes_code": f"{source_kind};roles={len(manifest.get('evidence_roles', {}))}",
             })
-    return rows
+    return records
 
+
+def write_section3_migration_reports(project: Path, records: list[dict], source_command: str, verbose_file_log: bool = False) -> dict[str, Path]:
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    path_rows, op_rows, chunk_rows = section3_grouped_operation_reports(project, records)
+    exceptions: list[dict] = []
+    out_paths = {
+        "path_groups": reports_dir / "section3_path_groups.csv",
+        "operation_groups": reports_dir / "section3_operation_groups.csv",
+        "chunk_group_summary": reports_dir / "section3_chunk_group_summary.csv",
+        "migration_plan": reports_dir / "section3_migration_plan.csv",
+        "legacy_migration_alias": reports_dir / "evidence_layout_migration_plan.csv",
+        "exceptions": reports_dir / "section3_exceptions.csv",
+    }
+    write_csv(out_paths["path_groups"], path_rows, SECTION3_PATH_GROUP_FIELDS)
+    write_csv(out_paths["operation_groups"], op_rows, SECTION3_OPERATION_GROUP_FIELDS)
+    write_csv(out_paths["chunk_group_summary"], chunk_rows, SECTION3_CHUNK_GROUP_FIELDS)
+    write_csv(out_paths["migration_plan"], op_rows, SECTION3_OPERATION_GROUP_FIELDS)
+    write_csv(out_paths["legacy_migration_alias"], op_rows, SECTION3_OPERATION_GROUP_FIELDS)
+    write_csv(out_paths["exceptions"], exceptions, SECTION3_EXCEPTION_FIELDS)
+    written = list(out_paths.values())
+    if verbose_file_log:
+        debug_path = section3_write_verbose_file_log(project, records, "section3_file_operations.jsonl.gz")
+        written.append(debug_path)
+    section3_write_report_registry(project, written, source_command)
+    return out_paths
+
+
+def build_evidence_layout_migration_plan(project: Path, apply: bool = False, create_source_zip: bool = True) -> list[dict]:
+    records = build_evidence_layout_operation_records(project, apply=apply, create_source_zip=create_source_zip)
+    _path_rows, op_rows, _chunk_rows = section3_grouped_operation_reports(project, records)
+    return op_rows
 
 def command_adopt_evidence_layout(args) -> None:
     project = project_path_from_args(args)
-    reports_dir = role_path(project, "reports_dir", "07_reports")
     apply = bool(getattr(args, "apply", False))
     create_source_zip = not bool(getattr(args, "no_create_source_zip", False))
-    rows = build_evidence_layout_migration_plan(project, apply=apply, create_source_zip=create_source_zip)
-    out = reports_dir / "evidence_layout_migration_plan.csv"
-    write_csv(out, rows, EVIDENCE_LAYOUT_MIGRATION_FIELDS)
+    verbose_file_log = bool(getattr(args, "verbose_file_log", False))
+    records = build_evidence_layout_operation_records(project, apply=apply, create_source_zip=create_source_zip)
+    out_paths = write_section3_migration_reports(
+        project,
+        records,
+        source_command="adopt-evidence-layout",
+        verbose_file_log=verbose_file_log,
+    )
+    _path_rows, op_rows, chunk_rows = section3_grouped_operation_reports(project, records)
     mode = "APPLY" if apply else "DRY RUN"
-    print(f"{mode}: wrote evidence layout migration plan with {len(rows)} row(s): {out}")
+    file_op_count = len(records)
+    print(
+        f"{mode}: wrote grouped Section 3 migration reports: "
+        f"{len(op_rows)} operation group(s), {len(chunk_rows)} chunk group row(s), "
+        f"{file_op_count} internal file operation(s) suppressed by default."
+    )
+    print(f"Main grouped plan: {out_paths['migration_plan']}")
+    print(f"Path groups: {out_paths['path_groups']}")
+    if verbose_file_log:
+        print(f"Verbose file log: {role_path(project, 'reports_dir', '07_reports') / 'debug' / 'section3_file_operations.jsonl.gz'}")
 
 
 def command_cleanup_evidence_duplicates(args) -> None:
@@ -2823,8 +3364,10 @@ def command_cleanup_evidence_duplicates(args) -> None:
     include_extracted = bool(getattr(args, "include_extracted", False))
     include_old_original_return = bool(getattr(args, "include_old_original_return", False))
     include_client_return_source = bool(getattr(args, "include_client_return_source", False))
+    verbose_file_log = bool(getattr(args, "verbose_file_log", False))
     audit_rows = evidence_storage_audit_rows(project)
-    out_rows: list[dict] = []
+    internal_rows: list[dict] = []
+    verbose_records: list[dict] = []
     for row in audit_rows:
         category = row.get("category", "")
         safe = row.get("safe_to_delete") == "yes"
@@ -2849,21 +3392,43 @@ def command_cleanup_evidence_duplicates(args) -> None:
                 status = "error"
                 action = "delete_failed"
                 row["reason"] = str(row.get("reason", "")) + f"; delete_failed={repr(e)}"
-        out_rows.append({
+        internal = {
             "path": row.get("path", ""),
             "rel_path": row.get("rel_path", ""),
             "item_kind": row.get("item_kind", ""),
             "category": category,
             "size_bytes": row.get("size_bytes", ""),
+            "file_count": row.get("file_count", 1),
             "safe_to_delete": row.get("safe_to_delete", ""),
             "action": action,
             "status": status,
             "reason": row.get("reason", ""),
+            "reason_code": row.get("reason_code") or row.get("reason", ""),
+        }
+        internal_rows.append(internal)
+        verbose_records.append({
+            "schema_version": "section3.file_operation.v1",
+            "operation": action,
+            "path": row.get("rel_path", ""),
+            "category": category,
+            "size_bytes": row.get("size_bytes", ""),
+            "status": status,
+            "reason_code": row.get("reason_code") or row.get("reason", ""),
         })
-    out = reports_dir / "evidence_duplicate_cleanup_report.csv"
-    write_csv(out, out_rows, EVIDENCE_DUPLICATE_CLEANUP_FIELDS)
+    cleanup_rows = section3_grouped_storage_rows(project, internal_rows, cleanup=True)
+    out = reports_dir / "section3_cleanup_plan.csv"
+    write_csv(out, cleanup_rows, SECTION3_CLEANUP_PLAN_FIELDS)
+    legacy_out = reports_dir / "evidence_duplicate_cleanup_report.csv"
+    write_csv(legacy_out, cleanup_rows, SECTION3_CLEANUP_PLAN_FIELDS)
+    written = [out, legacy_out]
+    if verbose_file_log:
+        written.append(section3_write_verbose_file_log(project, verbose_records, "section3_cleanup_file_operations.jsonl.gz"))
+    section3_write_report_registry(project, written, "cleanup-evidence-duplicates")
     mode = "APPLY" if apply else "DRY RUN"
-    print(f"{mode}: wrote evidence duplicate cleanup report with {len(out_rows)} row(s): {out}")
+    print(
+        f"{mode}: wrote grouped cleanup plan with {len(cleanup_rows)} group row(s); "
+        f"{len(internal_rows)} internal target(s) suppressed by default: {out}"
+    )
 
 # -----------------------------------------------------------------------------
 # Derived report freshness / legacy report archiving
@@ -11463,12 +12028,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("audit-evidence-storage", help="Audit old evidence duplicates, JSON backups, and extracted source trees.")
     p.add_argument("--project", default=".")
+    p.add_argument("--verbose-file-log", action="store_true", help="Write compressed per-item debug log. Default reports are grouped.")
     p.set_defaults(func=command_audit_evidence_storage)
 
     p = sub.add_parser("adopt-evidence-layout", help="Plan/apply adoption of old evidence folders into the active evidence layout.")
     p.add_argument("--project", default=".")
-    p.add_argument("--apply", action="store_true", help="Copy evidence files, write manifests, and create source checkpoint ZIPs when needed. Default writes a dry-run plan.")
+    p.add_argument("--apply", action="store_true", help="Copy evidence files, write manifests, and create source checkpoint ZIPs when needed. Default writes a grouped dry-run plan.")
     p.add_argument("--no-create-source-zip", action="store_true", help="Do not synthesize evidence/original_return.zip from folder-style client/original_return sources.")
+    p.add_argument("--verbose-file-log", action="store_true", help="Write compressed per-file operation log. Default suppresses per-file movement rows.")
     p.set_defaults(func=command_adopt_evidence_layout)
 
     p = sub.add_parser("cleanup-evidence-duplicates", help="Dry-run/apply cleanup of safe duplicate evidence backups.")
@@ -11477,6 +12044,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-extracted", action="store_true", help="Also target API extracted source dirs when original_return.zip is available.")
     p.add_argument("--include-old-original-return", action="store_true", help="Also target old 04_normalized_mineru/<chunk>/original_return dirs after active evidence adoption/checkpointing.")
     p.add_argument("--include-client-return-source", action="store_true", help="Also target 03_return_inbox/client full-return source folders after active evidence adoption/checkpointing.")
+    p.add_argument("--verbose-file-log", action="store_true", help="Write compressed per-target debug log. Default reports are grouped.")
     p.set_defaults(func=command_cleanup_evidence_duplicates)
 
     p = sub.add_parser("audit-derived-reports", help="Audit stale legacy derived CSV reports whose paths no longer match the active evidence layout.")
