@@ -99,6 +99,115 @@ class EvidenceMigrationCleanupTests(unittest.TestCase):
         rows = bp.read_csv(project / "07_reports" / "evidence_layout_migration_plan.csv")
         self.assertTrue(any(r["item_kind"] == "manifest" and r["status"] == "written" for r in rows))
 
+    def test_adopt_extensionless_json_and_checkpoint_allows_old_original_cleanup(self) -> None:
+        project = make_project()
+        chunk_id = "003__pages_p0401-p0426__pristine"
+        chunk = project / "04_normalized_mineru" / chunk_id
+        old = chunk / "original_return"
+        images = old / "images"
+        images.mkdir(parents=True, exist_ok=True)
+        (chunk / "images").mkdir(parents=True, exist_ok=True)
+        bp.write_text_safely(chunk / f"{chunk_id}.md", "# Chunk\n\n![](images/a.png)\n")
+        write_min_png(chunk / "images" / "a.png", width=40, height=20)
+        bp.write_text_safely(old / "full.md", "# Chunk\n\n![](images/a.png)\n")
+        bp.write_text_safely(old / "lost_co_123456", '[{"type":"image","img_path":"images/a.png","page_idx":0}]')
+        write_min_png(images / "a.png", width=40, height=20)
+
+        bp.command_adopt_evidence_layout(argparse.Namespace(
+            project=str(project),
+            apply=True,
+            no_create_source_zip=False,
+        ))
+
+        paths = bp.active_chunk_paths(project, chunk_id)
+        json_names = {p.name for p in paths["evidence_json_dir"].glob("*.json")}
+        self.assertTrue(any(name.endswith("_content_list.json") for name in json_names))
+        self.assertTrue((paths["evidence_images_dir"] / "a.png").exists())
+        self.assertTrue(paths["original_zip"].exists())
+
+        bp.command_index_mineru_evidence(argparse.Namespace(
+            project=str(project),
+            in_dir="03_return_inbox/api",
+            reports_dir="07_reports",
+            include_client=False,
+            exclude_normalized=False,
+        ))
+        index_rows = bp.read_csv(project / "07_reports" / "mineru_evidence_index.csv")
+        self.assertEqual(index_rows[0]["status"], "ok")
+        self.assertIn("content_list", index_rows[0]["content_list_json"])
+
+        bp.command_cleanup_evidence_duplicates(argparse.Namespace(
+            project=str(project),
+            apply=True,
+            include_extracted=False,
+            include_old_original_return=True,
+            include_client_return_source=False,
+        ))
+        self.assertFalse(old.exists())
+        self.assertTrue(paths["original_zip"].exists())
+
+    def test_client_source_folder_can_be_checkpointed_and_cleaned_after_adoption(self) -> None:
+        project = make_project()
+        chunk_id = "c003_p0401_p0426_493e2948"
+        client = project / "03_return_inbox" / "client" / "003__pages_p0401-p0426__pristine.pdf-task"
+        images = client / "images"
+        images.mkdir(parents=True, exist_ok=True)
+        bp.write_text_safely(client / "full.md", "# Chunk\n\n![](images/a.png)\n")
+        bp.write_text_safely(client / "content_blob", '[{"type":"image","img_path":"images/a.png","page_idx":0}]')
+        write_min_png(images / "a.png", width=40, height=20)
+        chunk = project / "04_normalized_mineru" / chunk_id
+        (chunk / "images").mkdir(parents=True, exist_ok=True)
+        bp.write_text_safely(chunk / f"{chunk_id}.md", "# Chunk\n")
+        bp.write_csv(project / "07_reports" / "client_normalize_report.csv", [{
+            "source_folder": "03_return_inbox/client/003__pages_p0401-p0426__pristine.pdf-task",
+            "clean_name": chunk_id,
+        }], ["source_folder", "clean_name"])
+
+        bp.command_adopt_evidence_layout(argparse.Namespace(
+            project=str(project),
+            apply=True,
+            no_create_source_zip=False,
+        ))
+        paths = bp.active_chunk_paths(project, chunk_id)
+        self.assertTrue(paths["original_zip"].exists())
+        self.assertTrue((paths["evidence_images_dir"] / "a.png").exists())
+
+        bp.command_audit_evidence_storage(argparse.Namespace(project=str(project)))
+        audit_rows = bp.read_csv(project / "07_reports" / "evidence_storage_audit.csv")
+        client_rows = [r for r in audit_rows if r["category"] == "client_full_return_source_dir"]
+        self.assertEqual(client_rows[0]["safe_to_delete"], "yes")
+
+        bp.command_cleanup_evidence_duplicates(argparse.Namespace(
+            project=str(project),
+            apply=True,
+            include_extracted=False,
+            include_old_original_return=False,
+            include_client_return_source=True,
+        ))
+        self.assertFalse(client.exists())
+        self.assertTrue(paths["original_zip"].exists())
+
+    def test_audit_and_archive_stale_derived_reports(self) -> None:
+        project = make_project()
+        stale_report = project / "07_reports" / "client_unused_images.csv"
+        bp.write_csv(stale_report, [{
+            "clean_name": "c001",
+            "source_folder": "03_return_inbox/client/missing-return",
+            "unused_image": "03_return_inbox/client/missing-return/images/a.png",
+        }], ["clean_name", "source_folder", "unused_image"])
+
+        bp.command_audit_derived_reports(argparse.Namespace(project=str(project)))
+        audit_rows = bp.read_csv(project / "07_reports" / "report_freshness_audit.csv")
+        unused = [r for r in audit_rows if r["report_name"] == "client_unused_images.csv"][0]
+        self.assertEqual(unused["stale"], "yes")
+
+        bp.command_archive_stale_reports(argparse.Namespace(project=str(project), apply=True))
+        archive_rows = bp.read_csv(project / "07_reports" / "report_freshness_audit.csv")
+        archived = [r for r in archive_rows if r["report_name"] == "client_unused_images.csv"][0]
+        self.assertEqual(archived["status"], "archived")
+        self.assertFalse(stale_report.exists())
+        self.assertTrue(Path(archived["archive_path"]).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -334,6 +334,20 @@ EVIDENCE_DUPLICATE_CLEANUP_FIELDS = [
     "reason",
 ]
 
+REPORT_FRESHNESS_AUDIT_FIELDS = [
+    "report_path",
+    "report_name",
+    "row_count",
+    "path_reference_count",
+    "missing_path_reference_count",
+    "legacy_source_reference_count",
+    "stale",
+    "reason",
+    "recommended_action",
+    "archive_path",
+    "status",
+]
+
 MINERU_EVIDENCE_INDEX_FIELDS = [
     "data_id",
     "return_dir",
@@ -2358,6 +2372,154 @@ def is_json_backup_file(path: Path) -> bool:
     return evidence_backup_original_candidate(path) is not None
 
 
+def is_probable_json_file(path: Path) -> bool:
+    """Return True for .json files and MinerU JSON evidence whose extension was lost."""
+    if not path.is_file() or is_json_backup_file(path):
+        return False
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        return True
+    if suffix in IMAGE_EXTS or suffix in {".pdf", ".md", ".html", ".htm", ".csv", ".zip"}:
+        return False
+    try:
+        with path.open("rb") as f:
+            prefix = f.read(4096)
+    except Exception:
+        return False
+    if b"\x00" in prefix:
+        return False
+    stripped = prefix.lstrip()
+    if not stripped.startswith((b"{", b"[")):
+        return False
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            json.load(f)
+        return True
+    except Exception:
+        return False
+
+
+def evidence_file_kind(path: Path) -> str:
+    if is_probable_json_file(path):
+        return "json"
+    suffix = path.suffix.lower()
+    if suffix in {".html", ".htm"}:
+        return "html"
+    if suffix == ".pdf":
+        return "pdf"
+    return ""
+
+
+def mineru_json_role_from_file(path: Path) -> str:
+    name = path.name.lower()
+    if "content_list_v2" in name:
+        return "content_list_v2"
+    if "content_list" in name:
+        return "content_list"
+    if "middle" in name:
+        return "middle"
+    if "model" in name:
+        return "model"
+    if "layout" in name:
+        return "layout"
+    if "block" in name:
+        return "block_list"
+    try:
+        data = read_json_safely(path, default=None)
+    except Exception:
+        data = None
+    if isinstance(data, list):
+        if data and all(isinstance(x, dict) for x in data):
+            keys = set().union(*(x.keys() for x in data[:20] if isinstance(x, dict)))
+            if {"type", "text"} & keys or {"type", "img_path"} & keys:
+                return "content_list"
+        if data and all(isinstance(x, list) for x in data[:20]):
+            return "content_list_v2"
+    if isinstance(data, dict):
+        keys = {str(k).lower() for k in data.keys()}
+        if "pdf_info" in keys or "preproc_blocks" in keys:
+            return "layout"
+        if "pdfdata" in keys:
+            return "block_list"
+    return "json"
+
+
+def evidence_dest_name_for_copy(source_file: Path, kind: str) -> str:
+    if kind == "json":
+        default_ext = ".json"
+        base_name = source_file.name
+        if not source_file.suffix:
+            role = mineru_json_role_from_file(source_file)
+            if role in {"content_list", "content_list_v2", "middle", "model", "layout", "block_list"} and role not in source_file.name.lower():
+                base_name = f"{source_file.name}_{role}.json"
+        return safe_filename_for_copy(base_name, max_stem_len=96, default_ext=default_ext)
+    suffix = source_file.suffix.lower()
+    return safe_filename_for_copy(source_file.name, max_stem_len=96, default_ext=suffix)
+
+
+def create_source_checkpoint_zip(source: Path, dest: Path, apply: bool) -> tuple[int, str]:
+    files = [p for p in sorted(source.rglob("*"), key=lambda p: natural_key(str(p.relative_to(source)))) if p.is_file()]
+    if apply:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".tmp")
+        if tmp.exists():
+            tmp.unlink()
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            for item in files:
+                if item.resolve() == dest.resolve() or item.resolve() == tmp.resolve():
+                    continue
+                z.write(item, item.relative_to(source).as_posix())
+        tmp.replace(dest)
+    return len(files), "create_source_checkpoint_zip"
+
+
+def json_referenced_images_for_evidence_source(source: Path, json_files: list[Path]) -> list[Path]:
+    image_files = all_image_files(source)
+    found: dict[str, Path] = {}
+    for json_file in json_files:
+        if not is_probable_json_file(json_file):
+            continue
+        data = read_json_safely(json_file, default=None)
+        for ref in sorted(json_image_refs_from_value(data), key=natural_key):
+            image = locate_local_asset(ref, source, image_files)
+            if image is not None:
+                found[path_identity_key(image)] = image
+    return sorted(found.values(), key=lambda p: natural_key(str(p)))
+
+
+def copy_evidence_image_to_active(project: Path, chunk_id: str, source_image: Path, apply: bool) -> tuple[Path, str]:
+    paths = active_chunk_paths(project, chunk_id)
+    dest = paths["evidence_images_dir"] / safe_filename_for_copy(source_image.name, max_stem_len=96, default_ext=source_image.suffix.lower())
+    if apply:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        copy_file_safely(source_image, dest, overwrite=True)
+    return dest, "copy_json_referenced_image"
+
+
+def active_markdown_for_folder(project: Path, folder: Path) -> Path | None:
+    full_md = folder / "full.md"
+    if full_md.exists():
+        return full_md
+    found = find_full_md_under(folder)
+    if found is not None:
+        return found
+    normalized_dir = role_path(project, "normalized_dir", "04_normalized_mineru")
+    try:
+        rel = folder.resolve().relative_to(normalized_dir.resolve())
+    except Exception:
+        rel = None
+    if rel and rel.parts:
+        chunk_id = rel.parts[0]
+        active_md = active_chunk_paths(project, chunk_id)["markdown"]
+        if active_md.exists():
+            return active_md
+        root_md = folder / f"{chunk_id}.md"
+        if root_md.exists():
+            return root_md
+    mds = [p for p in folder.glob("*.md") if p.is_file()]
+    return sorted(mds, key=lambda p: natural_key(p.name))[0] if mds else None
+
+
 def nearest_original_return_zip(path: Path, project: Path) -> Path | None:
     current = path if path.is_dir() else path.parent
     project_resolved = project.resolve()
@@ -2443,9 +2605,27 @@ def evidence_storage_audit_rows(project: Path) -> list[dict]:
                 add(extracted, "dir", "api_extracted_source_dir", zip_exists, "API extracted source tree with full.md", "cleanup_after_promote" if zip_exists else "keep_until_zip_checkpoint_exists")
 
     if client_dir.exists():
+        report_map = client_report_source_chunk_map(project)
         for folder in find_return_folders(client_dir):
-            manifest = active_evidence_manifest_near(folder, project)
-            add(folder, "dir", "client_full_return_source_dir", False, "client source folder has no guaranteed original ZIP checkpoint", "normalize_or_adopt_then_keep_or_manual_cleanup", status="info")
+            chunk_id = report_map.get(folder.name) or mineru_data_id_from_upload_row({"chunk_id": sanitize_name(folder.name)})
+            paths = active_chunk_paths(project, chunk_id)
+            manifest_exists = paths["evidence_manifest"].exists()
+            zip_exists = paths["original_zip"].exists()
+            safe = manifest_exists and zip_exists
+            reason = (
+                f"mapped_chunk={chunk_id}; active_evidence_manifest=yes; original_return_zip=yes"
+                if safe else
+                f"mapped_chunk={chunk_id}; active_evidence_manifest={'yes' if manifest_exists else 'no'}; original_return_zip={'yes' if zip_exists else 'no'}"
+            )
+            add(
+                folder,
+                "dir",
+                "client_full_return_source_dir",
+                safe,
+                reason,
+                "cleanup_after_adopt" if safe else "normalize_or_adopt_then_keep_or_manual_cleanup",
+                status="candidate" if safe else "info",
+            )
 
     rows.sort(key=lambda r: (r.get("category", ""), natural_key(r.get("rel_path", ""))))
     return rows
@@ -2461,34 +2641,67 @@ def command_audit_evidence_storage(args) -> None:
 
 
 def evidence_source_files_for_migration(source: Path) -> list[Path]:
-    exts = {".json", ".pdf", ".html", ".htm"}
-    return sorted([p for p in source.rglob("*") if p.is_file() and p.suffix.lower() in exts and not is_json_backup_file(p)], key=lambda p: natural_key(str(p)))
+    files: list[Path] = []
+    for path in source.rglob("*"):
+        if not path.is_file() or is_json_backup_file(path):
+            continue
+        if evidence_file_kind(path):
+            files.append(path)
+    return sorted(files, key=lambda p: natural_key(str(p)))
 
 
 def copy_evidence_file_to_active(project: Path, chunk_id: str, source_file: Path, apply: bool) -> tuple[Path, str]:
     paths = active_chunk_paths(project, chunk_id)
-    suffix = source_file.suffix.lower()
-    if suffix == ".json":
-        dest = paths["evidence_json_dir"] / safe_filename_for_copy(source_file.name, max_stem_len=96, default_ext=".json")
-    elif suffix in {".html", ".htm"}:
-        dest = paths["evidence_json_dir"] / safe_filename_for_copy(source_file.name, max_stem_len=96, default_ext=suffix)
+    kind = evidence_file_kind(source_file)
+    if kind in {"json", "html"}:
+        dest = paths["evidence_json_dir"] / evidence_dest_name_for_copy(source_file, kind)
+    elif kind == "pdf":
+        dest = paths["evidence_dir"] / evidence_dest_name_for_copy(source_file, kind)
     else:
-        dest = paths["evidence_dir"] / safe_filename_for_copy(source_file.name, max_stem_len=96, default_ext=suffix)
+        dest = paths["evidence_dir"] / evidence_dest_name_for_copy(source_file, kind)
     if apply:
         dest.parent.mkdir(parents=True, exist_ok=True)
         copy_file_safely(source_file, dest, overwrite=True)
-    return dest, "copy"
+    action = "copy_json_like" if kind == "json" and source_file.suffix.lower() != ".json" else "copy"
+    return dest, action
+
+
+def path_tail_for_report(value: str) -> str:
+    value = str(value or "").replace("\\", "/").rstrip("/")
+    return value.split("/")[-1] if value else ""
+
+
+def client_report_source_chunk_map(project: Path) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    report = role_path(project, "reports_dir", "07_reports") / "client_normalize_report.csv"
+    for row in read_csv(report):
+        tail = path_tail_for_report(str(row.get("source_folder", "")))
+        clean_name = str(row.get("clean_name", "")).strip()
+        if tail and clean_name:
+            mapping[tail] = clean_name
+    return mapping
 
 
 def migration_sources_for_project(project: Path) -> list[tuple[str, Path, str]]:
     normalized_dir = role_path(project, "normalized_dir", "04_normalized_mineru")
     api_dir = role_path(project, "api_return_dir", "03_return_inbox/api")
+    client_dir = role_path(project, "client_return_dir", "03_return_inbox/client")
     sources: list[tuple[str, Path, str]] = []
+    claimed_chunks: set[str] = set()
     if normalized_dir.exists():
         for chunk_dir in sorted([p for p in normalized_dir.iterdir() if p.is_dir()], key=lambda p: natural_key(p.name)):
             old_original = chunk_dir / "original_return"
             if old_original.exists() and old_original.is_dir():
                 sources.append((chunk_dir.name, old_original, "normalized_original_return"))
+                claimed_chunks.add(chunk_dir.name)
+    if client_dir.exists():
+        report_map = client_report_source_chunk_map(project)
+        for folder in find_return_folders(client_dir):
+            chunk_id = report_map.get(folder.name) or mineru_data_id_from_upload_row({"chunk_id": sanitize_name(folder.name)})
+            if chunk_id in claimed_chunks:
+                continue
+            sources.append((chunk_id, folder, "client_return_source"))
+            claimed_chunks.add(chunk_id)
     if api_dir.exists():
         for extracted in sorted([p for p in api_dir.rglob("extracted") if p.is_dir()], key=lambda p: natural_key(str(p))):
             if find_full_md_under(extracted) is None:
@@ -2498,7 +2711,7 @@ def migration_sources_for_project(project: Path) -> list[tuple[str, Path, str]]:
     return sources
 
 
-def build_evidence_layout_migration_plan(project: Path, apply: bool = False) -> list[dict]:
+def build_evidence_layout_migration_plan(project: Path, apply: bool = False, create_source_zip: bool = True) -> list[dict]:
     load_project_storage_layout(project, create=True)
     rows: list[dict] = []
     for chunk_id, source, source_kind in migration_sources_for_project(project):
@@ -2522,6 +2735,20 @@ def build_evidence_layout_migration_plan(project: Path, apply: bool = False) -> 
                 "size_bytes": file_size_safely(src),
                 "notes": source_kind,
             })
+        json_sources = [src for src in evidence_files if is_probable_json_file(src)]
+        for img in json_referenced_images_for_evidence_source(source, json_sources):
+            dest, action = copy_evidence_image_to_active(project, clean_id, img, apply=apply)
+            copied += 1 if apply else 0
+            rows.append({
+                "chunk_id": clean_id,
+                "source_path": rel_to_project(project, img),
+                "dest_path": rel_to_project(project, dest),
+                "item_kind": "image",
+                "action": action,
+                "status": "copied" if apply else "planned",
+                "size_bytes": file_size_safely(img),
+                "notes": source_kind,
+            })
         zip_path = nearest_original_return_zip(source, project)
         if zip_path is not None:
             dest = paths["original_zip"]
@@ -2537,6 +2764,19 @@ def build_evidence_layout_migration_plan(project: Path, apply: bool = False) -> 
                 "status": "copied" if apply else "planned",
                 "size_bytes": file_size_safely(zip_path),
                 "notes": source_kind,
+            })
+        elif create_source_zip:
+            dest = paths["original_zip"]
+            file_count, action = create_source_checkpoint_zip(source, dest, apply=apply)
+            rows.append({
+                "chunk_id": clean_id,
+                "source_path": rel_to_project(project, source),
+                "dest_path": rel_to_project(project, dest),
+                "item_kind": "zip",
+                "action": action,
+                "status": "created" if apply else "planned",
+                "size_bytes": file_size_safely(dest) if apply and dest.exists() else dir_size_summary(source)[1],
+                "notes": f"{source_kind}; synthetic_checkpoint_files={file_count}",
             })
         if apply:
             manifest = {
@@ -2568,7 +2808,8 @@ def command_adopt_evidence_layout(args) -> None:
     project = project_path_from_args(args)
     reports_dir = role_path(project, "reports_dir", "07_reports")
     apply = bool(getattr(args, "apply", False))
-    rows = build_evidence_layout_migration_plan(project, apply=apply)
+    create_source_zip = not bool(getattr(args, "no_create_source_zip", False))
+    rows = build_evidence_layout_migration_plan(project, apply=apply, create_source_zip=create_source_zip)
     out = reports_dir / "evidence_layout_migration_plan.csv"
     write_csv(out, rows, EVIDENCE_LAYOUT_MIGRATION_FIELDS)
     mode = "APPLY" if apply else "DRY RUN"
@@ -2580,13 +2821,20 @@ def command_cleanup_evidence_duplicates(args) -> None:
     reports_dir = role_path(project, "reports_dir", "07_reports")
     apply = bool(getattr(args, "apply", False))
     include_extracted = bool(getattr(args, "include_extracted", False))
+    include_old_original_return = bool(getattr(args, "include_old_original_return", False))
+    include_client_return_source = bool(getattr(args, "include_client_return_source", False))
     audit_rows = evidence_storage_audit_rows(project)
     out_rows: list[dict] = []
     for row in audit_rows:
         category = row.get("category", "")
         safe = row.get("safe_to_delete") == "yes"
         path = Path(row.get("path", ""))
-        should_target = category == "json_backup_duplicate" or (include_extracted and category == "api_extracted_source_dir")
+        should_target = (
+            category == "json_backup_duplicate"
+            or (include_extracted and category == "api_extracted_source_dir")
+            or (include_old_original_return and category == "old_original_return_dir")
+            or (include_client_return_source and category == "client_full_return_source_dir")
+        )
         if not should_target:
             continue
         action = "delete" if safe else "skip_unsafe"
@@ -2616,6 +2864,162 @@ def command_cleanup_evidence_duplicates(args) -> None:
     write_csv(out, out_rows, EVIDENCE_DUPLICATE_CLEANUP_FIELDS)
     mode = "APPLY" if apply else "DRY RUN"
     print(f"{mode}: wrote evidence duplicate cleanup report with {len(out_rows)} row(s): {out}")
+
+# -----------------------------------------------------------------------------
+# Derived report freshness / legacy report archiving
+# -----------------------------------------------------------------------------
+
+DERIVED_REPORT_CANDIDATES = [
+    "client_unused_images.csv",
+    "client_image_inplace_compact_report.csv",
+    "client_image_inplace_compact_summary.csv",
+    "client_image_source_scan.csv",
+    "client_missing_images.csv",
+    "client_normalize_report.csv",
+    "client_asset_map.csv",
+    "client_image_copy_errors.csv",
+    "client_original_return_copy_issues.csv",
+    "image_pool_report.csv",
+    "api_unused_images.csv",
+    "api_asset_map.csv",
+    "api_missing_images.csv",
+]
+
+REPORT_PATH_COLUMNS = {
+    "source_folder",
+    "output_folder",
+    "unused_image",
+    "source_image",
+    "dest_image",
+    "final_image",
+    "path",
+    "source_path",
+    "copied_path",
+    "pool_image",
+    "pool_relative_path",
+    "active_image",
+    "md_path",
+}
+
+
+def resolve_report_path_reference(project: Path, value: str) -> Path | None:
+    raw = str(value or "").strip()
+    if not raw or is_remote_url(raw):
+        return None
+    normalized = raw.replace("\\", "/")
+    if re.match(r"^[a-zA-Z]+:", normalized) and "/" not in normalized:
+        return None
+    project_name = project.name
+    marker = f"/{project_name}/"
+    if marker in normalized:
+        tail = normalized.split(marker, 1)[1]
+        return project / tail
+    if normalized.startswith(project_name + "/"):
+        return project / normalized[len(project_name) + 1:]
+    if re.match(r"^[A-Za-z]:/", normalized):
+        return Path(normalized)
+    if normalized.startswith("/"):
+        return Path(normalized)
+    if re.match(r"^(0[0-9]_|99_)", normalized):
+        return project / normalized
+    return None
+
+
+def derived_report_audit_rows(project: Path, archive_stamp: str | None = None) -> list[dict]:
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    archive_stamp = archive_stamp or time.strftime("%Y%m%d_%H%M%S")
+    rows: list[dict] = []
+    for name in DERIVED_REPORT_CANDIDATES:
+        report = reports_dir / name
+        if not report.exists():
+            continue
+        data = read_csv(report)
+        path_refs = 0
+        missing_refs = 0
+        legacy_refs = 0
+        for row in data:
+            for key, value in row.items():
+                if key not in REPORT_PATH_COLUMNS:
+                    continue
+                raw = str(value or "").strip()
+                if not raw:
+                    continue
+                resolved = resolve_report_path_reference(project, raw)
+                if resolved is None:
+                    continue
+                path_refs += 1
+                normalized = raw.replace("\\", "/")
+                if "/03_return_inbox/client/" in normalized or "/original_return/" in normalized or normalized.startswith("03_return_inbox/client/") or "original_return" in normalized:
+                    legacy_refs += 1
+                if not resolved.exists():
+                    missing_refs += 1
+        reasons: list[str] = []
+        if missing_refs:
+            reasons.append(f"{missing_refs}/{path_refs} path references no longer exist")
+        if legacy_refs:
+            reasons.append(f"{legacy_refs} reference(s) point at client inbox/original_return conventions")
+        stale = bool(missing_refs or legacy_refs)
+        archive_path = reports_dir / "_archived_derived_reports" / archive_stamp / name
+        rows.append({
+            "report_path": str(report),
+            "report_name": name,
+            "row_count": len(data),
+            "path_reference_count": path_refs,
+            "missing_path_reference_count": missing_refs,
+            "legacy_source_reference_count": legacy_refs,
+            "stale": "yes" if stale else "no",
+            "reason": "; ".join(reasons) if reasons else "current_or_no_path_references",
+            "recommended_action": "archive_after_regeneration_or_migration" if stale else "keep",
+            "archive_path": str(archive_path),
+            "status": "candidate" if stale else "ok",
+        })
+    return rows
+
+
+def command_audit_derived_reports(args) -> None:
+    project = project_path_from_args(args)
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    rows = derived_report_audit_rows(project)
+    out = reports_dir / "report_freshness_audit.csv"
+    write_csv(out, rows, REPORT_FRESHNESS_AUDIT_FIELDS)
+    stale = sum(1 for r in rows if r.get("stale") == "yes")
+    print(f"Wrote derived report freshness audit with {len(rows)} report(s), {stale} stale candidate(s): {out}")
+
+
+def command_archive_stale_reports(args) -> None:
+    project = project_path_from_args(args)
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    apply = bool(getattr(args, "apply", False))
+    archive_stamp = time.strftime("%Y%m%d_%H%M%S")
+    rows = derived_report_audit_rows(project, archive_stamp=archive_stamp)
+    out_rows: list[dict] = []
+    for row in rows:
+        row = dict(row)
+        if row.get("stale") != "yes":
+            row["status"] = "kept"
+            out_rows.append(row)
+            continue
+        src = Path(str(row.get("report_path", "")))
+        dst = Path(str(row.get("archive_path", "")))
+        if apply:
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if dst.exists():
+                    dst = dst.with_name(f"{dst.stem}_{short_hash(str(src), 6)}{dst.suffix}")
+                    row["archive_path"] = str(dst)
+                shutil.move(str(src), str(dst))
+                row["status"] = "archived"
+            except Exception as e:
+                row["status"] = "error"
+                row["reason"] = str(row.get("reason", "")) + f"; archive_failed={repr(e)}"
+        else:
+            row["status"] = "would_archive"
+        out_rows.append(row)
+    out = reports_dir / "report_freshness_audit.csv"
+    write_csv(out, out_rows, REPORT_FRESHNESS_AUDIT_FIELDS)
+    mode = "APPLY" if apply else "DRY RUN"
+    print(f"{mode}: wrote report freshness/archive plan: {out}")
+
 
 # -----------------------------------------------------------------------------
 # Normalize web returns
@@ -5501,11 +5905,8 @@ def flatten_content_list_blocks(data) -> list[dict]:
 
 def collect_mineru_evidence_for_folder(project: Path, folder: Path) -> tuple[dict, list[dict], list[dict], list[dict]]:
     data_id = api_return_data_id(project, folder)
-    full_md = folder / "full.md"
-    if not full_md.exists():
-        found = find_full_md_under(folder)
-        full_md = found if found else full_md
-    md_refs: set[str] = set(find_image_refs(read_text_safely(full_md))) if full_md.exists() else set()
+    full_md = active_markdown_for_folder(project, folder)
+    md_refs: set[str] = set(find_image_refs(read_text_safely(full_md))) if full_md and full_md.exists() else set()
     image_files = all_image_files(folder)
     md_ref_paths: set[str] = set()
     for ref in md_refs:
@@ -5513,11 +5914,12 @@ def collect_mineru_evidence_for_folder(project: Path, folder: Path) -> tuple[dic
         if found is not None:
             md_ref_paths.add(path_identity_key(found))
 
-    json_files = sorted(folder.rglob("*.json"), key=lambda p: natural_key(str(p)))
+    json_files = sorted([p for p in folder.rglob("*") if p.is_file() and is_probable_json_file(p)], key=lambda p: natural_key(str(p)))
     pdf_files = sorted(folder.rglob("*.pdf"), key=lambda p: natural_key(str(p)))
-    content_jsons = [p for p in json_files if "content_list" in p.name.lower()]
-    middle_jsons = [p for p in json_files if "middle" in p.name.lower() or "layout" in p.name.lower()]
-    model_jsons = [p for p in json_files if "model" in p.name.lower()]
+    json_roles = {p: mineru_json_role_from_file(p) for p in json_files}
+    content_jsons = [p for p in json_files if json_roles.get(p, "").startswith("content_list")]
+    middle_jsons = [p for p in json_files if json_roles.get(p, "") in {"middle", "layout"}]
+    model_jsons = [p for p in json_files if json_roles.get(p, "") == "model"]
     layout_pdfs = [p for p in pdf_files if "layout" in p.name.lower()]
     span_pdfs = [p for p in pdf_files if "span" in p.name.lower()]
 
@@ -5599,7 +6001,7 @@ def collect_mineru_evidence_for_folder(project: Path, folder: Path) -> tuple[dic
     index_row = {
         "data_id": data_id,
         "return_dir": rel_to_project(project, folder),
-        "full_md": rel_to_project(project, full_md) if full_md.exists() else "",
+        "full_md": rel_to_project(project, full_md) if full_md and full_md.exists() else "",
         "content_list_json": rel_to_project(project, content_jsons[0]) if content_jsons else "",
         "middle_json": rel_to_project(project, middle_jsons[0]) if middle_jsons else "",
         "model_json": rel_to_project(project, model_jsons[0]) if model_jsons else "",
@@ -5611,7 +6013,7 @@ def collect_mineru_evidence_for_folder(project: Path, folder: Path) -> tuple[dic
         "json_referenced_image_count": len(json_ref_paths),
         "unreferenced_image_count": sum(1 for r in image_rows if r.get("status") == "unreferenced_by_md_or_json"),
         "total_bytes": total_bytes,
-        "status": "ok" if full_md.exists() else "missing_full_md",
+        "status": "ok" if full_md and full_md.exists() else "missing_full_md",
         "notes": "",
     }
     return index_row, image_rows, block_rows, issues
@@ -11065,14 +11467,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("adopt-evidence-layout", help="Plan/apply adoption of old evidence folders into the active evidence layout.")
     p.add_argument("--project", default=".")
-    p.add_argument("--apply", action="store_true", help="Copy evidence files and write manifests. Default writes a dry-run plan.")
+    p.add_argument("--apply", action="store_true", help="Copy evidence files, write manifests, and create source checkpoint ZIPs when needed. Default writes a dry-run plan.")
+    p.add_argument("--no-create-source-zip", action="store_true", help="Do not synthesize evidence/original_return.zip from folder-style client/original_return sources.")
     p.set_defaults(func=command_adopt_evidence_layout)
 
     p = sub.add_parser("cleanup-evidence-duplicates", help="Dry-run/apply cleanup of safe duplicate evidence backups.")
     p.add_argument("--project", default=".")
     p.add_argument("--apply", action="store_true", help="Actually delete safe duplicate files/dirs. Default is dry-run.")
     p.add_argument("--include-extracted", action="store_true", help="Also target API extracted source dirs when original_return.zip is available.")
+    p.add_argument("--include-old-original-return", action="store_true", help="Also target old 04_normalized_mineru/<chunk>/original_return dirs after active evidence adoption/checkpointing.")
+    p.add_argument("--include-client-return-source", action="store_true", help="Also target 03_return_inbox/client full-return source folders after active evidence adoption/checkpointing.")
     p.set_defaults(func=command_cleanup_evidence_duplicates)
+
+    p = sub.add_parser("audit-derived-reports", help="Audit stale legacy derived CSV reports whose paths no longer match the active evidence layout.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_audit_derived_reports)
+
+    p = sub.add_parser("archive-stale-reports", help="Dry-run/apply archiving of stale legacy derived reports after migration/regeneration.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--apply", action="store_true", help="Move stale derived reports into 07_reports/_archived_derived_reports/<timestamp>.")
+    p.set_defaults(func=command_archive_stale_reports)
 
     p = sub.add_parser("mineru-api-submit", help="Submit upload queue PDFs through the MinerU standard API signed-upload flow.")
     p.add_argument("--project", default=".")

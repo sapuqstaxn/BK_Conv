@@ -1,9 +1,9 @@
 {
-  "version": "3.4.8.1",
-  "name": "existing_project_evidence_migration_cleanup_patch",
-  "base_version": "3.4.8",
+  "version": "3.4.8.2",
+  "name": "legacy_client_evidence_repair_patch",
+  "base_version": "3.4.8.1",
   "created_at": "2026-07-05",
-  "notes": "Adds audit/adopt/cleanup tools for existing projects using older evidence layouts, prevents JSON .bak duplication during client image compaction, and adds Streamlit controls/reports for evidence storage migration.",
+  "notes": "Repairs existing-project/client evidence migration: detects extensionless MinerU JSON, copies JSON-referenced evidence images, synthesizes checkpoint ZIPs for folder-style returns, adds safe cleanup for old original_return/client source folders, and audits/archives stale derived CSV reports.",
   "required_files": [
     "book_pipeline.py",
     "book_pipeline_milestone3_4_pipeline_app.py",

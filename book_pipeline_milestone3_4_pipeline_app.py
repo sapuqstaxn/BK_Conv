@@ -643,24 +643,63 @@ with tab_returns:
                 st.warning("Enter part of a data_id/upload name first.")
 
     st.markdown("**Existing project evidence migration / cleanup**")
-    st.caption("Safe-by-default tools for old projects: audit first, then adopt evidence layout, then clean duplicate JSON backups only if safe.")
+    st.caption("Safe-by-default tools for old projects: audit first, adopt evidence layout, then clean only after a checkpoint ZIP/manifest exists.")
+    checkpoint_source_zip = st.checkbox(
+        "Adopt: create checkpoint ZIP for folder-style returns",
+        value=True,
+        help="Recommended for old client/original_return folders. Creates evidence/original_return.zip before duplicate source folders are eligible for cleanup.",
+    )
     mig1, mig2, mig3, mig4 = st.columns(4)
     with mig1:
         if st.button("Audit evidence storage"):
             run_cmd(["audit-evidence-storage", "--project", str(PROJECT)])
     with mig2:
         if st.button("Plan evidence layout adoption"):
-            run_cmd(["adopt-evidence-layout", "--project", str(PROJECT)])
+            cmd = ["adopt-evidence-layout", "--project", str(PROJECT)]
+            if not checkpoint_source_zip:
+                cmd.append("--no-create-source-zip")
+            run_cmd(cmd)
     with mig3:
         if st.button("Apply evidence layout adoption"):
-            run_cmd(["adopt-evidence-layout", "--project", str(PROJECT), "--apply"])
+            cmd = ["adopt-evidence-layout", "--project", str(PROJECT), "--apply"]
+            if not checkpoint_source_zip:
+                cmd.append("--no-create-source-zip")
+            run_cmd(cmd)
     with mig4:
         cleanup_include_extracted = st.checkbox("Cleanup: include API extracted dirs", value=False, help="Only targets extracted dirs when original_return.zip is available.")
+        cleanup_include_old_original = st.checkbox("Cleanup: include old original_return dirs", value=True, help="Targets 04_normalized_mineru/<chunk>/original_return after adoption/checkpointing.")
+        cleanup_include_client_source = st.checkbox("Cleanup: include client source folders", value=False, help="Targets 03_return_inbox/client folder-style returns only after active evidence + original_return.zip exist.")
         if st.button("Dry-run duplicate cleanup"):
             cmd = ["cleanup-evidence-duplicates", "--project", str(PROJECT)]
             if cleanup_include_extracted:
                 cmd.append("--include-extracted")
+            if cleanup_include_old_original:
+                cmd.append("--include-old-original-return")
+            if cleanup_include_client_source:
+                cmd.append("--include-client-return-source")
             run_cmd(cmd)
+        if st.button("Apply duplicate cleanup"):
+            cmd = ["cleanup-evidence-duplicates", "--project", str(PROJECT), "--apply"]
+            if cleanup_include_extracted:
+                cmd.append("--include-extracted")
+            if cleanup_include_old_original:
+                cmd.append("--include-old-original-return")
+            if cleanup_include_client_source:
+                cmd.append("--include-client-return-source")
+            run_cmd(cmd)
+
+    st.markdown("**Derived report freshness**")
+    st.caption("Old client/image CSVs are snapshots. After migration/removal, archive stale reports so they stop guiding image decisions.")
+    rf1, rf2, rf3 = st.columns(3)
+    with rf1:
+        if st.button("Audit derived reports"):
+            run_cmd(["audit-derived-reports", "--project", str(PROJECT)])
+    with rf2:
+        if st.button("Plan stale report archive"):
+            run_cmd(["archive-stale-reports", "--project", str(PROJECT)])
+    with rf3:
+        if st.button("Apply stale report archive"):
+            run_cmd(["archive-stale-reports", "--project", str(PROJECT), "--apply"])
 
     api_jobs_df = read_csv(PROJECT / "07_reports" / "mineru_api_jobs.csv")
     api_results_df = read_csv(PROJECT / "07_reports" / "mineru_api_results.csv")
@@ -671,7 +710,8 @@ with tab_returns:
     evidence_storage_audit_df = read_csv(PROJECT / "07_reports" / "evidence_storage_audit.csv")
     evidence_migration_df = read_csv(PROJECT / "07_reports" / "evidence_layout_migration_plan.csv")
     evidence_cleanup_df = read_csv(PROJECT / "07_reports" / "evidence_duplicate_cleanup_report.csv")
-    if not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty or not evidence_storage_audit_df.empty or not evidence_migration_df.empty or not evidence_cleanup_df.empty:
+    report_freshness_df = read_csv(PROJECT / "07_reports" / "report_freshness_audit.csv")
+    if not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty or not evidence_storage_audit_df.empty or not evidence_migration_df.empty or not evidence_cleanup_df.empty or not report_freshness_df.empty:
         with st.expander("MinerU API / evidence reports", expanded=False):
             if not api_token_status_df.empty:
                 st.markdown("**mineru_token_status.csv**")
@@ -700,6 +740,9 @@ with tab_returns:
             if not evidence_cleanup_df.empty:
                 st.markdown("**evidence_duplicate_cleanup_report.csv**")
                 st.dataframe(evidence_cleanup_df, width="stretch")
+            if not report_freshness_df.empty:
+                st.markdown("**report_freshness_audit.csv**")
+                st.dataframe(report_freshness_df, width="stretch")
 
     st.divider()
     st.markdown("**Manual fallback: client image compaction / normalization controls**")
