@@ -77,9 +77,9 @@ class UnifiedReturnObjectIngestionTests(unittest.TestCase):
 
         coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
         self.assertEqual(coverage["001__pages_p0001-p0010__pristine"]["return_shape"], "json_only")
-        self.assertEqual(coverage["001__pages_p0001-p0010__pristine"]["recommended_action"], "wait_for_web_pair")
+        self.assertEqual(coverage["001__pages_p0001-p0010__pristine"]["retry_reason_code"], "WEB_JSON_WITHOUT_MD")
         self.assertEqual(coverage["001__pages_p0001-p0010__pristine"]["best_source_adapter"], "web")
-        self.assertEqual(coverage["002__pages_p0011-p0020__pristine"]["current_return_status"], "missing")
+        self.assertEqual(coverage["002__pages_p0011-p0020__pristine"]["current_return_status"], "missing_return_and_upload_pdf")
 
         groups = read_csv(project / "07_reports" / "section3_return_groups.csv")
         self.assertTrue(any(r["source_adapter"] == "web" and r["artifact_mode"] == "json" for r in groups))
@@ -97,7 +97,7 @@ class UnifiedReturnObjectIngestionTests(unittest.TestCase):
         row = coverage["001__pages_p0001-p0010__pristine"]
         self.assertEqual(row["best_source_adapter"], "client")
         self.assertEqual(row["return_shape"], "full_evidence")
-        self.assertEqual(row["recommended_action"], "normalize_available_return")
+        self.assertEqual(row["current_return_status"], "return_available")
 
     def test_api_retry_failed_and_chunks_selects_only_requested_failed_chunk(self) -> None:
         project = self.make_project()
@@ -120,6 +120,29 @@ class UnifiedReturnObjectIngestionTests(unittest.TestCase):
         ))
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0][3], "001__pages_p0001-p0010__pristine")
+
+    def test_cross_folder_incoming_client_folder_is_detected_by_content(self) -> None:
+        project = self.make_project()
+        folder = project / "03_return_inbox" / "incoming" / "001__pages_p0001-p0010__pristine.pdf-a60d25f8-f2c3-4db8-932b-bd4708d03239"
+        (folder / "images").mkdir(parents=True, exist_ok=True)
+        (folder / "full.md").write_text("# full\n", encoding="utf-8")
+        (folder / "001_content_list.json").write_text("[]", encoding="utf-8")
+
+        bp.command_section3_return_status(argparse.Namespace(project=str(project)))
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        row = coverage["001__pages_p0001-p0010__pristine"]
+        self.assertEqual(row["return_shape"], "full_evidence")
+        self.assertEqual(row["best_source_adapter"], "client")
+        self.assertEqual(row["current_return_status"], "return_available")
+
+    def test_missing_return_without_section2_pdf_is_blocked_not_api_recommended(self) -> None:
+        project = self.make_project()
+        bp.command_section3_return_status(argparse.Namespace(project=str(project)))
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        row = coverage["001__pages_p0001-p0010__pristine"]
+        self.assertEqual(row["current_return_status"], "missing_return_and_upload_pdf")
+        self.assertEqual(row["upload_pdf_status"], "missing")
+        self.assertEqual(row["retry_status"], "blocked_missing_upload_pdf")
 
 
 if __name__ == "__main__":

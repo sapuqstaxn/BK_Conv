@@ -916,7 +916,9 @@ def section3_known_path_bases(project: Path) -> list[tuple[str, str, str]]:
         ("SRC_API", "03_return_inbox/api", "api return source"),
         ("SRC_WEB", "03_return_inbox/web", "web return source"),
         ("SRC_RAW", "03_return_inbox/raw", "raw/orphan return source"),
-        ("UPLOAD_QUEUE", "02_upload_queue", "upload queue"),
+        ("SRC_INCOMING", "03_return_inbox/incoming", "unified return drop zone"),
+        ("RETURN_INBOX", "03_return_inbox", "return inbox fallback"),
+        ("UPLOAD_QUEUE", "02_upload_queue", "Section 2 upload queue"),
         ("ACTIVE_NORMALIZED", "04_normalized_mineru", "active normalized package"),
         ("REPORTS", "07_reports", "reports"),
         ("IMPORT_BUFFER", "99_import_buffer", "import buffer"),
@@ -1246,16 +1248,23 @@ SECTION3_RETURN_OBJECT_SCHEMA_VERSION = "section3.return_object.v1"
 SECTION3_UPLOAD_COVERAGE_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "chunk_id", "upload_index", "page_start", "page_end", "quality",
-    "expected_pdf_suffix", "current_return_status", "best_source_adapter",
+    "expected_pdf_suffix", "upload_pdf_status", "upload_pdf_suffix", "upload_scope_status",
+    "current_return_status", "best_source_adapter",
     "return_shape", "markdown_status", "json_status", "debug_pdf_status",
     "image_status", "normalized_status", "evidence_status",
     "retry_status", "retry_reason_code", "recommended_action", "exception_count",
 ]
 
+SECTION3_UPLOAD_SCOPE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "upload_manifest_rows", "upload_pdf_available", "upload_pdf_missing",
+    "upload_pdf_unknown", "upload_scope_status",
+]
+
 SECTION3_REUPLOAD_QUEUE_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "chunk_id", "upload_index", "page_start", "page_end", "quality",
-    "preferred_route", "reason_code", "last_source_adapter", "last_status",
+    "upload_pdf_status", "preferred_route", "reason_code", "last_source_adapter", "last_status",
     "attempt_count", "recommended_command", "notes_code",
 ]
 
@@ -1633,13 +1642,208 @@ def section3_discover_raw_observations(project: Path) -> list[dict]:
     return observations
 
 
+def section3_adapter_from_path(project: Path, path: Path, *, artifact_mode: str = "", physical_kind: str = "") -> str:
+    """Infer the source adapter from broad location first, then content shape.
+
+    Folder labels are compatibility hints only. Cross-folder discovery still
+    classifies by content, so a client full folder dropped under incoming/ or web/
+    is not lost.
+    """
+    group_id, _base, _suffix = section3_path_group_for(project, path)
+    if group_id == "SRC_API":
+        return "api"
+    if group_id == "SRC_CLIENT":
+        return "client"
+    if group_id == "SRC_WEB":
+        return "web"
+    if group_id == "SRC_RAW":
+        return "unknown"
+    name = path.name
+    if ".pdf-" in name.lower():
+        return "client"
+    if artifact_mode in {"markdown", "json"}:
+        return "web"
+    if artifact_mode == "full_evidence":
+        return "api" if physical_kind == "zip" else "client"
+    return "unknown"
+
+
+def section3_zip_member_mode(member_name: str) -> str:
+    name = str(member_name or "").replace("\\", "/")
+    suffix = Path(name).suffix.lower()
+    if suffix == ".md":
+        return "markdown"
+    if suffix == ".json":
+        return "json"
+    if suffix == ".pdf":
+        return "pdf_debug"
+    if suffix in IMAGE_EXTS:
+        return "images"
+    if suffix in {".html", ".htm"}:
+        return "html"
+    return "unknown"
+
+
+def section3_should_skip_inbox_path(path: Path) -> bool:
+    parts = {p.lower() for p in path.parts}
+    name = path.name.lower()
+    if "__pycache__" in parts:
+        return True
+    if name in {"_zip_extract_report.csv", "_mineru_api_meta.json"}:
+        return True
+    # original_return.zip is a checkpoint, not a fresh return observation.
+    if name == "original_return.zip":
+        return True
+    return False
+
+
+def section3_discover_api_result_observations(project: Path) -> list[dict]:
+    observations: list[dict] = []
+    for row in read_csv(mineru_api_results_path(project)):
+        data_id = str(row.get("data_id") or Path(str(row.get("file_name", ""))).stem).strip()
+        state = str(row.get("state") or "").strip()
+        full_zip_url = str(row.get("full_zip_url") or "").strip()
+        status, _shape, notes = section3_observation_status_from_api_state(state, full_zip_url)
+        pseudo = project / "03_return_inbox" / "api" / str(row.get("api_batch_id") or "api_batch") / (data_id or "unknown")
+        observations.append(section3_make_observation(
+            project,
+            source_adapter="api",
+            physical_kind="api_result",
+            artifact_mode="zip" if full_zip_url else "unknown",
+            path=pseudo,
+            candidate_names=[data_id, str(row.get("file_name", "")), str(row.get("api_batch_id", ""))],
+            status=status,
+            notes_code=notes,
+            file_count=1 if full_zip_url else 0,
+            total_bytes=0,
+            api_state=state,
+            api_batch_id=str(row.get("api_batch_id") or ""),
+        ))
+    return observations
+
+
+def section3_discover_inbox_observations(project: Path) -> list[dict]:
+    """Cross-folder Section 3 discovery under 03_return_inbox.
+
+    The physical folder (web/client/api/incoming/raw) is only a broad path group.
+    Content shape creates observations. Web ZIPs are transport wrappers; each
+    inner Markdown/JSON member is observed individually.
+    """
+    root = project / "03_return_inbox"
+    if not root.exists():
+        return []
+    observations: list[dict] = []
+
+    full_roots: set[Path] = set()
+    for full_md in sorted(root.rglob("full.md"), key=lambda p: natural_key(str(p))):
+        if section3_should_skip_inbox_path(full_md):
+            continue
+        folder = full_md.parent.resolve()
+        if folder in full_roots:
+            continue
+        full_roots.add(folder)
+        mode = section3_folder_artifact_mode(folder)
+        artifact_mode = "full_evidence" if mode in {"full_evidence", "markdown", "mixed"} else mode
+        adapter = section3_adapter_from_path(project, folder, artifact_mode="full_evidence", physical_kind="folder")
+        candidates = section3_candidate_names_for_path(folder, [
+            section3_client_folder_upload_stem(folder.name),
+            api_return_data_id(project, folder),
+        ])
+        observations.append(section3_make_observation(
+            project,
+            source_adapter=adapter,
+            physical_kind="folder",
+            artifact_mode="full_evidence",
+            path=folder,
+            candidate_names=candidates,
+            status="available",
+            notes_code="FULL_EVIDENCE_FOLDER_CONTENT_DETECTED",
+        ))
+
+    for path in sorted(root.rglob("*"), key=lambda p: natural_key(str(p))):
+        if not path.is_file():
+            continue
+        if section3_should_skip_inbox_path(path):
+            continue
+        try:
+            resolved = path.resolve()
+        except Exception:
+            resolved = path
+        if path_is_inside_any(resolved, full_roots):
+            continue
+
+        if path.suffix.lower() == ".zip":
+            info = inspect_zip_return_kind(path)
+            detected = str(info.get("kind", "raw_zip"))
+            if is_full_return_kind(detected):
+                adapter = section3_adapter_from_path(project, path, artifact_mode="full_evidence", physical_kind="zip")
+                observations.append(section3_make_observation(
+                    project,
+                    source_adapter=adapter,
+                    physical_kind="zip",
+                    artifact_mode="full_evidence",
+                    path=path,
+                    candidate_names=section3_candidate_names_for_path(path),
+                    status="available",
+                    notes_code="FULL_EVIDENCE_ZIP_CONTENT_DETECTED",
+                    file_count=int(info.get("md_count") or 0) + int(info.get("json_count") or 0) + int(info.get("image_count") or 0) + int(info.get("pdf_count") or 0),
+                    total_bytes=file_size_safely(path),
+                ))
+                continue
+            if detected == "web_zip":
+                try:
+                    with zipfile.ZipFile(path, "r") as zf:
+                        members = [m for m in zf.infolist() if not m.is_dir()]
+                        for member in members:
+                            mode = section3_zip_member_mode(member.filename)
+                            if mode not in {"markdown", "json"}:
+                                continue
+                            candidates = section3_candidate_names_for_path(path, [member.filename, Path(member.filename).name, Path(member.filename).stem])
+                            observations.append(section3_make_observation(
+                                project,
+                                source_adapter="web",
+                                physical_kind="zip_member",
+                                artifact_mode=mode,
+                                path=path,
+                                candidate_names=candidates,
+                                status="available",
+                                notes_code="WEB_ZIP_MEMBER_MD" if mode == "markdown" else "WEB_ZIP_MEMBER_JSON",
+                                file_count=1,
+                                total_bytes=int(getattr(member, "file_size", 0) or 0),
+                            ))
+                except Exception:
+                    observations.append(section3_make_observation(
+                        project,
+                        source_adapter="unknown",
+                        physical_kind="zip",
+                        artifact_mode="zip",
+                        path=path,
+                        candidate_names=section3_candidate_names_for_path(path),
+                        status="quarantined",
+                        notes_code="BAD_ZIP",
+                    ))
+                continue
+
+        mode = section3_artifact_mode_for_path(path)
+        if mode not in {"markdown", "json"}:
+            continue
+        adapter = section3_adapter_from_path(project, path, artifact_mode=mode, physical_kind="file")
+        observations.append(section3_make_observation(
+            project,
+            source_adapter=adapter,
+            physical_kind="file",
+            artifact_mode=mode,
+            path=path,
+            candidate_names=section3_candidate_names_for_path(path, [path.parent.name]),
+            status="available",
+            notes_code="WEB_MD_ONLY" if mode == "markdown" else "WEB_JSON_ONLY",
+        ))
+
+    return observations
+
+
 def section3_discover_return_observations(project: Path) -> list[dict]:
-    observations = (
-        section3_discover_web_observations(project)
-        + section3_discover_client_observations(project)
-        + section3_discover_api_observations(project)
-        + section3_discover_raw_observations(project)
-    )
+    observations = section3_discover_inbox_observations(project) + section3_discover_api_result_observations(project)
     for idx, obs in enumerate(observations, start=1):
         obs["observation_id"] = f"OBS{idx:05d}"
     return observations
@@ -1715,25 +1919,39 @@ def section3_selected_adapter(observations: list[dict]) -> str:
 
 
 def section3_recommend_action(row: dict, observations: list[dict], normalized_status: str, return_shape: str) -> tuple[str, str, str]:
+    """Return a machine/debug action, reason, and retry status.
+
+    This is intentionally conservative. UI must not present this as a direct
+    recommendation; the compact UI shows status only and opens the full reports
+    for debugging.
+    """
+    project = Path(row.get("_project", "."))
+    upload_pdf_status, _upload_pdf_suffix = section2_upload_pdf_status_for_manifest_row(project, row)
+
     if normalized_status.startswith("normalized_with_evidence") or normalized_status == "normalized_markdown_only":
         return "none", "none", "none"
+
     api_obs = [o for o in observations if o.get("source_adapter") == "api"]
     if any(o.get("status") == "missing_result_url" for o in api_obs):
         return "fetch_api_result", "API_DONE_MISSING_FULL_ZIP_URL", "api_retry_available"
     if any(o.get("status") == "available" and o.get("artifact_mode") == "zip" for o in api_obs):
         return "fetch_api_result", "API_DONE_HAS_ZIP", "api_retry_available"
     if any(o.get("status") == "failed" for o in api_obs):
-        return "api_retry_failed", "API_FAILED", "api_retry_available"
+        return "api_retry_failed", "API_FAILED", "api_retry_available" if upload_pdf_status == "available" else "blocked_missing_upload_pdf"
     if any(o.get("status") == "running" for o in api_obs):
         return "wait_for_api", "API_RUNNING", "api_running"
-    if return_shape in {"full_evidence", "markdown_only", "mixed_partial"}:
-        return "normalize_available_return", "RETURN_AVAILABLE", "none"
+
+    # A usable return is already present. It may still need normalization, but it
+    # is not a reupload/API gap and should not enter the reupload queue.
+    if return_shape in {"full_evidence", "markdown_only", "mixed_partial", "api_zip_ready"}:
+        return "none", "RETURN_AVAILABLE", "none"
+
     if return_shape == "json_only":
         return "wait_for_web_pair", "WEB_JSON_WITHOUT_MD", "manual_reupload_needed"
-    pdf_path = upload_pdf_path_for_manifest_row(Path(row.get("_project", ".")), row)
-    if pdf_path is not None:
+
+    if upload_pdf_status == "available":
         return "api_submit_missing", "MISSING_RETURN", "manual_or_api_upload_needed"
-    return "manual_reupload_client", "MISSING_RETURN_NO_UPLOAD_PDF", "manual_reupload_needed"
+    return "restore_upload_queue_pdf", "MISSING_RETURN_AND_UPLOAD_PDF", "blocked_missing_upload_pdf"
 
 
 def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict], list[dict], list[dict], list[dict]]:
@@ -1780,17 +1998,19 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
         debug_pdf_status = section3_artifact_status(obs, {"pdf_debug", "full_evidence"})
         image_status = section3_artifact_status(obs, {"images", "full_evidence"})
         selected_adapter = section3_selected_adapter(obs)
+        upload_pdf_status, upload_pdf_suffix = section2_upload_pdf_status_for_manifest_row(project, row)
         action, reason, retry_status = section3_recommend_action(row, obs, normalized_status, return_shape)
         if normalized_status.startswith("normalized"):
             current = "adopted_complete" if evidence_status == "available" else "adopted_partial"
         elif return_shape == "none":
-            current = "missing"
+            current = "missing" if upload_pdf_status == "available" else "missing_return_and_upload_pdf"
         elif return_shape in {"failed", "running"}:
             current = return_shape
         elif return_shape == "json_only":
             current = "partial_json_only"
         else:
             current = "return_available"
+        upload_scope_state = "ready_for_api_retry" if upload_pdf_status == "available" else "blocked_missing_upload_pdf"
         exception_count = sum(1 for e in exceptions if e.get("chunk_id") == chunk_id)
         coverage_rows.append({
             **meta,
@@ -1800,6 +2020,9 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
             "page_end": row.get("pdf_end", ""),
             "quality": row.get("quality", ""),
             "expected_pdf_suffix": section3_expected_pdf_suffix(row),
+            "upload_pdf_status": upload_pdf_status,
+            "upload_pdf_suffix": upload_pdf_suffix,
+            "upload_scope_status": upload_scope_state,
             "current_return_status": current,
             "best_source_adapter": selected_adapter,
             "return_shape": return_shape,
@@ -1832,16 +2055,16 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
             "selected_observation_count": len(obs),
         })
         if action != "none":
-            preferred = "api" if action.startswith("api") or action in {"fetch_api_result", "wait_for_api"} else ("web" if "web" in reason.lower() else "client")
+            preferred = "api" if action.startswith("api") or action in {"fetch_api_result", "wait_for_api"} else ("web" if "web" in reason.lower() else "upload_queue")
             command = ""
             if action == "api_submit_missing":
-                command = f"python book_pipeline.py mineru-api-submit --project <PROJECT> --chunks {chunk_id}"
+                command = f"python book_pipeline.py mineru-api-run --project <PROJECT> --scope return-coverage-missing --chunks {chunk_id}"
             elif action == "api_retry_failed":
-                command = f"python book_pipeline.py mineru-api-submit --project <PROJECT> --retry-failed --chunks {chunk_id}"
+                command = f"python book_pipeline.py mineru-api-run --project <PROJECT> --scope return-coverage-missing --retry-failed --chunks {chunk_id}"
             elif action == "fetch_api_result":
                 command = "python book_pipeline.py mineru-api-fetch --project <PROJECT>"
-            elif action == "normalize_available_return":
-                command = "python book_pipeline.py ingest-returns --project <PROJECT> --source <RETURN_PATH> --kind auto --normalize"
+            elif action == "restore_upload_queue_pdf":
+                command = "Regenerate/restore Section 2 upload queue PDF for this chunk before API retry."
             queue_rows.append({
                 **meta,
                 "chunk_id": chunk_id,
@@ -1849,6 +2072,7 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
                 "page_start": row.get("pdf_start", ""),
                 "page_end": row.get("pdf_end", ""),
                 "quality": row.get("quality", ""),
+                "upload_pdf_status": upload_pdf_status,
                 "preferred_route": preferred,
                 "reason_code": reason,
                 "last_source_adapter": selected_adapter,
@@ -1905,7 +2129,10 @@ def section3_write_return_status_reports(project: Path, source_command: str = "s
     groups_path = reports_dir / "section3_return_groups.csv"
     objects_path = reports_dir / "section3_return_objects.csv"
     exceptions_path = reports_dir / "section3_exceptions.csv"
+    scope_path = reports_dir / "section3_upload_scope_summary.csv"
 
+    upload_scope = {**section3_report_meta(), **section2_upload_scope_status(project, section3_upload_rows(project))}
+    write_csv(scope_path, [upload_scope], SECTION3_UPLOAD_SCOPE_FIELDS)
     write_csv(coverage_path, coverage_rows, SECTION3_UPLOAD_COVERAGE_FIELDS)
     write_csv(queue_path, queue_rows, SECTION3_REUPLOAD_QUEUE_FIELDS)
     write_csv(groups_path, return_group_rows, SECTION3_RETURN_GROUP_FIELDS)
@@ -1914,20 +2141,24 @@ def section3_write_return_status_reports(project: Path, source_command: str = "s
     existing_exceptions = read_csv(exceptions_path)
     kept = [r for r in existing_exceptions if str(r.get("phase", "")) != "return_discovery"]
     write_csv(exceptions_path, kept + exceptions, SECTION3_EXCEPTION_FIELDS)
-    section3_write_report_registry(project, [coverage_path, queue_path, groups_path, objects_path, exceptions_path], source_command)
+    section3_write_report_registry(project, [scope_path, coverage_path, queue_path, groups_path, objects_path, exceptions_path], source_command)
 
     total = len(coverage_rows)
-    passed = sum(1 for r in coverage_rows if str(r.get("recommended_action", "")) == "none")
-    missing = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) == "missing")
-    partial = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")).startswith("partial") or str(r.get("return_shape", "")) in {"json_only", "mixed_partial"})
+    attention_statuses = {"missing", "missing_return_and_upload_pdf", "partial_json_only", "failed", "running"}
+    passed = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) not in attention_statuses)
+    missing = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) in {"missing", "missing_return_and_upload_pdf"})
+    missing_upload_pdf = sum(1 for r in coverage_rows if str(r.get("upload_pdf_status", "")) == "missing")
+    partial = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")).startswith("partial") or str(r.get("return_shape", "")) == "json_only")
     failed = sum(1 for r in coverage_rows if "failed" in str(r.get("current_return_status", "")).lower() or "FAILED" in str(r.get("retry_reason_code", "")))
     return {
         "total": total,
         "passed": passed,
         "missing": missing,
+        "missing_upload_pdf": missing_upload_pdf,
         "partial": partial,
         "failed": failed,
         "queue": len(queue_rows),
+        "scope_path": scope_path,
         "coverage_path": coverage_path,
         "queue_path": queue_path,
         "groups_path": groups_path,
@@ -1943,12 +2174,13 @@ def command_section3_return_status(args) -> None:
         "Section 3 upload coverage: "
         f"{summary['passed']}/{summary['total']} passed, "
         f"missing={summary['missing']}, partial={summary['partial']}, failed={summary['failed']}, "
-        f"queue={summary['queue']}."
+        f"missing_upload_pdfs={summary.get('missing_upload_pdf', 0)}, queue={summary['queue']}."
     )
     if summary["queue"]:
         print("Warning: missing/failed/partial return items exist. Inspect the coverage or reupload queue before assuming Section 3 is complete.")
     else:
         print("All expected upload chunks have passed Section 3 return coverage.")
+    print(f"Upload scope: {summary['scope_path']}")
     print(f"Coverage: {summary['coverage_path']}")
     print(f"Reupload queue: {summary['queue_path']}")
 
@@ -1962,7 +2194,7 @@ def command_section3_reupload_queue(args) -> None:
     else:
         print(f"Section 3 reupload/retry queue has {len(rows)} row(s): {summary['queue_path']}")
         for row in rows[:20]:
-            print(f"- {row.get('chunk_id')}: {row.get('recommended_action')} ({row.get('reason_code')})")
+            print(f"- {row.get('chunk_id')}: {row.get('notes_code')} ({row.get('reason_code')})")
         if len(rows) > 20:
             print(f"... {len(rows) - 20} more. Open the CSV for full details.")
 
@@ -5997,6 +6229,54 @@ def upload_pdf_path_for_manifest_row(project: Path, row: dict) -> Path | None:
     return None
 
 
+
+
+def section2_upload_pdf_status_for_manifest_row(project: Path, row: dict) -> tuple[str, str]:
+    """Return (status, suffix) for the Section 2 upload-queue PDF backing this chunk.
+
+    Section 3 coverage is scoped by the Section 2 upload scheme. A missing return
+    is retryable through the API only when the local chunk PDF still exists.
+    """
+    expected = section3_expected_pdf_suffix(row) if "section3_expected_pdf_suffix" in globals() else str(row.get("expected_pdf_name") or "")
+    pdf_path = upload_pdf_path_for_manifest_row(project, row)
+    if pdf_path is not None and pdf_path.exists():
+        return "available", section3_group_suffix(project, pdf_path) if "section3_group_suffix" in globals() else rel_to_project(project, pdf_path)
+    if expected:
+        return "missing", expected
+    return "unknown", ""
+
+
+def section2_upload_scope_status(project: Path, rows: list[dict] | None = None) -> dict:
+    """Summarise whether Section 3 can rely on the Section 2 upload queue."""
+    rows = rows if rows is not None else section3_upload_rows(project)
+    total = len(rows)
+    available = 0
+    missing = 0
+    unknown = 0
+    for row in rows:
+        status, _suffix = section2_upload_pdf_status_for_manifest_row(project, row)
+        if status == "available":
+            available += 1
+        elif status == "missing":
+            missing += 1
+        else:
+            unknown += 1
+    if not rows:
+        state = "missing_upload_manifest"
+    elif missing:
+        state = "partial_upload_queue"
+    elif unknown:
+        state = "unknown_upload_queue"
+    else:
+        state = "complete_upload_queue"
+    return {
+        "upload_manifest_rows": total,
+        "upload_pdf_available": available,
+        "upload_pdf_missing": missing,
+        "upload_pdf_unknown": unknown,
+        "upload_scope_status": state,
+    }
+
 def bool_payload_value(value: str) -> bool | None:
     text = str(value or "").strip().lower()
     if text in {"", "auto", "none"}:
@@ -6088,10 +6368,114 @@ def update_upload_manifest_api_state(project: Path, updates_by_data_id: dict[str
     write_csv_preserve_fields(path, rows, preferred)
 
 
+
+def section3_status_needs_api_return(row: dict) -> bool:
+    current = str(row.get("current_return_status", "")).lower()
+    retry = str(row.get("retry_status", "")).lower()
+    reason = str(row.get("retry_reason_code", "")).upper()
+    if str(row.get("upload_pdf_status", "")) != "available":
+        return False
+    if current in {"missing", "failed"}:
+        return True
+    if "api_retry" in retry or reason in {"MISSING_RETURN", "API_FAILED"}:
+        return True
+    return False
+
+
+def section3_chunks_for_api_return_coverage(project: Path, args) -> list[str]:
+    section3_write_return_status_reports(project, source_command="mineru-api-run-scope")
+    rows = read_csv(section3_reports_dir(project) / "section3_upload_coverage.csv")
+    chunks_text = str(getattr(args, "chunks", "") or "").strip()
+    chunk_filter = {c.strip() for c in re.split(r"[,;\n]+", chunks_text) if c.strip()}
+    retry_failed = bool(getattr(args, "retry_failed", False))
+    only_missing = bool(getattr(args, "only_missing", False))
+    selected: list[str] = []
+    for row in rows:
+        chunk_id = str(row.get("chunk_id", "")).strip()
+        if not chunk_id:
+            continue
+        if chunk_filter and chunk_id not in chunk_filter:
+            continue
+        current = str(row.get("current_return_status", "")).lower()
+        reason = str(row.get("retry_reason_code", "")).upper()
+        if retry_failed and "FAILED" not in reason and "failed" not in current:
+            continue
+        if only_missing and current != "missing":
+            continue
+        if section3_status_needs_api_return(row):
+            selected.append(chunk_id)
+    limit = int(getattr(args, "limit", 0) or 0)
+    if limit:
+        selected = selected[:limit]
+    return selected
+
+
+def mineru_api_states_for_chunks(project: Path, chunks: list[str]) -> dict[str, str]:
+    latest: dict[str, tuple[str, str]] = {}
+    for row in read_csv(mineru_api_results_path(project)):
+        data_id = str(row.get("data_id") or "").strip()
+        if not data_id:
+            continue
+        latest[data_id] = (str(row.get("polled_at") or ""), str(row.get("state") or ""))
+    return {chunk: latest.get(chunk, ("", ""))[1] for chunk in chunks}
+
+
+def command_mineru_api_run(args) -> None:
+    """Submit selected upload PDFs, poll for a bounded period, and fetch completed ZIP returns."""
+    project = project_path_from_args(args)
+    scope = str(getattr(args, "scope", "upload-queue") or "upload-queue").strip()
+    submit_args = argparse.Namespace(**vars(args))
+    submit_args.dry_run = bool(getattr(args, "dry_run", False))
+
+    if scope == "return-coverage-missing":
+        chunks = section3_chunks_for_api_return_coverage(project, args)
+        if not chunks:
+            raise SystemExit("No return-coverage missing/failed chunks with available Section 2 upload PDFs were found.")
+        submit_args.chunks = ",".join(chunks)
+        submit_args.only_missing = False
+    else:
+        # Use the Section 2 upload queue as scope. Existing --chunks/--limit flags
+        # still constrain the run. We do not force --only-missing here because this
+        # button is intended to mean "run from the current upload queue".
+        chunks = [data_id for _idx, _row, _pdf, data_id in selected_upload_rows_for_mineru_api(project, submit_args)]
+
+    print(f"MinerU API run scope={scope}; selected_chunks={len(chunks)}")
+    command_mineru_api_submit(submit_args)
+    if bool(getattr(args, "dry_run", False)):
+        return
+
+    poll_rounds = max(0, int(getattr(args, "poll_rounds", 0) or 0))
+    poll_interval = max(0.0, float(getattr(args, "poll_interval", 0) or 0))
+    poll_args = argparse.Namespace(**vars(args))
+    poll_args.batch_id = ""
+    for round_idx in range(1, poll_rounds + 1):
+        print(f"Polling MinerU API round {round_idx}/{poll_rounds}...")
+        command_mineru_api_poll(poll_args)
+        states = mineru_api_states_for_chunks(project, chunks)
+        if chunks and all(str(states.get(chunk, "")).lower() in {"done", "failed"} for chunk in chunks):
+            print("All selected chunks reached done/failed states.")
+            break
+        if poll_interval and round_idx < poll_rounds:
+            time.sleep(poll_interval)
+
+    if bool(getattr(args, "fetch_complete", True)):
+        fetch_args = argparse.Namespace(
+            project=str(project),
+            results_csv="",
+            include_not_done=False,
+            overwrite=bool(getattr(args, "overwrite", False)),
+            timeout=int(getattr(args, "fetch_timeout", 900) or 900),
+        )
+        try:
+            command_mineru_api_fetch(fetch_args)
+        except SystemExit as e:
+            print(f"Fetch skipped: {e}")
+    section3_write_return_status_reports(project, source_command="mineru-api-run")
+
 def command_mineru_api_submit(args) -> None:
     project = project_path_from_args(args)
     selected = selected_upload_rows_for_mineru_api(project, args)
-    max_files = max(1, min(50, int(getattr(args, "max_files", 50) or 50)))
+    max_files = max(1, min(199, int(getattr(args, "max_files", 180) or 180)))
     token = "" if bool(getattr(args, "dry_run", False)) else require_mineru_token(args)
     token_label = mineru_token_label(args, token) if token else str(getattr(args, "token_label", "") or getattr(args, "token_env", "MINERU_API_TOKEN"))
     token_hash = token_fingerprint(token) if token else ""
@@ -12915,7 +13299,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--enable-formula", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
     p.add_argument("--enable-table", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
     p.add_argument("--extra-formats", default="", help="Comma-separated extra exports: docx, html, latex.")
-    p.add_argument("--max-files", type=int, default=50, help="MinerU limit is 50 files per signed upload request.")
+    p.add_argument("--max-files", type=int, default=180, help="Max files per MinerU API signed-upload request. MinerU supports fewer than 200; this is capped at 199.")
     p.add_argument("--limit", type=int, default=0, help="Optional local limit for trial runs.")
     p.add_argument("--start-index", default="", help="Optional upload_index start, e.g. 1 or 001.")
     p.add_argument("--end-index", default="", help="Optional upload_index end.")
@@ -12926,6 +13310,38 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=int, default=90)
     p.add_argument("--upload-timeout", type=int, default=900)
     p.set_defaults(func=command_mineru_api_submit)
+
+    p = sub.add_parser("mineru-api-run", help="Submit, bounded-poll, and fetch MinerU API returns for upload queue or return-coverage gaps.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--scope", choices=["upload-queue", "return-coverage-missing"], default="upload-queue")
+    p.add_argument("--token-env", default="MINERU_API_TOKEN", help="Environment variable name containing the token, not the token itself.")
+    p.add_argument("--token-value", default="", help="One-off runtime token value. Not written to project files, but may appear in shell history.")
+    p.add_argument("--token-file", default="", help="Path to a local file containing the token. Not copied into the project.")
+    p.add_argument("--token-label", default="", help="Non-secret label for tracking this token locally.")
+    p.add_argument("--token-page-limit", type=int, default=0, help="Optional soft page-count warning threshold.")
+    p.add_argument("--token-expires-on", default="", help="Optional YYYY-MM-DD reminder date.")
+    p.add_argument("--model-version", choices=["vlm", "pipeline"], default="vlm")
+    p.add_argument("--language", default="", help="Optional MinerU language hint, e.g. ch or en.")
+    p.add_argument("--is-ocr", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-formula", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-table", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--extra-formats", default="", help="Comma-separated extra exports: docx, html, latex.")
+    p.add_argument("--max-files", type=int, default=180, help="Max files per MinerU API signed-upload request, capped below 200.")
+    p.add_argument("--limit", type=int, default=0, help="Optional local limit for trial runs.")
+    p.add_argument("--start-index", default="", help="Optional upload_index start, e.g. 1 or 001.")
+    p.add_argument("--end-index", default="", help="Optional upload_index end.")
+    p.add_argument("--only-missing", action="store_true", help="For upload-queue scope, skip rows already marked done/normalized; for coverage scope, keep only missing rows.")
+    p.add_argument("--retry-failed", action="store_true", help="For coverage scope, keep only failed rows; for upload-queue scope, submit only failed API/process rows.")
+    p.add_argument("--chunks", default="", help="Comma/semicolon/newline list of chunk_id/data_id values.")
+    p.add_argument("--dry-run", action="store_true", help="Write request preview and jobs CSV without calling MinerU.")
+    p.add_argument("--timeout", type=int, default=90)
+    p.add_argument("--upload-timeout", type=int, default=900)
+    p.add_argument("--poll-rounds", type=int, default=12, help="Bounded poll rounds after submit.")
+    p.add_argument("--poll-interval", type=float, default=10.0, help="Seconds between bounded poll rounds.")
+    p.add_argument("--fetch-complete", action="store_true", default=True, help="Fetch completed full ZIP returns after polling.")
+    p.add_argument("--fetch-timeout", type=int, default=900)
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_mineru_api_run)
 
     p = sub.add_parser("mineru-api-poll", help="Poll MinerU API batch result states and full_zip_url values.")
     p.add_argument("--project", default=".")

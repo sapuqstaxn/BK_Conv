@@ -545,7 +545,8 @@ with tab_returns:
         mineru_token_expires_on = st.text_input("Token expires on optional", value="", key="mineru_token_expires_on", help="YYYY-MM-DD reminder only.")
     with api_c:
         mineru_language = st.text_input("Language optional", value="", key="mineru_language", help="Leave blank for MinerU default.")
-        mineru_limit = st.number_input("Trial file limit", min_value=0, max_value=50, value=0, step=1, key="mineru_trial_limit", help="0 = no local limit.")
+        mineru_limit = st.number_input("Trial file limit", min_value=0, max_value=199, value=0, step=1, key="mineru_trial_limit", help="0 = no local limit.")
+        mineru_max_files = st.number_input("API files/request", min_value=1, max_value=199, value=180, step=1, key="mineru_max_files", help="MinerU API request cap is below 200; old manual upload batching is unchanged.")
         mineru_is_ocr = st.selectbox("OCR", ["auto", "false", "true"], index=0, key="mineru_is_ocr")
     with api_d:
         mineru_enable_formula = st.selectbox("Formula", ["auto", "true", "false"], index=0, key="mineru_enable_formula")
@@ -553,6 +554,8 @@ with tab_returns:
         mineru_only_missing = st.checkbox("Only missing API rows", value=True, key="mineru_only_missing")
         mineru_retry_failed = st.checkbox("Retry failed API rows", value=False, key="mineru_retry_failed")
         mineru_chunks = st.text_input("API chunk filter optional", value="", key="mineru_chunks", help="Comma-separated chunk_id/data_id values. Useful for reuploading one failed chunk.")
+        mineru_poll_rounds = st.number_input("Bounded poll rounds", min_value=0, max_value=120, value=12, step=1, key="mineru_poll_rounds")
+        mineru_poll_interval = st.number_input("Poll interval sec", min_value=0, max_value=300, value=10, step=5, key="mineru_poll_interval")
 
     if mineru_token_env.strip() and len(mineru_token_env.strip()) > 40 and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", mineru_token_env.strip()):
         st.warning("The token env var field looks like a token value. Put the token in the password field instead, or set an environment variable named MINERU_API_TOKEN.")
@@ -570,6 +573,7 @@ with tab_returns:
             "--is-ocr", mineru_is_ocr,
             "--enable-formula", mineru_enable_formula,
             "--enable-table", mineru_enable_table,
+            "--max-files", str(int(mineru_max_files)),
         ]
         if mineru_language.strip():
             cmd.extend(["--language", mineru_language.strip()])
@@ -587,6 +591,18 @@ with tab_returns:
             cmd.extend(["--chunks", mineru_chunks.strip()])
         if dry_run:
             cmd.append("--dry-run")
+        return cmd
+
+
+    def mineru_run_cmd(scope: str) -> list[str]:
+        cmd = mineru_submit_cmd(dry_run=False)
+        cmd[0] = "mineru-api-run"
+        cmd.extend([
+            "--scope", scope,
+            "--poll-rounds", str(int(mineru_poll_rounds)),
+            "--poll-interval", str(int(mineru_poll_interval)),
+            "--fetch-complete",
+        ])
         return cmd
 
     st.markdown("**Full/evidence return promotion controls**")
@@ -632,6 +648,17 @@ with tab_returns:
                 cmd.append("--cleanup-source-extracted")
             run_cmd(cmd)
 
+    api_run1, api_run2, api_run3 = st.columns(3)
+    with api_run1:
+        if st.button("Run API from Section 2 upload queue", help="Submit selected upload-queue PDFs, bounded-poll, fetch completed ZIPs, then refresh return coverage."):
+            run_cmd(mineru_run_cmd("upload-queue"), extra_env=mineru_api_extra_env())
+    with api_run2:
+        if st.button("Run API for missing/failed coverage", help="Uses Section 3 coverage gaps, but only where the Section 2 upload PDF still exists."):
+            run_cmd(mineru_run_cmd("return-coverage-missing"), extra_env=mineru_api_extra_env())
+    with api_run3:
+        if st.button("Refresh return coverage after API run"):
+            run_cmd(["section3-return-status", "--project", str(PROJECT)])
+
     api_btn6, api_btn7, api_btn8 = st.columns(3)
     with api_btn6:
         if st.button("Index MinerU evidence"):
@@ -649,7 +676,7 @@ with tab_returns:
                 st.warning("Enter part of a data_id/upload name first.")
 
     st.markdown("**Section 3 return coverage**")
-    st.caption("Coverage is checked against `upload_manifest.csv`, one row per expected chunk. The UI shows only identity, current status, and recommended action; open the full CSV for debugging.")
+    st.caption("Coverage is scoped by Section 2 `upload_manifest.csv` + `02_upload_queue`. Compact UI shows identity/current status only; open the full CSV for debugging.")
     cov_btn1, cov_btn2, cov_btn3, cov_btn4 = st.columns(4)
     with cov_btn1:
         if st.button("Refresh return coverage"):
@@ -671,13 +698,12 @@ with tab_returns:
     if section3_coverage_ui_df.empty:
         st.info("No Section 3 coverage report yet. Click **Refresh return coverage** after creating the upload queue or ingesting returns.")
     else:
-        ui_cols = [c for c in ["upload_index", "chunk_id", "current_return_status", "recommended_action"] if c in section3_coverage_ui_df.columns]
-        needs_action = section3_coverage_ui_df.get("recommended_action", pd.Series(dtype=str)).astype(str).ne("none")
-        missing_like = section3_coverage_ui_df.get("current_return_status", pd.Series(dtype=str)).astype(str).str.contains("missing|failed|partial", case=False, na=False)
-        problem_count = int((needs_action | missing_like).sum())
+        ui_cols = [c for c in ["upload_index", "chunk_id", "current_return_status", "best_source_adapter", "upload_pdf_status"] if c in section3_coverage_ui_df.columns]
+        missing_like = section3_coverage_ui_df.get("current_return_status", pd.Series(dtype=str)).astype(str).str.contains("missing|failed|partial|running", case=False, na=False)
+        problem_count = int(missing_like.sum())
         passed_count = int(len(section3_coverage_ui_df) - problem_count)
         if problem_count:
-            st.warning(f"Section 3 return coverage has {problem_count} item(s) needing attention. Open the full report or reupload queue before assuming all returns succeeded.")
+            st.warning(f"Section 3 return coverage has {problem_count} item(s) missing/failed/partial/running. Open the full report or reupload queue before assuming all returns succeeded.")
         else:
             st.success(f"All {len(section3_coverage_ui_df)} expected upload chunk(s) passed Section 3 return coverage.")
         st.dataframe(section3_coverage_ui_df[ui_cols] if ui_cols else section3_coverage_ui_df, width="stretch", height=min(520, 80 + 28 * max(1, min(15, len(section3_coverage_ui_df)))))
@@ -1081,65 +1107,82 @@ with tab_returns:
             st.dataframe(adoption_report, width="stretch")
 
     st.divider()
-    col1, col2 = st.columns(2)
-    with col1:
-        batch_parent_text = st.text_input("Fresh client batch parent folder path", value="", help="External folder containing many MinerU client return folders, each with full.md plus images/ and/or JSON. Do not select this project folder itself.")
-        return_paths_text = st.text_area("Other local return file/folder paths, one per line", height=120)
-        kind = st.selectbox("Kind", ["auto", "client", "web", "zip"], index=0)
-        skip_existing = st.checkbox("Skip already normalized chunks", value=True)
-        normalize_after = st.checkbox("Normalize after ingest", value=True)
-        overwrite_returns = st.checkbox("Overwrite inbox/normalised outputs", value=False)
-    with col2:
-        ret_nonce = int(st.session_state.get("return_upload_nonce", 0))
-        uploaded_returns = st.file_uploader("Upload selected return files (.zip/.md or mixed)", type=None, accept_multiple_files=True, key=f"return_multi_{ret_nonce}")
-        uploaded_return_dir = st.file_uploader("Or upload ONE parent return directory", type=None, accept_multiple_files="directory", key=f"return_dir_{ret_nonce}")
-        st.caption("Directory upload preserves subfolders. Local folder path is preferred for MinerU client returns; ZIP is only a fallback.")
-        if st.button("Clear uploaded returns", help="Reset return upload widgets and remove temporary selected-upload files."):
-            clear_upload_area("return_upload", PROJECT / "03_return_inbox" / "_selected_uploads")
+    st.markdown("**Unified return drop zone**")
+    incoming_dir = PROJECT / "03_return_inbox" / "incoming"
+    st.caption("Preferred manual fallback: copy web/client/API returns anywhere under `03_return_inbox/incoming` or the legacy web/client/api folders, then scan coverage. The cross-folder adapter classifies by content shape, not folder label.")
+    dz1, dz2, dz3 = st.columns(3)
+    with dz1:
+        if st.button("Open incoming return folder"):
+            incoming_dir.mkdir(parents=True, exist_ok=True)
+            open_path_in_os(incoming_dir)
+    with dz2:
+        if st.button("Scan dropped returns / refresh coverage"):
+            run_cmd(["section3-return-status", "--project", str(PROJECT)])
+    with dz3:
+        if st.button("Normalize available full/evidence returns"):
+            run_cmd(["normalize-api-returns", "--project", str(PROJECT), "--overwrite"])
 
-    if st.button("Ingest selected returns / batch folder"):
-        sources = parse_path_lines(return_paths_text)
-        if batch_parent_text.strip():
-            sources.append(as_path(batch_parent_text.strip().strip('"')))
-        upload_store = PROJECT / "03_return_inbox" / "_selected_uploads"
-        if uploaded_returns:
-            sources.extend(write_uploaded_files(uploaded_returns, upload_store, preserve_tree=False))
-        if uploaded_return_dir:
-            # Preserve the uploaded directory tree and pass the root folder as one source.
-            write_uploaded_files(uploaded_return_dir, upload_store, preserve_tree=True)
-            sources.append(upload_store)
-        if not sources:
-            st.error("Select, upload, or enter at least one return file/folder.")
-        else:
-            effective_kind = "client" if batch_parent_text.strip() else kind
-            args = [
-                "ingest-selected-returns",
-                "--project", str(PROJECT),
-                "--kind", effective_kind,
-                "--artifact-aspect-ratio", str(artifact_aspect_ratio),
-                "--artifact-max-bytes", str(int(artifact_max_bytes)),
-                "--operation", compact_operation,
-                "--compact-scope", compact_scope,
-                "--web-sleep", str(web_sleep),
-            ]
-            if normalize_after:
-                args.append("--normalize")
-            if overwrite_returns:
-                args.append("--overwrite")
-            if skip_existing:
-                args.append("--skip-existing")
-            if keep_original_images:
-                args.append("--keep-original-images")
-            if copy_original_return:
-                args.append("--copy-original-return")
-            if web_copy_original_return:
-                args.append("--web-copy-original-return")
-            if not web_download_missing_remote:
-                args.append("--web-no-download-missing-remote")
-            args.append("--sources")
-            args.extend([str(p) for p in sources])
-            run_cmd(args)
+    with st.expander("Legacy selected-return upload controls", expanded=False):
+        st.caption("Compatibility fallback. Prefer the unified drop zone above when possible.")
+        st.divider()
+        col1, col2 = st.columns(2)
+        with col1:
+            batch_parent_text = st.text_input("Fresh client batch parent folder path", value="", help="External folder containing many MinerU client return folders, each with full.md plus images/ and/or JSON. Do not select this project folder itself.")
+            return_paths_text = st.text_area("Other local return file/folder paths, one per line", height=120)
+            kind = st.selectbox("Kind", ["auto", "client", "web", "zip"], index=0)
+            skip_existing = st.checkbox("Skip already normalized chunks", value=True)
+            normalize_after = st.checkbox("Normalize after ingest", value=True)
+            overwrite_returns = st.checkbox("Overwrite inbox/normalised outputs", value=False)
+        with col2:
+            ret_nonce = int(st.session_state.get("return_upload_nonce", 0))
+            uploaded_returns = st.file_uploader("Upload selected return files (.zip/.md or mixed)", type=None, accept_multiple_files=True, key=f"return_multi_{ret_nonce}")
+            uploaded_return_dir = st.file_uploader("Or upload ONE parent return directory", type=None, accept_multiple_files="directory", key=f"return_dir_{ret_nonce}")
+            st.caption("Directory upload preserves subfolders. Local folder path is preferred for MinerU client returns; ZIP is only a fallback.")
+            if st.button("Clear uploaded returns", help="Reset return upload widgets and remove temporary selected-upload files."):
+                clear_upload_area("return_upload", PROJECT / "03_return_inbox" / "_selected_uploads")
 
+        if st.button("Ingest selected returns / batch folder"):
+            sources = parse_path_lines(return_paths_text)
+            if batch_parent_text.strip():
+                sources.append(as_path(batch_parent_text.strip().strip('"')))
+            upload_store = PROJECT / "03_return_inbox" / "_selected_uploads"
+            if uploaded_returns:
+                sources.extend(write_uploaded_files(uploaded_returns, upload_store, preserve_tree=False))
+            if uploaded_return_dir:
+                # Preserve the uploaded directory tree and pass the root folder as one source.
+                write_uploaded_files(uploaded_return_dir, upload_store, preserve_tree=True)
+                sources.append(upload_store)
+            if not sources:
+                st.error("Select, upload, or enter at least one return file/folder.")
+            else:
+                effective_kind = "client" if batch_parent_text.strip() else kind
+                args = [
+                    "ingest-selected-returns",
+                    "--project", str(PROJECT),
+                    "--kind", effective_kind,
+                    "--artifact-aspect-ratio", str(artifact_aspect_ratio),
+                    "--artifact-max-bytes", str(int(artifact_max_bytes)),
+                    "--operation", compact_operation,
+                    "--compact-scope", compact_scope,
+                    "--web-sleep", str(web_sleep),
+                ]
+                if normalize_after:
+                    args.append("--normalize")
+                if overwrite_returns:
+                    args.append("--overwrite")
+                if skip_existing:
+                    args.append("--skip-existing")
+                if keep_original_images:
+                    args.append("--keep-original-images")
+                if copy_original_return:
+                    args.append("--copy-original-return")
+                if web_copy_original_return:
+                    args.append("--web-copy-original-return")
+                if not web_download_missing_remote:
+                    args.append("--web-no-download-missing-remote")
+                args.append("--sources")
+                args.extend([str(p) for p in sources])
+                run_cmd(args)
 with tab_images:
     st.subheader("Image review")
     st.caption("Edits are kept in Streamlit session state until you save. Filtering and previewing will not wipe selections.")
