@@ -530,7 +530,7 @@ with tab_queue:
 
 with tab_returns:
     st.subheader("MinerU API / returns")
-    st.write("Preferred path: submit upload_queue PDFs through the MinerU API, preserve the full ZIP evidence, then normalize only full.md + referenced images into 04_normalized_mineru. Full client/API evidence packages are now classified by contents, not folder labels; web Markdown remains the single-MD fallback.")
+    st.write("Preferred path: submit upload_queue PDFs through the MinerU API, keep the original ZIP as the reversible checkpoint, then promote the extracted evidence into one active normalized/evidence package. Full client/API evidence packages are classified by contents, not folder labels; web Markdown remains the single-MD fallback.")
 
     st.markdown("**MinerU API-first workflow**")
     st.caption("Token can be supplied from an environment variable, or pasted for this Streamlit run only. Token values are not written to project files; only a non-secret label/hash usage estimate is tracked.")
@@ -583,6 +583,19 @@ with tab_returns:
             cmd.append("--dry-run")
         return cmd
 
+    st.markdown("**Full/evidence return promotion controls**")
+    norm_a, norm_b, norm_c, norm_d = st.columns(4)
+    with norm_a:
+        api_storage_mode = st.selectbox("Storage mode", ["promote", "copy"], index=0, key="api_storage_mode", help="promote = active normalized/evidence package; original ZIP is the fallback when present.")
+    with norm_b:
+        api_image_scope = st.selectbox("Image evidence scope", ["referenced-evidence", "referenced-only", "candidates", "all"], index=0, key="api_image_scope", help="referenced-evidence scans Markdown, JSON, HTML and keeps likely evidence candidates.")
+    with norm_c:
+        api_image_name_mode = st.selectbox("Image name mode", ["compact", "preserve"], index=0, key="api_image_name_mode")
+    with norm_d:
+        api_ref_sources = st.text_input("Image ref sources", value="md,json,html", key="api_ref_sources")
+        api_keep_original_zip = st.checkbox("Keep original_return.zip", value=True, key="api_keep_original_zip")
+        api_cleanup_source_extracted = st.checkbox("Cleanup extracted API source after promote", value=False, key="api_cleanup_source_extracted", help="Only applies when original_return.zip exists.")
+
     api_btn1, api_btn2, api_btn3, api_btn4, api_btn5 = st.columns(5)
     with api_btn1:
         if st.button("API dry-run plan"):
@@ -597,16 +610,30 @@ with tab_returns:
         if st.button("Fetch API ZIP returns"):
             run_cmd(["mineru-api-fetch", "--project", str(PROJECT)])
     with api_btn5:
-        if st.button("Normalize full/evidence returns"):
-            run_cmd(["normalize-api-returns", "--project", str(PROJECT), "--overwrite"])
+        if st.button("Normalize/promote evidence returns"):
+            cmd = [
+                "normalize-api-returns",
+                "--project", str(PROJECT),
+                "--overwrite",
+                "--storage-mode", api_storage_mode,
+                "--image-scope", api_image_scope,
+                "--image-name-mode", api_image_name_mode,
+                "--image-ref-sources", api_ref_sources,
+            ]
+            if not api_keep_original_zip:
+                cmd.append("--no-keep-original-zip")
+            if api_cleanup_source_extracted:
+                cmd.append("--cleanup-source-extracted")
+            run_cmd(cmd)
 
     api_btn6, api_btn7, api_btn8 = st.columns(3)
     with api_btn6:
         if st.button("Index MinerU evidence"):
             run_cmd(["index-mineru-evidence", "--project", str(PROJECT)])
     with api_btn7:
-        if st.button("Token usage status"):
+        if st.button("Token / storage status"):
             run_cmd(["mineru-api-token-status", "--project", str(PROJECT)])
+            run_cmd(["storage-layout-status", "--project", str(PROJECT)])
     with api_btn8:
         api_inspect_chunk = st.text_input("Evidence chunk contains", value="", key="api_inspect_chunk")
         if st.button("Inspect evidence chunk"):
@@ -619,7 +646,9 @@ with tab_returns:
     api_results_df = read_csv(PROJECT / "07_reports" / "mineru_api_results.csv")
     api_evidence_df = read_csv(PROJECT / "07_reports" / "mineru_evidence_index.csv")
     api_token_status_df = read_csv(PROJECT / "07_reports" / "mineru_token_status.csv")
-    if not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or not api_token_status_df.empty:
+    api_normalize_df = read_csv(PROJECT / "07_reports" / "api_normalize_report.csv")
+    storage_layout_df = read_csv(PROJECT / "07_reports" / "project_storage_layout_status.csv")
+    if not api_jobs_df.empty or not api_results_df.empty or not api_evidence_df.empty or not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty:
         with st.expander("MinerU API / evidence reports", expanded=False):
             if not api_token_status_df.empty:
                 st.markdown("**mineru_token_status.csv**")
@@ -633,6 +662,12 @@ with tab_returns:
             if not api_evidence_df.empty:
                 st.markdown("**mineru_evidence_index.csv**")
                 st.dataframe(api_evidence_df, width="stretch")
+            if not api_normalize_df.empty:
+                st.markdown("**api_normalize_report.csv**")
+                st.dataframe(api_normalize_df, width="stretch")
+            if not storage_layout_df.empty:
+                st.markdown("**project_storage_layout_status.csv**")
+                st.dataframe(storage_layout_df, width="stretch")
 
     st.divider()
     st.markdown("**Manual fallback: client image compaction / normalization controls**")

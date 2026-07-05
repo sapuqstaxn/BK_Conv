@@ -253,11 +253,49 @@ MINERU_API_NORMALIZE_FIELDS = [
     "clean_name",
     "output_folder",
     "status",
-    "referenced_images",
-    "active_images_copied",
+    "storage_mode",
+    "image_scope",
+    "image_name_mode",
+    "image_ref_sources",
+    "markdown_images",
+    "evidence_images",
+    "omitted_images",
     "missing_images",
-    "unused_images",
+    "json_files_rewritten",
+    "html_files_rewritten",
     "evidence_files",
+    "evidence_manifest",
+    "image_inventory",
+    "source_cleanup",
+    "notes",
+]
+
+IMAGE_EVIDENCE_INVENTORY_FIELDS = [
+    "chunk_id",
+    "image_id",
+    "current_path",
+    "usage_bucket",
+    "candidate_kind",
+    "source_ref_kind",
+    "source_refs",
+    "page_idx",
+    "block_id",
+    "bbox",
+    "width",
+    "height",
+    "aspect_ratio",
+    "file_size_bytes",
+    "hash_short",
+    "keep_decision",
+    "review_status",
+    "reason",
+]
+
+PROJECT_STORAGE_LAYOUT_ROLE_FIELDS = [
+    "role",
+    "path",
+    "absolute_path",
+    "exists",
     "notes",
 ]
 
@@ -713,6 +751,125 @@ def rel_to_project(project: Path, path: Path) -> str:
 
 def natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def default_project_storage_layout() -> dict:
+    return {
+        "schema_version": "1",
+        "roles": {
+            "source_pdf_dir": "00_source_pdf",
+            "plan_dir": "01_plan",
+            "upload_queue_dir": "02_upload_queue",
+            "return_inbox_dir": "03_return_inbox",
+            "api_return_dir": "03_return_inbox/api",
+            "client_return_dir": "03_return_inbox/client",
+            "web_return_dir": "03_return_inbox/web",
+            "raw_return_dir": "03_return_inbox/raw",
+            "normalized_dir": "04_normalized_mineru",
+            "assembled_dir": "06_assembled",
+            "reports_dir": "07_reports",
+            "provenance_reports_dir": "07_reports/provenance",
+        },
+        "chunk_layout": {
+            "markdown_name": "{chunk_id}.md",
+            "images_dir": "images",
+            "evidence_dir": "evidence",
+            "evidence_images_dir": "evidence/images",
+            "evidence_json_dir": "evidence/json",
+            "original_zip": "evidence/original_return.zip",
+            "evidence_manifest": "evidence/evidence_manifest.json",
+            "image_inventory": "evidence/image_evidence_inventory.csv",
+            "debug_rename_map": "evidence/image_rename_map_debug.csv",
+        },
+    }
+
+
+def project_storage_layout_path(project: Path) -> Path:
+    return project / "01_plan" / "project_storage_layout.json"
+
+
+def load_project_storage_layout(project: Path, *, create: bool = True) -> dict:
+    path = project_storage_layout_path(project)
+    base = default_project_storage_layout()
+    if path.exists():
+        loaded = read_json_safely(path, default={})
+        if isinstance(loaded, dict):
+            roles = {**base.get("roles", {}), **loaded.get("roles", {})}
+            chunk_layout = {**base.get("chunk_layout", {}), **loaded.get("chunk_layout", {})}
+            loaded["roles"] = roles
+            loaded["chunk_layout"] = chunk_layout
+            loaded.setdefault("schema_version", base["schema_version"])
+            return loaded
+    if create:
+        write_json_safely(path, base)
+    return base
+
+
+def role_relative_path(project: Path, role: str, default: str = "") -> str:
+    layout = load_project_storage_layout(project)
+    value = str(layout.get("roles", {}).get(role, default)).strip() or default
+    return value.replace("\\", "/")
+
+
+def role_path(project: Path, role: str, default: str = "") -> Path:
+    rel = role_relative_path(project, role, default)
+    path = Path(rel)
+    return path if path.is_absolute() else project / path
+
+
+def chunk_layout_value(project: Path, key: str, default: str = "") -> str:
+    layout = load_project_storage_layout(project)
+    value = str(layout.get("chunk_layout", {}).get(key, default)).strip() or default
+    return value.replace("\\", "/")
+
+
+def active_chunk_paths(project: Path, chunk_id: str) -> dict[str, Path]:
+    normalized_dir = role_path(project, "normalized_dir", "04_normalized_mineru")
+    chunk_dir = normalized_dir / chunk_id
+    md_name = chunk_layout_value(project, "markdown_name", "{chunk_id}.md").format(chunk_id=chunk_id)
+    return {
+        "chunk_dir": chunk_dir,
+        "markdown": chunk_dir / md_name,
+        "images_dir": chunk_dir / chunk_layout_value(project, "images_dir", "images"),
+        "evidence_dir": chunk_dir / chunk_layout_value(project, "evidence_dir", "evidence"),
+        "evidence_images_dir": chunk_dir / chunk_layout_value(project, "evidence_images_dir", "evidence/images"),
+        "evidence_json_dir": chunk_dir / chunk_layout_value(project, "evidence_json_dir", "evidence/json"),
+        "original_zip": chunk_dir / chunk_layout_value(project, "original_zip", "evidence/original_return.zip"),
+        "evidence_manifest": chunk_dir / chunk_layout_value(project, "evidence_manifest", "evidence/evidence_manifest.json"),
+        "image_inventory": chunk_dir / chunk_layout_value(project, "image_inventory", "evidence/image_evidence_inventory.csv"),
+        "debug_rename_map": chunk_dir / chunk_layout_value(project, "debug_rename_map", "evidence/image_rename_map_debug.csv"),
+    }
+
+
+def command_storage_layout_init(args) -> None:
+    project = project_path_from_args(args)
+    path = project_storage_layout_path(project)
+    if path.exists() and not getattr(args, "overwrite", False):
+        print(f"Storage layout already exists: {path}")
+        return
+    write_json_safely(path, default_project_storage_layout())
+    print(f"Wrote storage layout: {path}")
+
+
+def command_storage_layout_status(args) -> None:
+    project = project_path_from_args(args)
+    layout = load_project_storage_layout(project)
+    rows = []
+    for role, rel in sorted(layout.get("roles", {}).items()):
+        p = Path(str(rel))
+        abs_path = p if p.is_absolute() else project / p
+        rows.append({
+            "role": role,
+            "path": str(rel),
+            "absolute_path": str(abs_path),
+            "exists": "yes" if abs_path.exists() else "no",
+            "notes": "",
+        })
+    out = role_path(project, "reports_dir", "07_reports") / "project_storage_layout_status.csv"
+    write_csv(out, rows, PROJECT_STORAGE_LAYOUT_ROLE_FIELDS)
+    print(f"Storage layout: {project_storage_layout_path(project)}")
+    print(f"Status report: {out}")
+
 
 # -----------------------------------------------------------------------------
 # Chapter recognition / PDF inspection
@@ -1565,6 +1722,15 @@ def replace_refs_in_text(text: str, mapping: dict[str, str]) -> str:
         for src, dst in sorted(variants.items(), key=lambda kv: len(kv[0]), reverse=True):
             if src:
                 text = text.replace(src, dst)
+    return text
+
+
+def replace_refs_literal(text: str, mapping: dict[str, str]) -> str:
+    """Replace exact refs while preserving the supplied target path."""
+    for old, new in sorted(mapping.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if old:
+            text = text.replace(old, new)
+            text = text.replace(old.replace("\\", "/"), new.replace("\\", "/"))
     return text
 
 
@@ -4228,6 +4394,25 @@ def find_api_return_folders(project: Path, in_dir: str = "03_return_inbox/api;03
     return sorted(folders, key=lambda p: natural_key(str(p)))
 
 
+def find_active_evidence_chunk_folders(project: Path) -> list[Path]:
+    root = role_path(project, "normalized_dir", "04_normalized_mineru")
+    if not root.exists():
+        return []
+    folders: set[Path] = set()
+    for manifest in root.rglob("evidence_manifest.json"):
+        if manifest.is_file():
+            try:
+                folders.add(manifest.parents[1])
+            except Exception:
+                folders.add(manifest.parent)
+    for chunk_dir in root.iterdir() if root.exists() else []:
+        if chunk_dir.is_dir() and (chunk_dir / "evidence").exists():
+            md_files = list(chunk_dir.glob("*.md"))
+            if md_files:
+                folders.add(chunk_dir)
+    return sorted(folders, key=lambda p: natural_key(str(p)))
+
+
 def api_return_data_id(project: Path, folder: Path) -> str:
     meta = find_api_return_meta(folder)
     data_id = str(meta.get("data_id", "")).strip()
@@ -4250,7 +4435,265 @@ def evidence_files_for_return(folder: Path) -> list[Path]:
     return sorted([p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in exts], key=lambda p: natural_key(str(p)))
 
 
-def normalize_one_api_return(project: Path, src_folder: Path, out_dir: Path, overwrite: bool) -> tuple[dict, list[dict], list[dict], list[dict]]:
+
+
+def file_hash_short(path: Path, n: int = 10) -> str:
+    h = hashlib.sha1()
+    try:
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()[:n]
+    except Exception:
+        return ""
+
+
+def ref_is_probable_image(ref: str) -> bool:
+    ref = strip_url_noise(str(ref or "")).replace("\\", "/")
+    if not ref:
+        return False
+    lower = ref.lower().split("?", 1)[0].split("#", 1)[0]
+    if Path(lower).suffix in IMAGE_EXTS:
+        return True
+    if "/images/" in lower or lower.startswith("images/"):
+        return True
+    return False
+
+
+def html_image_refs(text: str) -> list[str]:
+    refs: list[str] = []
+    for pattern in [
+        r"<img\b[^>]*\bsrc\s*=\s*['\"]([^'\"]+)['\"][^>]*>",
+        r"\b(?:src|href)\s*=\s*['\"]([^'\"]+\.(?:png|jpg|jpeg|webp|gif|bmp|tif|tiff|svg)(?:\?[^'\"]*)?)['\"]",
+    ]:
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            ref = match.group(1).strip()
+            if ref and ref not in refs:
+                refs.append(ref)
+    return refs
+
+
+def json_image_ref_contexts(value, source_file: Path, context: dict | None = None) -> list[dict]:
+    context = dict(context or {})
+    rows: list[dict] = []
+    if isinstance(value, dict):
+        local = dict(context)
+        for key in ["page_idx", "page", "page_id"]:
+            if key in value and local.get("page_idx", "") == "":
+                local["page_idx"] = value.get(key, "")
+        for key in ["bbox", "poly", "box"]:
+            if key in value and local.get("bbox", "") == "":
+                local["bbox"] = value.get(key, "")
+        for key in ["block_id", "line_id", "span_id", "id"]:
+            if key in value and local.get("block_id", "") == "":
+                local["block_id"] = value.get(key, "")
+        for key in ["type", "category", "label", "block_type"]:
+            if key in value and local.get("block_type", "") == "":
+                local["block_type"] = value.get(key, "")
+        for key, item in value.items():
+            if isinstance(item, str) and ref_is_probable_image(item):
+                rows.append({
+                    "source_ref_kind": "json",
+                    "source_file": source_file,
+                    "source_key": str(key),
+                    "source_ref": item,
+                    "page_idx": local.get("page_idx", ""),
+                    "block_id": local.get("block_id", ""),
+                    "bbox": json.dumps(local.get("bbox", ""), ensure_ascii=False) if not isinstance(local.get("bbox", ""), str) else local.get("bbox", ""),
+                    "block_type": local.get("block_type", ""),
+                })
+            rows.extend(json_image_ref_contexts(item, source_file, local))
+    elif isinstance(value, list):
+        for item in value:
+            rows.extend(json_image_ref_contexts(item, source_file, context))
+    elif isinstance(value, str) and ref_is_probable_image(value):
+        rows.append({
+            "source_ref_kind": "json",
+            "source_file": source_file,
+            "source_key": "",
+            "source_ref": value,
+            "page_idx": context.get("page_idx", ""),
+            "block_id": context.get("block_id", ""),
+            "bbox": json.dumps(context.get("bbox", ""), ensure_ascii=False) if not isinstance(context.get("bbox", ""), str) else context.get("bbox", ""),
+            "block_type": context.get("block_type", ""),
+        })
+    return rows
+
+
+def evidence_source_files(src_folder: Path) -> tuple[list[Path], list[Path], list[Path]]:
+    json_files = sorted([p for p in src_folder.rglob("*.json") if p.is_file()], key=lambda p: natural_key(str(p)))
+    html_files = sorted([p for p in src_folder.rglob("*.html") if p.is_file()], key=lambda p: natural_key(str(p)))
+    pdf_files = sorted([p for p in src_folder.rglob("*.pdf") if p.is_file()], key=lambda p: natural_key(str(p)))
+    return json_files, html_files, pdf_files
+
+
+def collect_evidence_image_contexts(
+    src_folder: Path,
+    full_md: Path,
+    image_files: list[Path],
+    image_ref_sources: set[str],
+) -> tuple[dict[Path, list[dict]], list[dict], dict[Path, dict[str, list[str]]]]:
+    contexts_by_image: dict[Path, list[dict]] = {}
+    missing_rows: list[dict] = []
+    refs_by_text_file: dict[Path, dict[str, list[str]]] = {}
+
+    def add_context(ref: str, source_file: Path, source_kind: str, **extra) -> None:
+        if is_remote_url(ref):
+            missing_rows.append({"clean_name": "", "source_folder": str(src_folder), "problem": f"remote_{source_kind}_image_ref", "reference": ref})
+            return
+        found = locate_local_asset(ref, source_file.parent if source_file.exists() else src_folder, image_files) or locate_local_asset(ref, src_folder, image_files)
+        if found is None:
+            missing_rows.append({"clean_name": "", "source_folder": str(src_folder), "problem": f"missing_{source_kind}_image", "reference": ref})
+            return
+        row = {
+            "source_ref_kind": source_kind,
+            "source_file": source_file,
+            "source_ref": ref,
+            "page_idx": extra.get("page_idx", ""),
+            "block_id": extra.get("block_id", ""),
+            "bbox": extra.get("bbox", ""),
+            "block_type": extra.get("block_type", ""),
+        }
+        contexts_by_image.setdefault(found, []).append(row)
+        refs_by_text_file.setdefault(source_file, {}).setdefault(ref, [])
+
+    if "md" in image_ref_sources and full_md.exists():
+        for ref in find_image_refs(read_text_safely(full_md)):
+            add_context(ref, full_md, "md")
+
+    json_files, html_files, _pdf_files = evidence_source_files(src_folder)
+    if "json" in image_ref_sources:
+        for jf in json_files:
+            data = read_json_safely(jf, default=None)
+            for ctx in json_image_ref_contexts(data, jf):
+                add_context(
+                    str(ctx.get("source_ref", "")),
+                    jf,
+                    "json",
+                    page_idx=ctx.get("page_idx", ""),
+                    block_id=ctx.get("block_id", ""),
+                    bbox=ctx.get("bbox", ""),
+                    block_type=ctx.get("block_type", ""),
+                )
+
+    if "html" in image_ref_sources:
+        for hf in html_files:
+            for ref in html_image_refs(read_text_safely(hf)):
+                add_context(ref, hf, "html")
+
+    return contexts_by_image, missing_rows, refs_by_text_file
+
+
+def classify_evidence_image(image: Path, contexts: list[dict], *, keep_unreferenced_candidates: bool = True) -> tuple[str, str, str, str, str, str, str, str]:
+    w, h, aspect, size_bytes = image_metrics_from_file(image)
+    kinds = {str(c.get("source_ref_kind", "")) for c in contexts}
+    block_types = " ".join(str(c.get("block_type", "")) for c in contexts).lower()
+    usage_bucket = "unreferenced_candidate"
+    candidate_kind = "unknown"
+    keep_decision = "omit"
+    review_status = "not_needed"
+    reason_parts: list[str] = []
+
+    if "md" in kinds:
+        usage_bucket = "markdown_asset"
+        keep_decision = "keep"
+        review_status = "active"
+        reason_parts.append("referenced_by_markdown")
+    elif "json" in kinds or "html" in kinds:
+        usage_bucket = "evidence_only"
+        keep_decision = "keep"
+        review_status = "review"
+        reason_parts.append("referenced_by_json_or_html")
+
+    if any(token in block_types for token in ["equation", "formula", "interline_equation", "inline_equation"]):
+        candidate_kind = "equation_or_expression"
+    elif "table" in block_types:
+        candidate_kind = "table_candidate"
+    elif any(token in block_types for token in ["figure", "image", "chart", "diagram"]):
+        candidate_kind = "diagram_candidate"
+
+    try:
+        ar = float(aspect)
+    except Exception:
+        ar = 0.0
+    try:
+        wi, hi = int(w), int(h)
+    except Exception:
+        wi = hi = 0
+    try:
+        size = int(size_bytes)
+    except Exception:
+        size = 0
+
+    if candidate_kind == "unknown":
+        if ar >= 6.0 or (ar > 0 and ar <= 1.0 / 6.0):
+            candidate_kind = "equation_or_expression"
+            reason_parts.append("extreme_aspect_ratio")
+        elif wi >= 220 and hi >= 120:
+            candidate_kind = "diagram_candidate"
+            reason_parts.append("large_balanced_or_tall_image")
+        elif wi <= 45 and hi <= 45:
+            candidate_kind = "qed_or_tiny_symbol"
+            reason_parts.append("tiny_square_or_symbol")
+        elif size <= 2500:
+            candidate_kind = "logo_or_repeated_noise"
+            reason_parts.append("small_file")
+
+    if keep_decision == "omit" and keep_unreferenced_candidates and candidate_kind in {"equation_or_expression", "table_candidate", "diagram_candidate"}:
+        keep_decision = "keep"
+        review_status = "review"
+        usage_bucket = "evidence_only"
+        reason_parts.append("unreferenced_but_evidence_candidate")
+
+    if keep_decision == "omit":
+        usage_bucket = "omitted_noise"
+        review_status = "omitted"
+        reason_parts.append("not_referenced_by_md_json_html_and_not_kept_candidate")
+
+    return usage_bucket, candidate_kind, keep_decision, review_status, w, h, aspect, ";".join(reason_parts)
+
+
+def find_original_return_zip_for_folder(project: Path, src_folder: Path) -> Path | None:
+    for folder in [src_folder] + list(src_folder.parents):
+        candidate = folder / "original_return.zip"
+        if candidate.exists() and candidate.is_file():
+            return candidate
+        try:
+            folder.relative_to(project)
+        except Exception:
+            break
+    return None
+
+
+def should_cleanup_promoted_source(project: Path, src_folder: Path, original_zip: Path | None, storage_mode: str, cleanup_source: bool) -> bool:
+    if storage_mode != "promote" or not cleanup_source or original_zip is None:
+        return False
+    try:
+        src_folder.resolve().relative_to((role_path(project, "api_return_dir", "03_return_inbox/api")).resolve())
+        return True
+    except Exception:
+        return False
+
+
+def parse_image_ref_sources(value: str) -> set[str]:
+    items = {x.strip().lower() for x in re.split(r"[,;]", str(value or "")) if x.strip()}
+    return items or {"md", "json", "html"}
+
+
+def normalize_one_api_return(
+    project: Path,
+    src_folder: Path,
+    out_dir: Path | None,
+    overwrite: bool,
+    *,
+    storage_mode: str = "promote",
+    image_scope: str = "referenced-evidence",
+    image_name_mode: str = "compact",
+    image_ref_sources: str = "md,json,html",
+    keep_original_zip: bool = True,
+    cleanup_source: bool = False,
+    write_debug_rename_map: bool = False,
+) -> tuple[dict, list[dict], list[dict], list[dict]]:
     full_md = src_folder / "full.md"
     if not full_md.exists():
         found = find_full_md_under(src_folder)
@@ -4261,11 +4704,20 @@ def normalize_one_api_return(project: Path, src_folder: Path, out_dir: Path, ove
                 "clean_name": "",
                 "output_folder": "",
                 "status": "missing_full_md",
-                "referenced_images": "",
-                "active_images_copied": "",
+                "storage_mode": storage_mode,
+                "image_scope": image_scope,
+                "image_name_mode": image_name_mode,
+                "image_ref_sources": image_ref_sources,
+                "markdown_images": "",
+                "evidence_images": "",
+                "omitted_images": "",
                 "missing_images": "",
-                "unused_images": "",
+                "json_files_rewritten": "",
+                "html_files_rewritten": "",
                 "evidence_files": "",
+                "evidence_manifest": "",
+                "image_inventory": "",
+                "source_cleanup": "",
                 "notes": "",
             }, [], [], []
         full_md = found
@@ -4273,9 +4725,14 @@ def normalize_one_api_return(project: Path, src_folder: Path, out_dir: Path, ove
 
     data_id = api_return_data_id(project, src_folder)
     clean_name = mineru_data_id_from_upload_row({"chunk_id": data_id})
-    chunk_dir = out_dir / clean_name
-    active_img_dir = chunk_dir / "images"
-    clean_md_path = chunk_dir / f"{clean_name}.md"
+    paths = active_chunk_paths(project, clean_name)
+    chunk_dir = paths["chunk_dir"]
+    active_img_dir = paths["images_dir"]
+    evidence_dir = paths["evidence_dir"]
+    evidence_images_dir = paths["evidence_images_dir"]
+    evidence_json_dir = paths["evidence_json_dir"]
+    clean_md_path = paths["markdown"]
+
     if chunk_dir.exists() and not overwrite:
         return {
             "source_folder": str(src_folder),
@@ -4283,97 +4740,270 @@ def normalize_one_api_return(project: Path, src_folder: Path, out_dir: Path, ove
             "clean_name": clean_name,
             "output_folder": str(chunk_dir),
             "status": "skipped_exists",
-            "referenced_images": "",
-            "active_images_copied": "",
+            "storage_mode": storage_mode,
+            "image_scope": image_scope,
+            "image_name_mode": image_name_mode,
+            "image_ref_sources": image_ref_sources,
+            "markdown_images": "",
+            "evidence_images": "",
+            "omitted_images": "",
             "missing_images": "",
-            "unused_images": "",
+            "json_files_rewritten": "",
+            "html_files_rewritten": "",
             "evidence_files": "",
+            "evidence_manifest": rel_to_project(project, paths["evidence_manifest"]) if paths["evidence_manifest"].exists() else "",
+            "image_inventory": rel_to_project(project, paths["image_inventory"]) if paths["image_inventory"].exists() else "",
+            "source_cleanup": "",
             "notes": "",
         }, [], [], []
     if chunk_dir.exists() and overwrite:
         shutil.rmtree(chunk_dir)
+
     chunk_dir.mkdir(parents=True, exist_ok=True)
     active_img_dir.mkdir(parents=True, exist_ok=True)
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    evidence_images_dir.mkdir(parents=True, exist_ok=True)
+    evidence_json_dir.mkdir(parents=True, exist_ok=True)
 
-    md = read_text_safely(full_md)
-    refs = find_image_refs(md)
+    md_text = read_text_safely(full_md)
     image_files = all_image_files(src_folder)
-    mapping: dict[str, str] = {}
-    source_to_new: dict[Path, str] = {}
+    ref_sources = parse_image_ref_sources(image_ref_sources)
+    contexts_by_image, missing_rows, _refs_by_text = collect_evidence_image_contexts(src_folder, full_md, image_files, ref_sources)
+
+    kept_images: list[Path] = []
+    omitted_images: list[Path] = []
+    inventory_rows: list[dict] = []
     asset_rows: list[dict] = []
-    missing_rows: list[dict] = []
-    used_names: set[str] = set()
+    debug_rows: list[dict] = []
+    md_mapping: dict[str, str] = {}
+    json_html_mapping: dict[str, str] = {}
+    source_to_main_ref: dict[Path, str] = {}
+    source_to_evidence_ref: dict[Path, str] = {}
+    used_main: set[str] = set()
+    used_evidence: set[str] = set()
     book_tag = compact_book_tag(project)
     chunk_tag = infer_client_chunk_tag(src_folder)
 
-    for counter, ref in enumerate(refs, start=1):
-        if is_remote_url(ref):
-            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "remote_url_in_api_md", "reference": ref})
-            continue
-        found = locate_local_asset(ref, src_folder, image_files)
-        if found is None:
-            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "missing_image", "reference": ref})
-            continue
-        if found in source_to_new:
-            mapping[ref] = source_to_new[found]
-            continue
-        new_img_name, naming_status = output_client_image_name(found, counter, book_tag, chunk_tag, used_names)
-        new_rel = f"images/{new_img_name}"
-        dest = active_img_dir / new_img_name
-        try:
-            copy_file_safely(found, dest, overwrite=True)
-            mapping[ref] = new_rel
-            source_to_new[found] = new_rel
-            asset_rows.append({
-                "clean_name": clean_name,
-                "source_folder": str(src_folder),
-                "old_ref": ref,
-                "source_image": str(found),
-                "final_ref": new_rel,
-                "final_image": str(dest),
-                "status": naming_status,
-                "note": "api_return",
-            })
-        except Exception as e:
-            missing_rows.append({"clean_name": clean_name, "source_folder": str(src_folder), "problem": "copy_failed", "reference": ref})
-            asset_rows.append({
-                "clean_name": clean_name,
-                "source_folder": str(src_folder),
-                "old_ref": ref,
-                "source_image": str(found),
-                "final_ref": new_rel,
-                "final_image": str(dest),
-                "status": "copy_failed",
-                "note": repr(e),
+    if image_scope == "all":
+        candidate_images = list(image_files)
+    else:
+        candidate_images = list(dict.fromkeys(list(contexts_by_image.keys()) + list(image_files)))
+
+    markdown_images = 0
+    evidence_images = 0
+    for counter, image in enumerate(sorted(candidate_images, key=lambda p: natural_key(str(p))), start=1):
+        contexts = contexts_by_image.get(image, [])
+        usage_bucket, candidate_kind, keep_decision, review_status, w, h, aspect, reason = classify_evidence_image(
+            image,
+            contexts,
+            keep_unreferenced_candidates=(image_scope in {"referenced-evidence", "candidates", "all"}),
+        )
+        if image_scope == "referenced-only" and not contexts:
+            keep_decision = "omit"
+            usage_bucket = "omitted_noise"
+            review_status = "omitted"
+            reason = (reason + ";" if reason else "") + "image_scope_referenced_only"
+
+        suffix = image.suffix.lower() or ".img"
+        if image_name_mode == "preserve":
+            main_name = safe_filename_for_copy(image.name, max_stem_len=72, default_ext=suffix)
+            evidence_name = main_name
+        else:
+            main_name = make_short_image_name(counter, book_tag, chunk_tag, suffix, used_main)
+            evidence_name = make_short_image_name(counter, book_tag, chunk_tag, suffix, used_evidence)
+
+        source_ref_kind_set = {str(c.get("source_ref_kind", "")) for c in contexts if c.get("source_ref_kind")}
+        source_ref_kinds = sorted(source_ref_kind_set)
+        source_refs = sorted({str(c.get("source_ref", "")) for c in contexts if c.get("source_ref")})
+        page_idx = next((str(c.get("page_idx", "")) for c in contexts if str(c.get("page_idx", "")) != ""), "")
+        block_id = next((str(c.get("block_id", "")) for c in contexts if str(c.get("block_id", "")) != ""), "")
+        bbox = next((str(c.get("bbox", "")) for c in contexts if str(c.get("bbox", "")) != ""), "")
+
+        current_path = ""
+        if keep_decision == "keep":
+            kept_images.append(image)
+            if "md" in source_ref_kinds:
+                dest = active_img_dir / main_name
+                copy_file_safely(image, dest, overwrite=True)
+                main_ref = f"images/{main_name}"
+                source_to_main_ref[image] = main_ref
+                markdown_images += 1
+                current_path = rel_to_project(project, dest)
+                for ref in source_refs:
+                    if any(c.get("source_ref") == ref and c.get("source_ref_kind") == "md" for c in contexts):
+                        md_mapping[ref] = main_ref
+                asset_rows.append({
+                    "clean_name": clean_name,
+                    "source_folder": str(src_folder),
+                    "old_ref": "",
+                    "source_image": str(image),
+                    "final_ref": main_ref,
+                    "final_image": str(dest),
+                    "status": usage_bucket,
+                    "note": f"{candidate_kind};{reason}",
+                })
+            if source_ref_kind_set - {"md"} or usage_bucket == "evidence_only":
+                dest = evidence_images_dir / evidence_name
+                copy_file_safely(image, dest, overwrite=True)
+                evidence_ref = f"../images/{evidence_name}"
+                source_to_evidence_ref[image] = evidence_ref
+                evidence_images += 1
+                current_path = current_path or rel_to_project(project, dest)
+                for ref in source_refs:
+                    if any(c.get("source_ref") == ref and c.get("source_ref_kind") in {"json", "html"} for c in contexts):
+                        json_html_mapping[ref] = evidence_ref
+                asset_rows.append({
+                    "clean_name": clean_name,
+                    "source_folder": str(src_folder),
+                    "old_ref": "",
+                    "source_image": str(image),
+                    "final_ref": evidence_ref,
+                    "final_image": str(dest),
+                    "status": usage_bucket,
+                    "note": f"{candidate_kind};{reason}",
+                })
+            if not current_path:
+                dest = evidence_images_dir / evidence_name
+                copy_file_safely(image, dest, overwrite=True)
+                current_path = rel_to_project(project, dest)
+                evidence_images += 1
+        else:
+            omitted_images.append(image)
+            current_path = rel_to_project(project, image)
+
+        hash_short = file_hash_short(image, 10)
+        inventory_rows.append({
+            "chunk_id": clean_name,
+            "image_id": f"img_{counter:05d}",
+            "current_path": current_path,
+            "usage_bucket": usage_bucket,
+            "candidate_kind": candidate_kind,
+            "source_ref_kind": "|".join(source_ref_kinds),
+            "source_refs": "|".join(source_refs[:10]),
+            "page_idx": page_idx,
+            "block_id": block_id,
+            "bbox": bbox,
+            "width": w,
+            "height": h,
+            "aspect_ratio": aspect,
+            "file_size_bytes": image.stat().st_size if image.exists() else "",
+            "hash_short": hash_short,
+            "keep_decision": keep_decision,
+            "review_status": review_status,
+            "reason": reason,
+        })
+        if write_debug_rename_map and keep_decision == "keep":
+            debug_rows.append({
+                "source_image": str(image),
+                "main_ref": source_to_main_ref.get(image, ""),
+                "evidence_ref": source_to_evidence_ref.get(image, ""),
+                "hash_short": hash_short,
             })
 
-    rewritten = rewrite_links(md, mapping)
-    write_text_safely(clean_md_path, rewritten)
-    active_sources = set(source_to_new.keys())
-    unused_rows = [{"clean_name": clean_name, "source_folder": str(src_folder), "unused_image": str(img)} for img in image_files if img not in active_sources]
-    evidence_files = evidence_files_for_return(src_folder)
-    evidence_meta = {
+    rewritten_md = replace_refs_in_text(md_text, md_mapping)
+    write_text_safely(clean_md_path, rewritten_md)
+
+    json_files, html_files, pdf_files = evidence_source_files(src_folder)
+    json_rewritten = 0
+    html_rewritten = 0
+    for jf in json_files:
+        rel_name = safe_filename_for_copy(jf.name, max_stem_len=96, default_ext=".json")
+        dst = evidence_json_dir / rel_name
+        new_text = replace_refs_literal(read_text_safely(jf), json_html_mapping)
+        write_text_safely(dst, new_text)
+        if new_text != read_text_safely(jf):
+            json_rewritten += 1
+    for hf in html_files:
+        rel_name = safe_filename_for_copy(hf.name, max_stem_len=96, default_ext=".html")
+        dst = evidence_json_dir / rel_name
+        new_text = replace_refs_literal(read_text_safely(hf), json_html_mapping)
+        write_text_safely(dst, new_text)
+        if new_text != read_text_safely(hf):
+            html_rewritten += 1
+    for pf in pdf_files:
+        if pf.name == "original_return.zip":
+            continue
+        dst = evidence_dir / safe_filename_for_copy(pf.name, max_stem_len=96, default_ext=".pdf")
+        try:
+            copy_file_safely(pf, dst, overwrite=True)
+        except Exception:
+            pass
+
+    original_zip = find_original_return_zip_for_folder(project, src_folder)
+    original_zip_rel = ""
+    if keep_original_zip and original_zip is not None:
+        try:
+            copy_file_safely(original_zip, paths["original_zip"], overwrite=True)
+            original_zip_rel = rel_to_project(project, paths["original_zip"])
+        except Exception:
+            original_zip_rel = ""
+
+    if write_debug_rename_map and debug_rows:
+        write_csv(paths["debug_rename_map"], debug_rows, ["source_image", "main_ref", "evidence_ref", "hash_short"])
+
+    write_csv(paths["image_inventory"], inventory_rows, IMAGE_EVIDENCE_INVENTORY_FIELDS)
+
+    source_cleanup = "not_requested"
+    if should_cleanup_promoted_source(project, src_folder, original_zip, storage_mode, cleanup_source):
+        try:
+            shutil.rmtree(src_folder)
+            source_cleanup = "deleted_extracted_source_after_promote"
+        except Exception as e:
+            source_cleanup = f"cleanup_failed:{repr(e)}"
+
+    evidence_files = [p for p in evidence_dir.rglob("*") if p.is_file()]
+    manifest = {
+        "schema_version": "1",
         "data_id": data_id,
+        "chunk_id": clean_name,
         "source_folder": str(src_folder),
-        "normalized_folder": str(chunk_dir),
-        "full_md": str(full_md),
-        "evidence_files": [str(p) for p in evidence_files],
-        "note": "Evidence remains in the full/evidence inbox (api/client). 04_normalized_mineru contains only assembly assets.",
+        "normalized_folder": rel_to_project(project, chunk_dir),
+        "storage_mode": storage_mode,
+        "backup_policy": "original_zip_only" if original_zip_rel else "no_original_zip_found",
+        "image_ref_sources": sorted(ref_sources),
+        "image_scope": image_scope,
+        "image_name_mode": image_name_mode,
+        "images_seen": len(image_files),
+        "images_kept": len(kept_images),
+        "images_omitted": len(omitted_images),
+        "markdown_images": markdown_images,
+        "evidence_images": evidence_images,
+        "json_files_rewritten": json_rewritten,
+        "html_files_rewritten": html_rewritten,
+        "old_name_logging": "debug_map_only" if write_debug_rename_map else "hash_only",
+        "original_zip": original_zip_rel,
+        "image_inventory": rel_to_project(project, paths["image_inventory"]),
+        "source_cleanup": source_cleanup,
+        "notes": "Active evidence package. The original ZIP is the reversible checkpoint when present.",
     }
-    write_json_safely(chunk_dir / "_mineru_evidence.json", evidence_meta)
+    write_json_safely(paths["evidence_manifest"], manifest)
+    write_json_safely(chunk_dir / "_mineru_evidence.json", manifest)
+
     status = {
         "source_folder": str(src_folder),
         "data_id": data_id,
         "clean_name": clean_name,
         "output_folder": str(chunk_dir),
         "status": "ok",
-        "referenced_images": len(refs),
-        "active_images_copied": len(active_sources),
+        "storage_mode": storage_mode,
+        "image_scope": image_scope,
+        "image_name_mode": image_name_mode,
+        "image_ref_sources": ",".join(sorted(ref_sources)),
+        "markdown_images": markdown_images,
+        "evidence_images": evidence_images,
+        "omitted_images": len(omitted_images),
         "missing_images": len(missing_rows),
-        "unused_images": len(unused_rows),
+        "json_files_rewritten": json_rewritten,
+        "html_files_rewritten": html_rewritten,
         "evidence_files": len(evidence_files),
-        "notes": "evidence_preserved_in_full_return_inbox",
+        "evidence_manifest": rel_to_project(project, paths["evidence_manifest"]),
+        "image_inventory": rel_to_project(project, paths["image_inventory"]),
+        "source_cleanup": source_cleanup,
+        "notes": "active_evidence_package",
     }
+    for row in missing_rows:
+        row["clean_name"] = clean_name
+    unused_rows = [{"clean_name": clean_name, "source_folder": str(src_folder), "unused_image": str(img)} for img in omitted_images]
     return status, missing_rows, unused_rows, asset_rows
 
 
@@ -4404,18 +5034,35 @@ def record_return_identity_from_normalized_api(project: Path, status_rows: list[
 
 def command_normalize_api_returns(args) -> None:
     project = project_path_from_args(args)
-    out_dir = project / getattr(args, "out_dir", "04_normalized_mineru")
-    reports_dir = project / getattr(args, "reports_dir", "07_reports")
-    folders = find_api_return_folders(project, getattr(args, "in_dir", "03_return_inbox/api;03_return_inbox/client"))
+    load_project_storage_layout(project, create=True)
+    out_dir = role_path(project, "normalized_dir", "04_normalized_mineru")
+    reports_dir = role_path(project, "reports_dir", "07_reports")
+    default_in_dir = ";".join([
+        role_relative_path(project, "api_return_dir", "03_return_inbox/api"),
+        role_relative_path(project, "client_return_dir", "03_return_inbox/client"),
+    ])
+    folders = find_api_return_folders(project, getattr(args, "in_dir", default_in_dir) or default_in_dir)
     if not folders:
-        raise SystemExit(f"No full/evidence return folders containing full.md found under {getattr(args, 'in_dir', '03_return_inbox/api;03_return_inbox/client')}")
+        raise SystemExit(f"No full/evidence return folders containing full.md found under {getattr(args, 'in_dir', default_in_dir)}")
     status_rows: list[dict] = []
     missing_rows: list[dict] = []
     unused_rows: list[dict] = []
     asset_rows: list[dict] = []
     updates: dict[str, dict] = {}
     for folder in folders:
-        status, missing, unused, assets = normalize_one_api_return(project, folder, out_dir, overwrite=bool(getattr(args, "overwrite", False)))
+        status, missing, unused, assets = normalize_one_api_return(
+            project,
+            folder,
+            out_dir,
+            overwrite=bool(getattr(args, "overwrite", False)),
+            storage_mode=str(getattr(args, "storage_mode", "promote")),
+            image_scope=str(getattr(args, "image_scope", "referenced-evidence")),
+            image_name_mode=str(getattr(args, "image_name_mode", "compact")),
+            image_ref_sources=str(getattr(args, "image_ref_sources", "md,json,html")),
+            keep_original_zip=not bool(getattr(args, "no_keep_original_zip", False)),
+            cleanup_source=bool(getattr(args, "cleanup_source_extracted", False)),
+            write_debug_rename_map=bool(getattr(args, "write_debug_rename_map", False)),
+        )
         status_rows.append(status)
         missing_rows.extend(missing)
         unused_rows.extend(unused)
@@ -4433,7 +5080,7 @@ def command_normalize_api_returns(args) -> None:
     record_return_identity_from_normalized_api(project, status_rows)
     if updates:
         update_upload_manifest_api_state(project, updates)
-    print(f"Normalized {len(status_rows)} API return folder(s).")
+    print(f"Normalized/promoted {len(status_rows)} full/evidence return folder(s).")
     print(f"Report: {reports_dir / 'api_normalize_report.csv'}")
 
 
@@ -4645,7 +5292,9 @@ def command_index_mineru_evidence(args) -> None:
     base_rel = getattr(args, "in_dir", "03_return_inbox/api")
     folders = find_api_return_folders(project, base_rel)
     if bool(getattr(args, "include_client", False)):
-        folders.extend(find_return_folders(project / "03_return_inbox" / "client"))
+        folders.extend(find_return_folders(role_path(project, "client_return_dir", "03_return_inbox/client")))
+    if not bool(getattr(args, "exclude_normalized", False)):
+        folders.extend(find_active_evidence_chunk_folders(project))
     folders = sorted(set(folders), key=lambda p: natural_key(str(p)))
     index_rows: list[dict] = []
     image_rows: list[dict] = []
@@ -9116,9 +9765,10 @@ def trace_discover_input_paths(project: Path, input_arg: str = "", chunk: str = 
         return [p.resolve()]
     roots: list[Path] = []
     if include_api:
-        roots.append(project / "03_return_inbox" / "api")
+        roots.append(role_path(project, "api_return_dir", "03_return_inbox/api"))
+        roots.append(role_path(project, "normalized_dir", "04_normalized_mineru"))
     if include_client:
-        roots.append(project / "03_return_inbox" / "client")
+        roots.append(role_path(project, "client_return_dir", "03_return_inbox/client"))
     for root in roots:
         if not root.exists():
             continue
@@ -9127,8 +9777,19 @@ def trace_discover_input_paths(project: Path, input_arg: str = "", chunk: str = 
             if chunk and chunk not in str(folder):
                 continue
             paths.append(folder)
+        for manifest in sorted(root.rglob("evidence_manifest.json"), key=lambda p: natural_key(str(p))):
+            folder = manifest.parents[1] if len(manifest.parents) >= 2 else manifest.parent
+            if chunk and chunk not in str(folder):
+                continue
+            paths.append(folder)
+        for md in sorted(root.glob("*/*.md"), key=lambda p: natural_key(str(p))):
+            folder = md.parent
+            if (folder / "evidence").exists():
+                if chunk and chunk not in str(folder):
+                    continue
+                paths.append(folder)
     if not paths:
-        raise SystemExit("No MinerU return folders found. Pass --input folder-or-zip, or use --chunk with 03_return_inbox/api/client.")
+        raise SystemExit("No MinerU return folders found. Pass --input folder-or-zip, or use --chunk with active normalized/api/client evidence folders.")
     return sorted(set(paths), key=lambda p: natural_key(str(p)))
 
 
@@ -10059,6 +10720,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--client-in-dir", default="03_return_inbox/client")
     p.set_defaults(func=command_audit_storage)
 
+    p = sub.add_parser("storage-layout-init", help="Create/reset 01_plan/project_storage_layout.json.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_storage_layout_init)
+
+    p = sub.add_parser("storage-layout-status", help="Report resolved project storage role paths.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_storage_layout_status)
+
     p = sub.add_parser("mineru-api-submit", help="Submit upload queue PDFs through the MinerU standard API signed-upload flow.")
     p.add_argument("--project", default=".")
     p.add_argument("--token-env", default="MINERU_API_TOKEN", help="Environment variable name containing the token, not the token itself.")
@@ -10104,11 +10774,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=int, default=900)
     p.set_defaults(func=command_mineru_api_fetch)
 
-    p = sub.add_parser("normalize-api-returns", help="Normalize full/evidence MinerU returns from API/client inboxes into 04_normalized_mineru while preserving JSON/PDF evidence.")
+    p = sub.add_parser("normalize-api-returns", help="Promote full/evidence MinerU returns into the active normalized/evidence package.")
     p.add_argument("--project", default=".")
-    p.add_argument("--in-dir", default="03_return_inbox/api;03_return_inbox/client", help="Semicolon/comma-separated full/evidence return roots.")
-    p.add_argument("--out-dir", default="04_normalized_mineru")
-    p.add_argument("--reports-dir", default="07_reports")
+    p.add_argument("--in-dir", default="", help="Semicolon/comma-separated full/evidence return roots. Blank uses project_storage_layout roles.")
+    p.add_argument("--out-dir", default="04_normalized_mineru", help="Compatibility only; normalized_dir role in project_storage_layout.json is authoritative.")
+    p.add_argument("--reports-dir", default="07_reports", help="Compatibility only; reports_dir role in project_storage_layout.json is authoritative.")
+    p.add_argument("--storage-mode", choices=["promote", "copy"], default="promote")
+    p.add_argument("--image-scope", choices=["referenced-evidence", "referenced-only", "candidates", "all"], default="referenced-evidence")
+    p.add_argument("--image-name-mode", choices=["compact", "preserve"], default="compact")
+    p.add_argument("--image-ref-sources", default="md,json,html", help="Comma-separated reference sources to scan.")
+    p.add_argument("--no-keep-original-zip", action="store_true", help="Do not copy original_return.zip into the active evidence folder.")
+    p.add_argument("--cleanup-source-extracted", action="store_true", help="After successful promotion, delete extracted API source only when original_return.zip exists.")
+    p.add_argument("--write-debug-rename-map", action="store_true", help="Write optional old-image to new-ref debug map. Off by default to avoid giant path logs.")
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(func=command_normalize_api_returns)
 
@@ -10117,6 +10794,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--in-dir", default="03_return_inbox/api")
     p.add_argument("--reports-dir", default="07_reports")
     p.add_argument("--include-client", action="store_true", help="Also index client return folders under 03_return_inbox/client.")
+    p.add_argument("--exclude-normalized", action="store_true", help="Do not include active normalized/evidence chunk folders.")
     p.set_defaults(func=command_index_mineru_evidence)
 
     p = sub.add_parser("inspect-mineru-evidence", help="Write a focused Markdown summary for one API evidence chunk.")
