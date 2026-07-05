@@ -1235,6 +1235,739 @@ def section3_write_report_registry(project: Path, report_paths: list[Path], sour
     write_csv(registry, list(existing.values()), fields)
 
 
+
+
+# ---------------------------------------------------------------------------
+# Section 3 unified return-object status
+# ---------------------------------------------------------------------------
+
+SECTION3_RETURN_OBJECT_SCHEMA_VERSION = "section3.return_object.v1"
+
+SECTION3_UPLOAD_COVERAGE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "upload_index", "page_start", "page_end", "quality",
+    "expected_pdf_suffix", "current_return_status", "best_source_adapter",
+    "return_shape", "markdown_status", "json_status", "debug_pdf_status",
+    "image_status", "normalized_status", "evidence_status",
+    "retry_status", "retry_reason_code", "recommended_action", "exception_count",
+]
+
+SECTION3_REUPLOAD_QUEUE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "upload_index", "page_start", "page_end", "quality",
+    "preferred_route", "reason_code", "last_source_adapter", "last_status",
+    "attempt_count", "recommended_command", "notes_code",
+]
+
+SECTION3_RETURN_GROUP_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "return_group_id", "source_group", "source_adapter", "artifact_mode",
+    "identity_match_status", "chunk_count", "file_count", "total_bytes",
+    "status", "notes_code",
+]
+
+SECTION3_RETURN_OBJECT_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "upload_index", "source_adapters_seen", "selected_source_adapter",
+    "return_completeness", "return_shape", "markdown_status", "json_status",
+    "debug_pdf_status", "image_status", "adoption_status", "retry_status",
+    "retry_reason_code", "selected_observation_count",
+]
+
+SECTION3_EXCEPTION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "exception_id", "project_id", "chunk_id", "phase", "severity",
+    "item_kind", "location_group", "relative_path", "reason_code",
+    "observed_value", "expected_value", "action_required", "status",
+]
+
+
+def section3_reports_dir(project: Path) -> Path:
+    out = role_path(project, "reports_dir", "07_reports")
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def section3_upload_rows(project: Path) -> list[dict]:
+    return read_csv(project / "01_plan" / "upload_manifest.csv")
+
+
+def section3_has_upload_scheme(project: Path) -> bool:
+    return bool(section3_upload_rows(project))
+
+
+def section3_upload_chunk_id(row: dict) -> str:
+    chunk_id = str(row.get("chunk_id") or "").strip()
+    if chunk_id:
+        return chunk_id
+    expected = str(row.get("expected_pdf_name") or "").strip()
+    if expected:
+        return Path(expected).stem
+    unit = str(row.get("unit_id") or "pages").strip() or "pages"
+    start = str(row.get("pdf_start") or "").strip()
+    end = str(row.get("pdf_end") or "").strip()
+    idx = str(row.get("upload_index") or "").strip()
+    if start and end:
+        return sanitize_name(f"{idx}_{unit}_p{int(float(start)):04d}-p{int(float(end)):04d}") if idx else sanitize_name(f"{unit}_p{int(float(start)):04d}-p{int(float(end)):04d}")
+    return sanitize_name(unit or expected or "unknown_chunk")
+
+
+def section3_expected_pdf_suffix(row: dict) -> str:
+    value = str(row.get("expected_pdf_name") or "").strip()
+    if value:
+        return value
+    chunk_id = section3_upload_chunk_id(row)
+    return f"{chunk_id}.pdf" if chunk_id else ""
+
+
+def section3_client_folder_upload_stem(name: str) -> str:
+    """Strip MinerU client task suffix: <upload>.pdf-<uuid/random> -> <upload>."""
+    clean = str(name or "").strip()
+    m = re.match(r"^(?P<stem>.+?)\.pdf-[A-Za-z0-9][A-Za-z0-9._-]{6,}$", clean, flags=re.IGNORECASE)
+    if m:
+        return m.group("stem")
+    if clean.lower().endswith(".pdf"):
+        return clean[:-4]
+    return clean
+
+
+def section3_candidate_names_for_path(path: Path | str, extra: list[str] | None = None) -> list[str]:
+    p = Path(str(path))
+    names = [p.name, p.stem, section3_client_folder_upload_stem(p.name), section3_client_folder_upload_stem(p.stem)]
+    for part in reversed(p.parts[-4:]):
+        names.append(part)
+        names.append(section3_client_folder_upload_stem(part))
+    if extra:
+        names.extend([str(x) for x in extra if str(x).strip()])
+    # Keep order while removing empty duplicates.
+    seen: set[str] = set()
+    out: list[str] = []
+    for name in names:
+        name = str(name or "").strip()
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
+def section3_resolve_upload_identity(project: Path, candidate_names: list[str]) -> dict:
+    rows = section3_upload_rows(project)
+    if not rows:
+        return {
+            "chunk_id": "",
+            "upload_index": "",
+            "page_start": "",
+            "page_end": "",
+            "quality": "",
+            "identity_match_status": "no_upload_scheme",
+            "identity_match_method": "none",
+            "identity_confidence": "none",
+            "score": 0,
+        }
+    idx, score, reason, _candidates = best_upload_manifest_match_from_names(project, candidate_names)
+    if idx is not None and 0 <= idx < len(rows) and score >= 200:
+        row = rows[idx]
+        return {
+            "chunk_id": section3_upload_chunk_id(row),
+            "upload_index": row.get("upload_index", ""),
+            "page_start": row.get("pdf_start", ""),
+            "page_end": row.get("pdf_end", ""),
+            "quality": row.get("quality", ""),
+            "identity_match_status": "matched",
+            "identity_match_method": f"upload_manifest:{reason}",
+            "identity_confidence": "high" if score >= 600 else "medium",
+            "score": score,
+        }
+    parsed = strip_known_return_wrappers(candidate_names[0] if candidate_names else "")
+    return {
+        "chunk_id": parsed,
+        "upload_index": "",
+        "page_start": "",
+        "page_end": "",
+        "quality": "",
+        "identity_match_status": "unmatched",
+        "identity_match_method": "none",
+        "identity_confidence": "none",
+        "score": score,
+    }
+
+
+def section3_upload_match_exists(project: Path, candidate_names: list[str]) -> bool:
+    if not section3_has_upload_scheme(project):
+        return True
+    return section3_resolve_upload_identity(project, candidate_names).get("identity_match_status") == "matched"
+
+
+def section3_relative_group(project: Path, path: Path | str) -> tuple[str, str]:
+    group, _base, suffix = section3_path_group_for(project, Path(path))
+    return group, suffix
+
+
+def section3_artifact_mode_for_path(path: Path) -> str:
+    suffix = path.suffix.lower()
+    name = path.name.lower()
+    if suffix == ".md":
+        return "markdown"
+    if suffix == ".json" or section3_file_looks_like_json(path):
+        return "json"
+    if suffix == ".pdf":
+        return "pdf_debug"
+    if suffix in IMAGE_EXTS:
+        return "images"
+    if suffix in {".html", ".htm"}:
+        return "html"
+    if name == "original_return.zip" or suffix == ".zip":
+        return "zip"
+    return "unknown"
+
+
+def section3_file_looks_like_json(path: Path) -> bool:
+    if path.suffix.lower() == ".json":
+        return True
+    if not path.exists() or not path.is_file():
+        return False
+    if path.suffix.lower() in IMAGE_EXTS | {".pdf", ".md", ".html", ".htm", ".zip"}:
+        return False
+    try:
+        raw = path.read_bytes()[:4096].lstrip()
+    except Exception:
+        return False
+    if not raw or raw[:1] not in {b"{", b"["}:
+        return False
+    try:
+        json.loads(raw.decode("utf-8", errors="replace"))
+        return True
+    except Exception:
+        return False
+
+
+def section3_folder_artifact_mode(folder: Path) -> str:
+    names = [str(p.relative_to(folder)).replace("\\", "/") for p in folder.rglob("*") if p.is_file()]
+    info = classify_return_member_names(names)
+    if bool(info.get("has_full_md")):
+        return "full_evidence" if (info.get("json_count") or info.get("image_count") or info.get("pdf_count") or info.get("html_count")) else "markdown"
+    if int(info.get("md_count") or 0) > 0 and int(info.get("json_count") or 0) > 0:
+        return "mixed"
+    if int(info.get("md_count") or 0) > 0:
+        return "markdown"
+    if int(info.get("json_count") or 0) > 0:
+        return "json"
+    if int(info.get("image_count") or 0) > 0:
+        return "images"
+    return "unknown"
+
+
+def section3_observation_status_from_api_state(state: str, full_zip_url: str = "") -> tuple[str, str, str]:
+    state_l = str(state or "").strip().lower()
+    if state_l in {"done", "success", "succeeded"}:
+        if full_zip_url:
+            return "available", "api_result_done", "API_DONE_HAS_ZIP"
+        return "missing_result_url", "api_result_done_no_zip", "API_DONE_MISSING_FULL_ZIP_URL"
+    if state_l in {"failed", "fail", "error"}:
+        return "failed", "api_failed", "API_FAILED"
+    if state_l in {"running", "pending", "waiting-file", "waiting_file", "submitted", "processing"}:
+        return "running", "api_running", "API_RUNNING"
+    if state_l:
+        return state_l, "api_status", "API_STATUS"
+    return "unknown", "api_status_unknown", "API_STATUS_UNKNOWN"
+
+
+def section3_make_observation(
+    project: Path,
+    *,
+    source_adapter: str,
+    physical_kind: str,
+    artifact_mode: str,
+    path: Path | str,
+    candidate_names: list[str],
+    status: str = "available",
+    notes_code: str = "",
+    file_count: int | None = None,
+    total_bytes: int | None = None,
+    api_state: str = "",
+    api_batch_id: str = "",
+) -> dict:
+    path_obj = Path(str(path))
+    source_group, source_suffix = section3_relative_group(project, path_obj)
+    identity = section3_resolve_upload_identity(project, candidate_names)
+    files = section3_dir_file_paths(path_obj) if path_obj.exists() else []
+    if file_count is None:
+        file_count = len(files) if files else (1 if path_obj.suffix else 0)
+    if total_bytes is None:
+        total_bytes = sum(file_size_safely(p) for p in files) if files else (file_size_safely(path_obj) if path_obj.exists() and path_obj.is_file() else 0)
+    return {
+        "observation_id": "",
+        "source_adapter": source_adapter,
+        "physical_kind": physical_kind,
+        "artifact_mode": artifact_mode,
+        "identity_hint": "|".join(candidate_names[:6]),
+        "resolved_chunk_id": identity.get("chunk_id", ""),
+        "identity_match_status": identity.get("identity_match_status", ""),
+        "identity_match_method": identity.get("identity_match_method", ""),
+        "identity_confidence": identity.get("identity_confidence", ""),
+        "source_group": source_group,
+        "source_suffix": source_suffix,
+        "path": str(path_obj),
+        "file_count": file_count,
+        "total_bytes": total_bytes,
+        "status": status,
+        "notes_code": notes_code,
+        "api_state": api_state,
+        "api_batch_id": api_batch_id,
+    }
+
+
+def section3_discover_web_observations(project: Path) -> list[dict]:
+    root = project / "03_return_inbox" / "web"
+    if not root.exists():
+        return []
+    observations: list[dict] = []
+    for path in sorted(root.rglob("*"), key=lambda p: natural_key(str(p))):
+        if not path.is_file():
+            continue
+        if "original_return" in path.parts:
+            continue
+        mode = section3_artifact_mode_for_path(path)
+        if mode not in {"markdown", "json"}:
+            continue
+        candidates = section3_candidate_names_for_path(path, [path.parent.name])
+        obs = section3_make_observation(
+            project,
+            source_adapter="web",
+            physical_kind="file",
+            artifact_mode=mode,
+            path=path,
+            candidate_names=candidates,
+            status="available",
+            notes_code="WEB_MD_ONLY" if mode == "markdown" else "WEB_JSON_ONLY",
+        )
+        observations.append(obs)
+    return observations
+
+
+def section3_discover_client_observations(project: Path) -> list[dict]:
+    root = project / "03_return_inbox" / "client"
+    if not root.exists():
+        return []
+    observations: list[dict] = []
+    roots = find_client_return_roots(root)
+    seen: set[Path] = set()
+    for folder in roots:
+        folder = folder.resolve()
+        if folder in seen:
+            continue
+        seen.add(folder)
+        mode = section3_folder_artifact_mode(folder)
+        has_full = bool(find_full_md_under(folder))
+        status = "available" if has_full else "partial"
+        candidates = section3_candidate_names_for_path(folder, [section3_client_folder_upload_stem(folder.name)])
+        observations.append(section3_make_observation(
+            project,
+            source_adapter="client",
+            physical_kind="folder",
+            artifact_mode="full_evidence" if has_full else mode,
+            path=folder,
+            candidate_names=candidates,
+            status=status,
+            notes_code="CLIENT_FULL_FOLDER" if has_full else "CLIENT_FOLDER_PARTIAL",
+        ))
+    return observations
+
+
+def section3_discover_api_observations(project: Path) -> list[dict]:
+    observations: list[dict] = []
+    api_root = project / "03_return_inbox" / "api"
+    if api_root.exists():
+        for folder in find_api_return_folders(project, "03_return_inbox/api"):
+            data_id = api_return_data_id(project, folder)
+            observations.append(section3_make_observation(
+                project,
+                source_adapter="api",
+                physical_kind="folder",
+                artifact_mode="full_evidence",
+                path=folder,
+                candidate_names=section3_candidate_names_for_path(folder, [data_id]),
+                status="available",
+                notes_code="API_FULL_EVIDENCE_FOLDER",
+            ))
+    for row in read_csv(mineru_api_results_path(project)):
+        data_id = str(row.get("data_id") or Path(str(row.get("file_name", ""))).stem).strip()
+        state = str(row.get("state") or "").strip()
+        full_zip_url = str(row.get("full_zip_url") or "").strip()
+        status, _shape, notes = section3_observation_status_from_api_state(state, full_zip_url)
+        pseudo = project / "03_return_inbox" / "api" / str(row.get("api_batch_id") or "api_batch") / (data_id or "unknown")
+        observations.append(section3_make_observation(
+            project,
+            source_adapter="api",
+            physical_kind="api_result",
+            artifact_mode="zip" if full_zip_url else "unknown",
+            path=pseudo,
+            candidate_names=[data_id, str(row.get("file_name", "")), str(row.get("api_batch_id", ""))],
+            status=status,
+            notes_code=notes,
+            file_count=1 if full_zip_url else 0,
+            total_bytes=0,
+            api_state=state,
+            api_batch_id=str(row.get("api_batch_id") or ""),
+        ))
+    return observations
+
+
+def section3_discover_raw_observations(project: Path) -> list[dict]:
+    root = project / "03_return_inbox" / "raw"
+    if not root.exists():
+        return []
+    observations: list[dict] = []
+    for path in sorted(root.rglob("*"), key=lambda p: natural_key(str(p))):
+        if path.is_file():
+            observations.append(section3_make_observation(
+                project,
+                source_adapter="unknown",
+                physical_kind="file",
+                artifact_mode=section3_artifact_mode_for_path(path),
+                path=path,
+                candidate_names=section3_candidate_names_for_path(path),
+                status="quarantined",
+                notes_code="RAW_ORPHAN",
+            ))
+    return observations
+
+
+def section3_discover_return_observations(project: Path) -> list[dict]:
+    observations = (
+        section3_discover_web_observations(project)
+        + section3_discover_client_observations(project)
+        + section3_discover_api_observations(project)
+        + section3_discover_raw_observations(project)
+    )
+    for idx, obs in enumerate(observations, start=1):
+        obs["observation_id"] = f"OBS{idx:05d}"
+    return observations
+
+
+def section3_artifact_status(observations: list[dict], artifact_modes: set[str]) -> str:
+    relevant = [o for o in observations if str(o.get("artifact_mode", "")) in artifact_modes]
+    if not relevant:
+        return "missing"
+    if any(str(o.get("status", "")) in {"available", "adopted", "fetched"} for o in relevant):
+        return "available"
+    if any(str(o.get("status", "")) in {"partial", "missing_result_url"} for o in relevant):
+        return "partial"
+    if any(str(o.get("status", "")) == "failed" for o in relevant):
+        return "failed"
+    if any(str(o.get("status", "")) == "running" for o in relevant):
+        return "running"
+    return str(relevant[-1].get("status", "unknown")) or "unknown"
+
+
+def section3_return_shape_for_observations(observations: list[dict]) -> str:
+    modes = {str(o.get("artifact_mode", "")) for o in observations}
+    statuses = {str(o.get("status", "")) for o in observations}
+    if "full_evidence" in modes:
+        return "full_evidence"
+    if "markdown" in modes and "json" in modes:
+        return "mixed_partial"
+    if "markdown" in modes:
+        return "markdown_only"
+    if "json" in modes:
+        return "json_only"
+    if "zip" in modes and "available" in statuses:
+        return "api_zip_ready"
+    if statuses & {"failed"}:
+        return "failed"
+    if statuses & {"running"}:
+        return "running"
+    return "none"
+
+
+def section3_normalized_status(project: Path, chunk_id: str) -> tuple[str, str, bool, bool]:
+    paths = active_chunk_paths(project, chunk_id)
+    md_exists = paths["markdown"].exists()
+    manifest_exists = paths["evidence_manifest"].exists()
+    chunk_exists = paths["chunk_dir"].exists()
+    if md_exists and manifest_exists:
+        return "normalized_with_evidence", "available", md_exists, manifest_exists
+    if md_exists:
+        return "normalized_markdown_only", "partial", md_exists, manifest_exists
+    if chunk_exists:
+        return "chunk_folder_without_markdown", "partial", md_exists, manifest_exists
+    return "missing", "missing", md_exists, manifest_exists
+
+
+def section3_attempt_count(project: Path, chunk_id: str) -> int:
+    count = 0
+    for row in read_csv(mineru_api_jobs_path(project)):
+        if str(row.get("data_id") or "").strip() == chunk_id:
+            count += 1
+    for row in read_csv(mineru_api_results_path(project)):
+        if str(row.get("data_id") or "").strip() == chunk_id:
+            count += 1
+    return count
+
+
+def section3_selected_adapter(observations: list[dict]) -> str:
+    priority = {"api": 0, "client": 1, "web": 2, "unknown": 9}
+    available = [o for o in observations if str(o.get("status", "")) in {"available", "partial", "failed", "running", "missing_result_url"}]
+    if not available:
+        return "none"
+    available.sort(key=lambda o: (priority.get(str(o.get("source_adapter", "")), 8), natural_key(str(o.get("artifact_mode", "")))))
+    return str(available[0].get("source_adapter", "none")) or "none"
+
+
+def section3_recommend_action(row: dict, observations: list[dict], normalized_status: str, return_shape: str) -> tuple[str, str, str]:
+    if normalized_status.startswith("normalized_with_evidence") or normalized_status == "normalized_markdown_only":
+        return "none", "none", "none"
+    api_obs = [o for o in observations if o.get("source_adapter") == "api"]
+    if any(o.get("status") == "missing_result_url" for o in api_obs):
+        return "fetch_api_result", "API_DONE_MISSING_FULL_ZIP_URL", "api_retry_available"
+    if any(o.get("status") == "available" and o.get("artifact_mode") == "zip" for o in api_obs):
+        return "fetch_api_result", "API_DONE_HAS_ZIP", "api_retry_available"
+    if any(o.get("status") == "failed" for o in api_obs):
+        return "api_retry_failed", "API_FAILED", "api_retry_available"
+    if any(o.get("status") == "running" for o in api_obs):
+        return "wait_for_api", "API_RUNNING", "api_running"
+    if return_shape in {"full_evidence", "markdown_only", "mixed_partial"}:
+        return "normalize_available_return", "RETURN_AVAILABLE", "none"
+    if return_shape == "json_only":
+        return "wait_for_web_pair", "WEB_JSON_WITHOUT_MD", "manual_reupload_needed"
+    pdf_path = upload_pdf_path_for_manifest_row(Path(row.get("_project", ".")), row)
+    if pdf_path is not None:
+        return "api_submit_missing", "MISSING_RETURN", "manual_or_api_upload_needed"
+    return "manual_reupload_client", "MISSING_RETURN_NO_UPLOAD_PDF", "manual_reupload_needed"
+
+
+def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict], list[dict], list[dict], list[dict]]:
+    meta = section3_report_meta()
+    observations = section3_discover_return_observations(project)
+    by_chunk: dict[str, list[dict]] = {}
+    exceptions: list[dict] = []
+    for obs in observations:
+        status = str(obs.get("identity_match_status", ""))
+        chunk_id = str(obs.get("resolved_chunk_id", "")).strip()
+        if status == "matched" and chunk_id:
+            by_chunk.setdefault(chunk_id, []).append(obs)
+        elif status != "no_upload_scheme":
+            exceptions.append({
+                **meta,
+                "exception_id": f"EXC{len(exceptions)+1:05d}",
+                "project_id": project.name,
+                "chunk_id": chunk_id,
+                "phase": "return_discovery",
+                "severity": "warning",
+                "item_kind": str(obs.get("artifact_mode", "")),
+                "location_group": str(obs.get("source_group", "")),
+                "relative_path": str(obs.get("source_suffix", "")),
+                "reason_code": "UNMATCHED_UPLOAD_SCHEME",
+                "observed_value": str(obs.get("identity_hint", "")),
+                "expected_value": "upload_manifest.csv row",
+                "action_required": "inspect_unresolved_return",
+                "status": "open",
+            })
+
+    coverage_rows: list[dict] = []
+    object_rows: list[dict] = []
+    queue_rows: list[dict] = []
+    upload_rows = section3_upload_rows(project)
+    for row in upload_rows:
+        row = dict(row)
+        row["_project"] = str(project)
+        chunk_id = section3_upload_chunk_id(row)
+        obs = by_chunk.get(chunk_id, [])
+        return_shape = section3_return_shape_for_observations(obs)
+        normalized_status, evidence_status, _md_exists, _manifest_exists = section3_normalized_status(project, chunk_id)
+        markdown_status = "available" if normalized_status.startswith("normalized") else section3_artifact_status(obs, {"markdown", "full_evidence"})
+        json_status = section3_artifact_status(obs, {"json", "full_evidence"})
+        debug_pdf_status = section3_artifact_status(obs, {"pdf_debug", "full_evidence"})
+        image_status = section3_artifact_status(obs, {"images", "full_evidence"})
+        selected_adapter = section3_selected_adapter(obs)
+        action, reason, retry_status = section3_recommend_action(row, obs, normalized_status, return_shape)
+        if normalized_status.startswith("normalized"):
+            current = "adopted_complete" if evidence_status == "available" else "adopted_partial"
+        elif return_shape == "none":
+            current = "missing"
+        elif return_shape in {"failed", "running"}:
+            current = return_shape
+        elif return_shape == "json_only":
+            current = "partial_json_only"
+        else:
+            current = "return_available"
+        exception_count = sum(1 for e in exceptions if e.get("chunk_id") == chunk_id)
+        coverage_rows.append({
+            **meta,
+            "chunk_id": chunk_id,
+            "upload_index": row.get("upload_index", ""),
+            "page_start": row.get("pdf_start", ""),
+            "page_end": row.get("pdf_end", ""),
+            "quality": row.get("quality", ""),
+            "expected_pdf_suffix": section3_expected_pdf_suffix(row),
+            "current_return_status": current,
+            "best_source_adapter": selected_adapter,
+            "return_shape": return_shape,
+            "markdown_status": markdown_status,
+            "json_status": json_status,
+            "debug_pdf_status": debug_pdf_status,
+            "image_status": image_status,
+            "normalized_status": normalized_status,
+            "evidence_status": evidence_status,
+            "retry_status": retry_status,
+            "retry_reason_code": reason,
+            "recommended_action": action,
+            "exception_count": exception_count,
+        })
+        object_rows.append({
+            **meta,
+            "chunk_id": chunk_id,
+            "upload_index": row.get("upload_index", ""),
+            "source_adapters_seen": "|".join(sorted({str(o.get("source_adapter", "")) for o in obs if o.get("source_adapter")})),
+            "selected_source_adapter": selected_adapter,
+            "return_completeness": "complete" if current == "adopted_complete" else ("missing" if current == "missing" else "partial"),
+            "return_shape": return_shape,
+            "markdown_status": markdown_status,
+            "json_status": json_status,
+            "debug_pdf_status": debug_pdf_status,
+            "image_status": image_status,
+            "adoption_status": current,
+            "retry_status": retry_status,
+            "retry_reason_code": reason,
+            "selected_observation_count": len(obs),
+        })
+        if action != "none":
+            preferred = "api" if action.startswith("api") or action in {"fetch_api_result", "wait_for_api"} else ("web" if "web" in reason.lower() else "client")
+            command = ""
+            if action == "api_submit_missing":
+                command = f"python book_pipeline.py mineru-api-submit --project <PROJECT> --chunks {chunk_id}"
+            elif action == "api_retry_failed":
+                command = f"python book_pipeline.py mineru-api-submit --project <PROJECT> --retry-failed --chunks {chunk_id}"
+            elif action == "fetch_api_result":
+                command = "python book_pipeline.py mineru-api-fetch --project <PROJECT>"
+            elif action == "normalize_available_return":
+                command = "python book_pipeline.py ingest-returns --project <PROJECT> --source <RETURN_PATH> --kind auto --normalize"
+            queue_rows.append({
+                **meta,
+                "chunk_id": chunk_id,
+                "upload_index": row.get("upload_index", ""),
+                "page_start": row.get("pdf_start", ""),
+                "page_end": row.get("pdf_end", ""),
+                "quality": row.get("quality", ""),
+                "preferred_route": preferred,
+                "reason_code": reason,
+                "last_source_adapter": selected_adapter,
+                "last_status": current,
+                "attempt_count": section3_attempt_count(project, chunk_id),
+                "recommended_command": command,
+                "notes_code": action,
+            })
+
+    # Group observations without repeating full paths.
+    grouped: dict[tuple, dict] = {}
+    for obs in observations:
+        key = (
+            obs.get("source_group", ""),
+            obs.get("source_adapter", ""),
+            obs.get("artifact_mode", ""),
+            obs.get("identity_match_status", ""),
+            obs.get("status", ""),
+            obs.get("notes_code", ""),
+        )
+        row = grouped.setdefault(key, {
+            **meta,
+            "return_group_id": "",
+            "source_group": key[0],
+            "source_adapter": key[1],
+            "artifact_mode": key[2],
+            "identity_match_status": key[3],
+            "chunk_count": 0,
+            "file_count": 0,
+            "total_bytes": 0,
+            "status": key[4],
+            "notes_code": key[5],
+            "_chunks": set(),
+        })
+        if obs.get("resolved_chunk_id"):
+            row["_chunks"].add(obs.get("resolved_chunk_id"))
+        row["file_count"] += int(obs.get("file_count") or 0)
+        row["total_bytes"] += int(obs.get("total_bytes") or 0)
+    return_group_rows: list[dict] = []
+    for idx, (_key, row) in enumerate(sorted(grouped.items(), key=lambda kv: natural_key("|".join(map(str, kv[0])))), start=1):
+        chunks = row.pop("_chunks", set())
+        row["return_group_id"] = f"RG{idx:04d}"
+        row["chunk_count"] = len({c for c in chunks if c})
+        return_group_rows.append(row)
+
+    return coverage_rows, queue_rows, return_group_rows, object_rows, exceptions
+
+
+def section3_write_return_status_reports(project: Path, source_command: str = "section3-return-status") -> dict:
+    reports_dir = section3_reports_dir(project)
+    coverage_rows, queue_rows, return_group_rows, object_rows, exceptions = section3_build_return_status(project)
+    coverage_path = reports_dir / "section3_upload_coverage.csv"
+    queue_path = reports_dir / "section3_reupload_queue.csv"
+    groups_path = reports_dir / "section3_return_groups.csv"
+    objects_path = reports_dir / "section3_return_objects.csv"
+    exceptions_path = reports_dir / "section3_exceptions.csv"
+
+    write_csv(coverage_path, coverage_rows, SECTION3_UPLOAD_COVERAGE_FIELDS)
+    write_csv(queue_path, queue_rows, SECTION3_REUPLOAD_QUEUE_FIELDS)
+    write_csv(groups_path, return_group_rows, SECTION3_RETURN_GROUP_FIELDS)
+    write_csv(objects_path, object_rows, SECTION3_RETURN_OBJECT_FIELDS)
+
+    existing_exceptions = read_csv(exceptions_path)
+    kept = [r for r in existing_exceptions if str(r.get("phase", "")) != "return_discovery"]
+    write_csv(exceptions_path, kept + exceptions, SECTION3_EXCEPTION_FIELDS)
+    section3_write_report_registry(project, [coverage_path, queue_path, groups_path, objects_path, exceptions_path], source_command)
+
+    total = len(coverage_rows)
+    passed = sum(1 for r in coverage_rows if str(r.get("recommended_action", "")) == "none")
+    missing = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) == "missing")
+    partial = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")).startswith("partial") or str(r.get("return_shape", "")) in {"json_only", "mixed_partial"})
+    failed = sum(1 for r in coverage_rows if "failed" in str(r.get("current_return_status", "")).lower() or "FAILED" in str(r.get("retry_reason_code", "")))
+    return {
+        "total": total,
+        "passed": passed,
+        "missing": missing,
+        "partial": partial,
+        "failed": failed,
+        "queue": len(queue_rows),
+        "coverage_path": coverage_path,
+        "queue_path": queue_path,
+        "groups_path": groups_path,
+        "objects_path": objects_path,
+        "exceptions_path": exceptions_path,
+    }
+
+
+def command_section3_return_status(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_return_status_reports(project, source_command="section3-return-status")
+    print(
+        "Section 3 upload coverage: "
+        f"{summary['passed']}/{summary['total']} passed, "
+        f"missing={summary['missing']}, partial={summary['partial']}, failed={summary['failed']}, "
+        f"queue={summary['queue']}."
+    )
+    if summary["queue"]:
+        print("Warning: missing/failed/partial return items exist. Inspect the coverage or reupload queue before assuming Section 3 is complete.")
+    else:
+        print("All expected upload chunks have passed Section 3 return coverage.")
+    print(f"Coverage: {summary['coverage_path']}")
+    print(f"Reupload queue: {summary['queue_path']}")
+
+
+def command_section3_reupload_queue(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_return_status_reports(project, source_command="section3-reupload-queue")
+    rows = read_csv(summary["queue_path"])
+    if not rows:
+        print("No Section 3 reupload/retry actions currently recommended.")
+    else:
+        print(f"Section 3 reupload/retry queue has {len(rows)} row(s): {summary['queue_path']}")
+        for row in rows[:20]:
+            print(f"- {row.get('chunk_id')}: {row.get('recommended_action')} ({row.get('reason_code')})")
+        if len(rows) > 20:
+            print(f"... {len(rows) - 20} more. Open the CSV for full details.")
+
+
+
 def default_project_storage_layout() -> dict:
     return {
         "schema_version": "1",
@@ -2562,6 +3295,7 @@ def command_normalize_client(args) -> None:
     write_csv(reports_dir / "client_missing_images.csv", missing_rows, ["clean_name", "source_folder", "problem", "reference"])
     write_csv(reports_dir / "client_unused_images.csv", unused_rows, ["clean_name", "source_folder", "unused_image"])
     record_return_identity_from_normalized_client(project, status_rows)
+    section3_write_return_status_reports(project, source_command="normalize-client")
     print(f"Normalized {len(status_rows)} client return folder(s). Asset rows: {len(asset_rows)}.")
 
 
@@ -3948,6 +4682,18 @@ def command_normalize_web(args) -> None:
     status_rows, asset_rows, failed_rows = [], [], []
     for md_file in md_files:
         try:
+            if not section3_upload_match_exists(project, section3_candidate_names_for_path(md_file, [md_file.parent.name])):
+                status_rows.append({
+                    "source_file": str(md_file),
+                    "clean_name": "",
+                    "output_folder": "",
+                    "status": "skipped_unmatched_upload_scheme",
+                    "image_refs_found": "",
+                    "remote_images_downloaded": "",
+                    "local_images_copied": "",
+                    "failed_downloads": "",
+                })
+                continue
             clean_override = web_normalize_clean_name_for_md(md_file, in_dir, parent_counts)
             status, assets, failed = normalize_one_web_md(
                 md_file,
@@ -4000,6 +4746,7 @@ def command_normalize_web(args) -> None:
             })
     write_csv(reports_dir / "web_download_retry_queue.csv", retry_rows, WEB_RETRY_FIELDS)
     record_return_identity_from_normalized_web(project, status_rows)
+    section3_write_return_status_reports(project, source_command="normalize-web")
     print(f"Normalized {len(status_rows)} web Markdown file(s).")
 
 # -----------------------------------------------------------------------------
@@ -5279,6 +6026,9 @@ def selected_upload_rows_for_mineru_api(project: Path, args) -> list[tuple[int, 
         raise SystemExit("No upload_manifest.csv found. Create the upload queue first.")
     selected: list[tuple[int, dict, Path, str]] = []
     only_missing = bool(getattr(args, "only_missing", False))
+    retry_failed = bool(getattr(args, "retry_failed", False))
+    chunks_text = str(getattr(args, "chunks", "") or "").strip()
+    chunk_filter = {c.strip() for c in re.split(r"[,;\n]+", chunks_text) if c.strip()}
     limit = int(getattr(args, "limit", 0) or 0)
     start_index = str(getattr(args, "start_index", "") or "").strip()
     end_index = str(getattr(args, "end_index", "") or "").strip()
@@ -5294,24 +6044,34 @@ def selected_upload_rows_for_mineru_api(project: Path, args) -> list[tuple[int, 
         except Exception:
             return True
 
+    def in_chunk_filter(row: dict, data_id: str) -> bool:
+        if not chunk_filter:
+            return True
+        names = {data_id, section3_upload_chunk_id(row), str(row.get("expected_pdf_name") or ""), Path(str(row.get("expected_pdf_name") or "")).stem}
+        return bool(names & chunk_filter)
+
     for idx, row in enumerate(rows):
+        data_id = mineru_data_id_from_upload_row(row)
+        if not in_chunk_filter(row, data_id):
+            continue
         if not in_range(row):
             continue
-        if only_missing:
-            state = str(row.get("api_state") or row.get("process_status") or "").lower()
+        state = str(row.get("api_state") or row.get("process_status") or "").lower()
+        if retry_failed:
+            if "failed" not in state and "error" not in state:
+                continue
+        elif only_missing:
             if state in {"done", "normalized", "api_fetched"} or row.get("normalized_path"):
                 continue
         pdf_path = upload_pdf_path_for_manifest_row(project, row)
         if pdf_path is None:
             continue
-        selected.append((idx, row, pdf_path, mineru_data_id_from_upload_row(row)))
+        selected.append((idx, row, pdf_path, data_id))
         if limit and len(selected) >= limit:
             break
     if not selected:
         raise SystemExit("No upload queue PDFs selected/found for MinerU API submission.")
     return selected
-
-
 def update_upload_manifest_api_state(project: Path, updates_by_data_id: dict[str, dict]) -> None:
     path = project / "01_plan" / "upload_manifest.csv"
     rows = read_csv(path)
@@ -5427,6 +6187,7 @@ def command_mineru_api_submit(args) -> None:
         update_upload_manifest_api_state(project, updates)
     if token:
         write_token_usage_row(project, args, token, job_rows)
+    section3_write_return_status_reports(project, source_command="mineru-api-submit")
     print(f"MinerU API submit {'dry-run planned' if bool(getattr(args, 'dry_run', False)) else 'processed'} {len(job_rows)} file(s).")
     print(f"Jobs: {mineru_api_jobs_path(project)}")
 
@@ -5504,6 +6265,7 @@ def command_mineru_api_poll(args) -> None:
     write_csv(mineru_api_results_path(project), result_rows, MINERU_API_RESULT_FIELDS)
     if updates:
         update_upload_manifest_api_state(project, updates)
+    section3_write_return_status_reports(project, source_command="mineru-api-poll")
     done = sum(1 for r in result_rows if r.get("state") == "done")
     failed = sum(1 for r in result_rows if r.get("state") == "failed")
     print(f"Polled {len(api_batch_ids)} API batch(es). Results: {len(result_rows)}, done={done}, failed={failed}.")
@@ -5665,6 +6427,7 @@ def command_mineru_api_fetch(args) -> None:
         upsert_return_identity_rows(project, identity_rows)
     if updates:
         update_upload_manifest_api_state(project, updates)
+    section3_write_return_status_reports(project, source_command="mineru-api-fetch")
     print(f"Fetched/extracted {len(rows)} MinerU API return(s).")
     print(f"Report: {mineru_api_fetch_report_path(project)}")
 
@@ -5716,19 +6479,18 @@ def api_return_data_id(project: Path, folder: Path) -> str:
     meta = find_api_return_meta(folder)
     data_id = str(meta.get("data_id", "")).strip()
     if data_id:
-        return mineru_data_id_from_upload_row({"chunk_id": data_id})
+        return mineru_data_id_from_upload_row({"chunk_id": section3_client_folder_upload_stem(data_id)})
     for part in reversed(folder.parts):
-        if re.search(r"\d{3}.*p\d{3,4}", part):
-            return mineru_data_id_from_upload_row({"chunk_id": part})
+        stripped = section3_client_folder_upload_stem(part)
+        if re.search(r"\d{3}.*p\d{3,4}", stripped):
+            return mineru_data_id_from_upload_row({"chunk_id": stripped})
     try:
         rel = folder.relative_to(mineru_api_root(project))
         if len(rel.parts) >= 2:
-            return mineru_data_id_from_upload_row({"chunk_id": rel.parts[1]})
+            return mineru_data_id_from_upload_row({"chunk_id": section3_client_folder_upload_stem(rel.parts[1])})
     except Exception:
         pass
-    return mineru_data_id_from_upload_row({"chunk_id": folder.name})
-
-
+    return mineru_data_id_from_upload_row({"chunk_id": section3_client_folder_upload_stem(folder.name)})
 def evidence_files_for_return(folder: Path) -> list[Path]:
     exts = {".json", ".pdf"}
     return sorted([p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in exts], key=lambda p: natural_key(str(p)))
@@ -6349,6 +7111,31 @@ def command_normalize_api_returns(args) -> None:
     asset_rows: list[dict] = []
     updates: dict[str, dict] = {}
     for folder in folders:
+        data_id_hint = api_return_data_id(project, folder)
+        if not section3_upload_match_exists(project, section3_candidate_names_for_path(folder, [data_id_hint])):
+            status_rows.append({
+                "source_folder": str(folder),
+                "data_id": data_id_hint,
+                "clean_name": "",
+                "output_folder": "",
+                "status": "skipped_unmatched_upload_scheme",
+                "storage_mode": str(getattr(args, "storage_mode", "promote")),
+                "image_scope": str(getattr(args, "image_scope", "referenced-evidence")),
+                "image_name_mode": str(getattr(args, "image_name_mode", "compact")),
+                "image_ref_sources": str(getattr(args, "image_ref_sources", "md,json,html")),
+                "markdown_images": "",
+                "evidence_images": "",
+                "omitted_images": "",
+                "missing_images": "",
+                "json_files_rewritten": "",
+                "html_files_rewritten": "",
+                "evidence_files": "",
+                "evidence_manifest": "",
+                "image_inventory": "",
+                "source_cleanup": "",
+                "notes": "Return identity does not match upload_manifest.csv; skipped adoption.",
+            })
+            continue
         status, missing, unused, assets = normalize_one_api_return(
             project,
             folder,
@@ -6379,6 +7166,7 @@ def command_normalize_api_returns(args) -> None:
     record_return_identity_from_normalized_api(project, status_rows)
     if updates:
         update_upload_manifest_api_state(project, updates)
+    section3_write_return_status_reports(project, source_command="normalize-api-returns")
     print(f"Normalized/promoted {len(status_rows)} full/evidence return folder(s).")
     print(f"Report: {reports_dir / 'api_normalize_report.csv'}")
 
@@ -9364,7 +10152,9 @@ def classify_return_member_names(names: list[str]) -> dict[str, object]:
         kind = "full_evidence_zip"
     elif has_full_md:
         kind = "full_md_zip"
-    elif md_files:
+    elif md_files or json_files:
+        # Web exports are classified at the member/file level. A ZIP containing
+        # only Markdown or only JSON is just a transport wrapper for web returns.
         kind = "web_zip"
     else:
         kind = "raw_zip"
@@ -9508,12 +10298,48 @@ def copy_web_markdown_package_to_inbox(md_file: Path, web_inbox: Path, overwrite
     return rows
 
 
+
+
+def copy_web_json_package_to_inbox(json_file: Path, web_inbox: Path, overwrite: bool = False, copy_original_return: bool = False) -> list[dict]:
+    """Copy a single web JSON export into the web inbox as a partial return.
+
+    JSON-only web exports are valid observations but they are not enough to create
+    a final normalized Markdown chunk. Section 3 coverage will mark them as
+    waiting for the matching Markdown export.
+    """
+    rows: list[dict] = []
+    web_inbox.mkdir(parents=True, exist_ok=True)
+    package_dir = web_package_dir_for_name(web_inbox, json_file.name)
+    if package_dir.exists() and overwrite:
+        shutil.rmtree(package_dir)
+    if package_dir.exists() and not overwrite:
+        rows.append({"source_path": str(json_file), "dest_path": str(package_dir), "kind": "web_json", "status": "skipped_exists", "note": "web JSON package already exists"})
+        return rows
+
+    package_dir.mkdir(parents=True, exist_ok=True)
+    safe_json_name = safe_filename_for_copy(json_file.name, max_stem_len=72, default_ext=".json")
+    dest_json = package_dir / safe_json_name
+    copy_file_safely(json_file, dest_json, overwrite=True)
+    if copy_original_return:
+        original_dir = package_dir / "original_return"
+        original_dir.mkdir(parents=True, exist_ok=True)
+        copy_file_safely(json_file, original_dir / safe_json_name, overwrite=True)
+        write_text_safely(original_dir / "original_filename.txt", json_file.name + "\n")
+    rows.append({
+        "source_path": str(json_file),
+        "dest_path": str(dest_json),
+        "kind": "web_json",
+        "status": "copied_package",
+        "note": "json_only_partial_return",
+    })
+    return rows
 def extract_web_zip_to_inbox(zip_path: Path, web_inbox: Path, overwrite: bool = False, copy_original_return: bool = False) -> list[dict]:
     """
-    Extract a web-style ZIP into a short web inbox package without recreating the
-    archive's long internal paths. Image files are placed under images/ and
-    Markdown files are rewritten to point at those short image names where the
-    reference can be matched by full member path or basename.
+    Extract a web-style ZIP into a short web inbox package.
+
+    The ZIP is only a transport wrapper. Inner Markdown and JSON files become
+    separate web return observations; the ZIP itself is not treated as a
+    semantic return object.
     """
     rows: list[dict] = []
     package_dir = web_package_dir_for_name(web_inbox, zip_path.name)
@@ -9530,8 +10356,10 @@ def extract_web_zip_to_inbox(zip_path: Path, web_inbox: Path, overwrite: bool = 
 
     image_map: dict[str, str] = {}
     md_payloads: list[tuple[str, str]] = []
+    json_payloads: list[tuple[str, bytes]] = []
     copied_images = 0
     copied_md = 0
+    copied_json = 0
 
     package_id = package_dir.name
     with zipfile.ZipFile(zip_path, "r") as zf:
@@ -9555,6 +10383,8 @@ def extract_web_zip_to_inbox(zip_path: Path, web_inbox: Path, overwrite: bool = 
             elif suffix == ".md":
                 text = data.decode("utf-8-sig", errors="replace")
                 md_payloads.append((original, text))
+            elif suffix == ".json":
+                json_payloads.append((original, data))
             else:
                 if copy_original_return:
                     safe_name = f"z{idx:05d}_{safe_filename_for_copy(Path(original).name, max_stem_len=48, default_ext=suffix or '.bin')}"
@@ -9571,7 +10401,7 @@ def extract_web_zip_to_inbox(zip_path: Path, web_inbox: Path, overwrite: bool = 
                 mapping[ref] = image_map[clean]
             elif Path(clean).name in image_map:
                 mapping[ref] = image_map[Path(clean).name]
-        if len(md_payloads) == 1:
+        if len(md_payloads) == 1 and not json_payloads:
             safe_md = f"{package_id}.md"
         else:
             safe_md = f"{package_id}_{idx:04d}_{safe_filename_for_copy(Path(original).name, max_stem_len=40, default_ext='.md')}"
@@ -9580,13 +10410,19 @@ def extract_web_zip_to_inbox(zip_path: Path, web_inbox: Path, overwrite: bool = 
         rows.append({"source_path": f"{zip_path}!{original}", "dest_path": str(dest_md), "kind": "web_zip_md", "status": "copied_rewritten", "note": f"rewritten_refs={len(mapping)}; package_id={package_id}"})
         copied_md += 1
 
+    json_payloads = sorted(json_payloads, key=lambda item: natural_key(item[0]))
+    for idx, (original, data) in enumerate(json_payloads, start=1):
+        safe_json = f"{package_id}_{idx:04d}_{safe_filename_for_copy(Path(original).name, max_stem_len=48, default_ext='.json')}"
+        dest_json = package_dir / safe_json
+        dest_json.write_bytes(data)
+        rows.append({"source_path": f"{zip_path}!{original}", "dest_path": str(dest_json), "kind": "web_zip_json", "status": "copied", "note": "json_only_or_sidecar_web_export"})
+        copied_json += 1
+
     if copy_original_return:
         original_dir.mkdir(parents=True, exist_ok=True)
         copy_file_safely(zip_path, original_dir / safe_filename_for_copy(zip_path.name, max_stem_len=56, default_ext=".zip"), overwrite=True)
-    rows.insert(0, {"source_path": str(zip_path), "dest_path": str(package_dir), "kind": "web_zip", "status": "extracted_web_package", "note": f"md={copied_md}; images={copied_images}"})
+    rows.insert(0, {"source_path": str(zip_path), "dest_path": str(package_dir), "kind": "web_zip", "status": "extracted_web_package", "note": f"md={copied_md}; json={copied_json}; images={copied_images}"})
     return rows
-
-
 def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto", overwrite: bool = False) -> list[dict]:
     """
     Copy/extract arbitrary MinerU returns into the project inbox.
@@ -9682,6 +10518,8 @@ def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto
             ingest_zip(source)
         elif source.suffix.lower() == ".md":
             rows.extend(copy_web_markdown_package_to_inbox(source, web_inbox, overwrite=overwrite))
+        elif source.suffix.lower() == ".json" and requested_kind in {"auto", "web"}:
+            rows.extend(copy_web_json_package_to_inbox(source, web_inbox, overwrite=overwrite))
         else:
             dest = raw_inbox / safe_filename_for_copy(source.name, max_stem_len=72, default_ext=source.suffix)
             if overwrite or not dest.exists():
@@ -9704,12 +10542,17 @@ def copy_return_source_into_inbox(source: Path, project: Path, kind: str = "auto
                 copy_full_return_folder(root, info)
                 copied_roots.add(root.resolve())
 
-    # Markdown files not inside a copied full return root go to web inbox with local assets.
+    # Web files not inside a copied full return root go to web inbox. Web ZIPs are
+    # transport wrappers; single Markdown/JSON exports keep the same wrapper naming.
     if requested_kind in {"auto", "web"}:
         for md in sorted(source.rglob("*.md"), key=lambda p: str(p).lower()):
             if path_is_inside_any(md, copied_roots):
                 continue
             rows.extend(copy_web_markdown_package_to_inbox(md, web_inbox, overwrite=overwrite))
+        for json_file in sorted(source.rglob("*.json"), key=lambda p: str(p).lower()):
+            if path_is_inside_any(json_file, copied_roots):
+                continue
+            rows.extend(copy_web_json_package_to_inbox(json_file, web_inbox, overwrite=overwrite))
 
     # ZIP files not inside copied full return roots.
     if requested_kind in {"auto", "api", "client", "web", "zip"}:
@@ -9934,6 +10777,7 @@ def command_ingest_returns(args) -> None:
 
     if args.normalize:
         normalize_ingested_return_layers(project, args)
+    section3_write_return_status_reports(project, source_command="ingest-returns")
 
 
 def parse_page_range_from_name(name: str) -> tuple[str, str]:
@@ -10857,6 +11701,7 @@ def command_ingest_selected_returns(args) -> None:
 
     if args.normalize:
         normalize_ingested_return_layers(project, args)
+    section3_write_return_status_reports(project, source_command="ingest-selected-returns")
 
 
 # -----------------------------------------------------------------------------
@@ -12075,6 +12920,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start-index", default="", help="Optional upload_index start, e.g. 1 or 001.")
     p.add_argument("--end-index", default="", help="Optional upload_index end.")
     p.add_argument("--only-missing", action="store_true", help="Skip rows already marked done/normalized.")
+    p.add_argument("--retry-failed", action="store_true", help="Submit only rows whose previous API/process state failed.")
+    p.add_argument("--chunks", default="", help="Comma/semicolon/newline list of chunk_id/data_id values to submit or retry.")
     p.add_argument("--dry-run", action="store_true", help="Write request preview and jobs CSV without calling MinerU.")
     p.add_argument("--timeout", type=int, default=90)
     p.add_argument("--upload-timeout", type=int, default=900)
@@ -12382,6 +13229,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--skip-inspect", action="store_true")
     p.add_argument("--make-upload-queue", action="store_true", default=True)
     p.set_defaults(func=command_quick_start_pdf)
+
+    
+    p = sub.add_parser("section3-return-status", help="Build compact per-upload Section 3 return coverage and retry reports.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_section3_return_status)
+
+    p = sub.add_parser("section3-reupload-queue", help="Build/show compact Section 3 reupload/retry queue.")
+    p.add_argument("--project", default=".")
+    p.set_defaults(func=command_section3_reupload_queue)
 
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")
     p.add_argument("--project", default=".")

@@ -1,9 +1,9 @@
 {
-  "version": "3.4.8.3",
-  "name": "section3_storage_contract_patch",
-  "base_version": "3.4.8.2",
+  "version": "3.4.8.4",
+  "name": "unified_return_object_ingestion_patch",
+  "base_version": "3.4.8.3",
   "created_at": "2026-07-05",
-  "notes": "Adds strict Section 3 no-duplication reporting: grouped path/operation/chunk/storage/cleanup summaries, optional compressed verbose file logs, evidence manifests with role summaries, and grouped legacy report aliases.",
+  "notes": "Adds Section 3 ReturnObject coverage/reupload status, web JSON return handling, upload-scheme adoption guardrails, API chunk/retry submission filters, and compact UI status with full-report open buttons.",
   "required_files": [
     "book_pipeline.py",
     "book_pipeline_milestone3_4_pipeline_app.py",

@@ -551,6 +551,8 @@ with tab_returns:
         mineru_enable_formula = st.selectbox("Formula", ["auto", "true", "false"], index=0, key="mineru_enable_formula")
         mineru_enable_table = st.selectbox("Table", ["auto", "true", "false"], index=0, key="mineru_enable_table")
         mineru_only_missing = st.checkbox("Only missing API rows", value=True, key="mineru_only_missing")
+        mineru_retry_failed = st.checkbox("Retry failed API rows", value=False, key="mineru_retry_failed")
+        mineru_chunks = st.text_input("API chunk filter optional", value="", key="mineru_chunks", help="Comma-separated chunk_id/data_id values. Useful for reuploading one failed chunk.")
 
     if mineru_token_env.strip() and len(mineru_token_env.strip()) > 40 and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", mineru_token_env.strip()):
         st.warning("The token env var field looks like a token value. Put the token in the password field instead, or set an environment variable named MINERU_API_TOKEN.")
@@ -577,8 +579,12 @@ with tab_returns:
             cmd.extend(["--token-expires-on", mineru_token_expires_on.strip()])
         if int(mineru_limit):
             cmd.extend(["--limit", str(int(mineru_limit))])
-        if mineru_only_missing:
+        if mineru_only_missing and not mineru_retry_failed:
             cmd.append("--only-missing")
+        if mineru_retry_failed:
+            cmd.append("--retry-failed")
+        if mineru_chunks.strip():
+            cmd.extend(["--chunks", mineru_chunks.strip()])
         if dry_run:
             cmd.append("--dry-run")
         return cmd
@@ -641,6 +647,42 @@ with tab_returns:
                 run_cmd(["inspect-mineru-evidence", "--project", str(PROJECT), "--chunk", api_inspect_chunk.strip()])
             else:
                 st.warning("Enter part of a data_id/upload name first.")
+
+    st.markdown("**Section 3 return coverage**")
+    st.caption("Coverage is checked against `upload_manifest.csv`, one row per expected chunk. The UI shows only identity, current status, and recommended action; open the full CSV for debugging.")
+    cov_btn1, cov_btn2, cov_btn3, cov_btn4 = st.columns(4)
+    with cov_btn1:
+        if st.button("Refresh return coverage"):
+            run_cmd(["section3-return-status", "--project", str(PROJECT)])
+    with cov_btn2:
+        if st.button("Build reupload queue"):
+            run_cmd(["section3-reupload-queue", "--project", str(PROJECT)])
+    coverage_report_path = PROJECT / "07_reports" / "section3_upload_coverage.csv"
+    reupload_report_path = PROJECT / "07_reports" / "section3_reupload_queue.csv"
+    with cov_btn3:
+        if st.button("Open full coverage report"):
+            open_path_in_os(coverage_report_path)
+    with cov_btn4:
+        if st.button("Open reupload queue report"):
+            open_path_in_os(reupload_report_path)
+
+    section3_coverage_ui_df = read_csv(coverage_report_path)
+    section3_reupload_ui_df = read_csv(reupload_report_path)
+    if section3_coverage_ui_df.empty:
+        st.info("No Section 3 coverage report yet. Click **Refresh return coverage** after creating the upload queue or ingesting returns.")
+    else:
+        ui_cols = [c for c in ["upload_index", "chunk_id", "current_return_status", "recommended_action"] if c in section3_coverage_ui_df.columns]
+        needs_action = section3_coverage_ui_df.get("recommended_action", pd.Series(dtype=str)).astype(str).ne("none")
+        missing_like = section3_coverage_ui_df.get("current_return_status", pd.Series(dtype=str)).astype(str).str.contains("missing|failed|partial", case=False, na=False)
+        problem_count = int((needs_action | missing_like).sum())
+        passed_count = int(len(section3_coverage_ui_df) - problem_count)
+        if problem_count:
+            st.warning(f"Section 3 return coverage has {problem_count} item(s) needing attention. Open the full report or reupload queue before assuming all returns succeeded.")
+        else:
+            st.success(f"All {len(section3_coverage_ui_df)} expected upload chunk(s) passed Section 3 return coverage.")
+        st.dataframe(section3_coverage_ui_df[ui_cols] if ui_cols else section3_coverage_ui_df, width="stretch", height=min(520, 80 + 28 * max(1, min(15, len(section3_coverage_ui_df)))))
+        if not section3_reupload_ui_df.empty:
+            st.caption(f"Reupload/retry queue rows: {len(section3_reupload_ui_df)}")
 
     st.markdown("**Existing project evidence migration / cleanup**")
     st.caption("Safe-by-default tools for old projects: audit first, adopt evidence layout, then clean only after a checkpoint ZIP/manifest exists.")
@@ -728,6 +770,10 @@ with tab_returns:
     section3_chunk_groups_df = read_csv(PROJECT / "07_reports" / "section3_chunk_group_summary.csv")
     section3_storage_df = read_csv(PROJECT / "07_reports" / "section3_storage_summary.csv")
     section3_cleanup_df = read_csv(PROJECT / "07_reports" / "section3_cleanup_plan.csv")
+    section3_return_groups_df = read_csv(PROJECT / "07_reports" / "section3_return_groups.csv")
+    section3_upload_coverage_df = read_csv(PROJECT / "07_reports" / "section3_upload_coverage.csv")
+    section3_reupload_queue_df = read_csv(PROJECT / "07_reports" / "section3_reupload_queue.csv")
+    section3_return_objects_df = read_csv(PROJECT / "07_reports" / "section3_return_objects.csv")
     section3_exceptions_df = read_csv(PROJECT / "07_reports" / "section3_exceptions.csv")
     evidence_storage_audit_df = read_csv(PROJECT / "07_reports" / "evidence_storage_audit.csv")
     evidence_migration_df = read_csv(PROJECT / "07_reports" / "evidence_layout_migration_plan.csv")
@@ -738,7 +784,9 @@ with tab_returns:
         not api_token_status_df.empty or not api_normalize_df.empty or not storage_layout_df.empty or
         not section3_path_groups_df.empty or not section3_operation_groups_df.empty or
         not section3_chunk_groups_df.empty or not section3_storage_df.empty or
-        not section3_cleanup_df.empty or not section3_exceptions_df.empty or
+        not section3_cleanup_df.empty or not section3_return_groups_df.empty or
+        not section3_upload_coverage_df.empty or not section3_reupload_queue_df.empty or
+        not section3_return_objects_df.empty or not section3_exceptions_df.empty or
         not evidence_storage_audit_df.empty or not evidence_migration_df.empty or
         not evidence_cleanup_df.empty or not report_freshness_df.empty
     ):
@@ -776,6 +824,18 @@ with tab_returns:
             if not section3_cleanup_df.empty:
                 st.markdown("**section3_cleanup_plan.csv**")
                 st.dataframe(section3_cleanup_df, width="stretch")
+            if not section3_return_groups_df.empty:
+                st.markdown("**section3_return_groups.csv**")
+                st.dataframe(section3_return_groups_df, width="stretch")
+            if not section3_upload_coverage_df.empty:
+                st.markdown("**section3_upload_coverage.csv**")
+                st.dataframe(section3_upload_coverage_df, width="stretch")
+            if not section3_reupload_queue_df.empty:
+                st.markdown("**section3_reupload_queue.csv**")
+                st.dataframe(section3_reupload_queue_df, width="stretch")
+            if not section3_return_objects_df.empty:
+                st.markdown("**section3_return_objects.csv**")
+                st.dataframe(section3_return_objects_df, width="stretch")
             if not section3_exceptions_df.empty:
                 st.markdown("**section3_exceptions.csv**")
                 st.dataframe(section3_exceptions_df, width="stretch")

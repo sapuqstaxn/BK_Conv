@@ -1,0 +1,126 @@
+import argparse
+import csv
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import book_pipeline as bp
+
+
+def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: row.get(k, "") for k in fields})
+
+
+def read_csv(path: Path) -> list[dict]:
+    with path.open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+class UnifiedReturnObjectIngestionTests(unittest.TestCase):
+    def make_project(self) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="book_pipeline_return_object_"))
+        for rel in ["01_plan", "02_upload_queue", "03_return_inbox", "04_normalized_mineru", "07_reports"]:
+            (root / rel).mkdir(parents=True, exist_ok=True)
+        rows = [
+            {
+                "upload_index": "001",
+                "chunk_id": "001__pages_p0001-p0010__pristine",
+                "expected_pdf_name": "001__pages_p0001-p0010__pristine.pdf",
+                "unit_id": "pages",
+                "pdf_start": "1",
+                "pdf_end": "10",
+                "quality": "pristine",
+                "process_status": "queued",
+            },
+            {
+                "upload_index": "002",
+                "chunk_id": "002__pages_p0011-p0020__pristine",
+                "expected_pdf_name": "002__pages_p0011-p0020__pristine.pdf",
+                "unit_id": "pages",
+                "pdf_start": "11",
+                "pdf_end": "20",
+                "quality": "pristine",
+                "process_status": "queued",
+            },
+        ]
+        fields = [
+            "upload_index", "chunk_id", "expected_pdf_name", "unit_id",
+            "pdf_start", "pdf_end", "quality", "process_status",
+        ]
+        write_csv(root / "01_plan" / "upload_manifest.csv", rows, fields)
+        return root
+
+    def test_web_json_zip_is_member_level_partial_return(self) -> None:
+        project = self.make_project()
+        source_zip = project / "web_json_export.zip"
+        member = "MinerU_markdown_001__pages_p0001-p0010__pristine_content_list.json"
+        with zipfile.ZipFile(source_zip, "w") as zf:
+            zf.writestr(member, json.dumps([{"type": "text", "text": "hello"}]))
+
+        bp.command_ingest_returns(argparse.Namespace(
+            project=str(project),
+            source=str(source_zip),
+            kind="auto",
+            book_id=None,
+            overwrite=True,
+            normalize=False,
+            copy_script=False,
+        ))
+        bp.command_section3_return_status(argparse.Namespace(project=str(project)))
+
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        self.assertEqual(coverage["001__pages_p0001-p0010__pristine"]["return_shape"], "json_only")
+        self.assertEqual(coverage["001__pages_p0001-p0010__pristine"]["recommended_action"], "wait_for_web_pair")
+        self.assertEqual(coverage["001__pages_p0001-p0010__pristine"]["best_source_adapter"], "web")
+        self.assertEqual(coverage["002__pages_p0011-p0020__pristine"]["current_return_status"], "missing")
+
+        groups = read_csv(project / "07_reports" / "section3_return_groups.csv")
+        self.assertTrue(any(r["source_adapter"] == "web" and r["artifact_mode"] == "json" for r in groups))
+
+    def test_client_pdf_suffix_folder_resolves_to_upload_scheme(self) -> None:
+        project = self.make_project()
+        folder = project / "03_return_inbox" / "client" / "001__pages_p0001-p0010__pristine.pdf-a60d25f8-f2c3-4db8-932b-bd4708d03239"
+        (folder / "images").mkdir(parents=True, exist_ok=True)
+        (folder / "full.md").write_text("# full\n", encoding="utf-8")
+        (folder / "001_middle.json").write_text("{}", encoding="utf-8")
+
+        bp.command_section3_return_status(argparse.Namespace(project=str(project)))
+
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        row = coverage["001__pages_p0001-p0010__pristine"]
+        self.assertEqual(row["best_source_adapter"], "client")
+        self.assertEqual(row["return_shape"], "full_evidence")
+        self.assertEqual(row["recommended_action"], "normalize_available_return")
+
+    def test_api_retry_failed_and_chunks_selects_only_requested_failed_chunk(self) -> None:
+        project = self.make_project()
+        upload_dir = project / "02_upload_queue"
+        (upload_dir / "001__pages_p0001-p0010__pristine.pdf").write_bytes(b"%PDF-1.4")
+        (upload_dir / "002__pages_p0011-p0020__pristine.pdf").write_bytes(b"%PDF-1.4")
+        rows = read_csv(project / "01_plan" / "upload_manifest.csv")
+        rows[0]["api_state"] = "failed"
+        rows[1]["api_state"] = "done"
+        fields = list(rows[0].keys())
+        write_csv(project / "01_plan" / "upload_manifest.csv", rows, fields)
+
+        selected = bp.selected_upload_rows_for_mineru_api(project, argparse.Namespace(
+            retry_failed=True,
+            only_missing=False,
+            chunks="001__pages_p0001-p0010__pristine",
+            limit=0,
+            start_index="",
+            end_index="",
+        ))
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0][3], "001__pages_p0001-p0010__pristine")
+
+
+if __name__ == "__main__":
+    unittest.main()
