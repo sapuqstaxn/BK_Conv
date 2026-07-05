@@ -1,9 +1,9 @@
 {
-  "version": "3.4.8.5",
-  "name": "section2_scoped_cross_folder_ingestion_patch",
-  "base_version": "3.4.8.4",
+  "version": "3.4.8.6",
+  "name": "api_artifact_validation_patch",
+  "base_version": "3.4.8.5",
   "created_at": "2026-07-05",
-  "notes": "Scopes Section 3 return coverage to Section 2 upload queue PDFs, adds cross-folder return discovery under 03_return_inbox, bounded MinerU API run commands for upload-queue and return-coverage gaps, removes recommended-action from compact UI, and keeps API request batching below MinerU's 200-file limit.",
+  "notes": "Validates MinerU API ZIP artifacts before Section 3 coverage can pass, adds grouped API artifact audit report, treats invalid/degenerate/missing-content ZIPs as failed/transport-only/partial, and adds Streamlit browser notifications for bounded API-run buttons.",
   "required_files": [
     "book_pipeline.py",
     "book_pipeline_milestone3_4_pipeline_app.py",

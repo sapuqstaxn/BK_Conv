@@ -144,6 +144,75 @@ class UnifiedReturnObjectIngestionTests(unittest.TestCase):
         self.assertEqual(row["upload_pdf_status"], "missing")
         self.assertEqual(row["retry_status"], "blocked_missing_upload_pdf")
 
+    def test_api_done_zip_missing_markdown_is_not_counted_as_passed(self) -> None:
+        project = self.make_project()
+        (project / "02_upload_queue" / "001__pages_p0001-p0010__pristine.pdf").write_bytes(b"%PDF-1.4")
+        api_batch_id = "batch_bad"
+        data_id = "001__pages_p0001-p0010__pristine"
+        return_dir = project / "03_return_inbox" / "api" / api_batch_id / data_id
+        return_dir.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(return_dir / "original_return.zip", "w") as zf:
+            zf.writestr("images/only.png", b"not a real png but enough for member inventory")
+        bp.write_csv(project / "07_reports" / "mineru_api_results.csv", [{
+            "api_batch_id": api_batch_id,
+            "file_name": f"{data_id}.pdf",
+            "data_id": data_id,
+            "state": "done",
+            "err_msg": "",
+            "full_zip_url": "https://example.invalid/return.zip",
+            "extracted_pages": "",
+            "total_pages": "",
+            "start_time": "",
+            "poll_status": "ok",
+            "trace_id": "",
+            "result_json_path": "",
+            "polled_at": "",
+        }], bp.MINERU_API_RESULT_FIELDS)
+
+        summary = bp.section3_write_return_status_reports(project, source_command="test")
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        row = coverage[data_id]
+        self.assertEqual(row["current_return_status"], "failed")
+        self.assertEqual(row["api_zip_status"], "missing_markdown")
+        self.assertEqual(row["api_zip_error_code"], "API_ZIP_MISSING_MARKDOWN")
+        self.assertLess(int(summary["passed"]), int(summary["total"]))
+
+        audit = read_csv(project / "07_reports" / "section3_api_artifact_audit.csv")
+        self.assertTrue(any(r["chunk_id"] == data_id and r["artifact_status"] == "failed" for r in audit))
+
+    def test_api_valid_zip_not_extracted_is_transport_only(self) -> None:
+        project = self.make_project()
+        (project / "02_upload_queue" / "001__pages_p0001-p0010__pristine.pdf").write_bytes(b"%PDF-1.4")
+        api_batch_id = "batch_ready"
+        data_id = "001__pages_p0001-p0010__pristine"
+        return_dir = project / "03_return_inbox" / "api" / api_batch_id / data_id
+        return_dir.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(return_dir / "original_return.zip", "w") as zf:
+            zf.writestr("full.md", "# ok\n")
+            zf.writestr("middle.json", "{}")
+        bp.write_csv(project / "07_reports" / "mineru_api_results.csv", [{
+            "api_batch_id": api_batch_id,
+            "file_name": f"{data_id}.pdf",
+            "data_id": data_id,
+            "state": "done",
+            "err_msg": "",
+            "full_zip_url": "https://example.invalid/return.zip",
+            "extracted_pages": "",
+            "total_pages": "",
+            "start_time": "",
+            "poll_status": "ok",
+            "trace_id": "",
+            "result_json_path": "",
+            "polled_at": "",
+        }], bp.MINERU_API_RESULT_FIELDS)
+
+        bp.section3_write_return_status_reports(project, source_command="test")
+        coverage = {r["chunk_id"]: r for r in read_csv(project / "07_reports" / "section3_upload_coverage.csv")}
+        row = coverage[data_id]
+        self.assertEqual(row["current_return_status"], "return_transport_only")
+        self.assertEqual(row["api_zip_status"], "valid")
+        self.assertEqual(row["api_zip_required_files_status"], "zip_valid_not_extracted")
+
 
 if __name__ == "__main__":
     unittest.main()

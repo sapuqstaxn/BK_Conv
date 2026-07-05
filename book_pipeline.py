@@ -245,6 +245,11 @@ MINERU_API_FETCH_FIELDS = [
     "full_md_path",
     "status",
     "bytes",
+    "zip_status",
+    "zip_member_count",
+    "required_files_status",
+    "artifact_status",
+    "exception_code",
     "notes",
 ]
 
@@ -1252,6 +1257,8 @@ SECTION3_UPLOAD_COVERAGE_FIELDS = [
     "current_return_status", "best_source_adapter",
     "return_shape", "markdown_status", "json_status", "debug_pdf_status",
     "image_status", "normalized_status", "evidence_status",
+    "api_task_status", "api_result_url_status", "api_zip_status", "api_zip_size_bytes",
+    "api_zip_member_count", "api_zip_required_files_status", "api_zip_error_code",
     "retry_status", "retry_reason_code", "recommended_action", "exception_count",
 ]
 
@@ -1279,7 +1286,8 @@ SECTION3_RETURN_OBJECT_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "chunk_id", "upload_index", "source_adapters_seen", "selected_source_adapter",
     "return_completeness", "return_shape", "markdown_status", "json_status",
-    "debug_pdf_status", "image_status", "adoption_status", "retry_status",
+    "debug_pdf_status", "image_status", "api_zip_status", "api_zip_required_files_status",
+    "adoption_status", "retry_status",
     "retry_reason_code", "selected_observation_count",
 ]
 
@@ -1288,6 +1296,17 @@ SECTION3_EXCEPTION_FIELDS = [
     "exception_id", "project_id", "chunk_id", "phase", "severity",
     "item_kind", "location_group", "relative_path", "reason_code",
     "observed_value", "expected_value", "action_required", "status",
+]
+
+
+SECTION3_API_ARTIFACT_AUDIT_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "project_id", "chunk_id", "upload_index", "api_batch_id", "api_task_id", "data_id",
+    "api_task_status", "api_result_url_status", "zip_path_group", "zip_path_suffix",
+    "extract_path_group", "extract_path_suffix", "zip_status", "zip_size_bytes",
+    "zip_member_count", "required_markdown_found", "required_json_count",
+    "required_debug_pdf_count", "required_image_count", "required_files_status",
+    "artifact_status", "exception_code", "notes_code",
 ]
 
 
@@ -1470,7 +1489,10 @@ def section3_observation_status_from_api_state(state: str, full_zip_url: str = "
     state_l = str(state or "").strip().lower()
     if state_l in {"done", "success", "succeeded"}:
         if full_zip_url:
-            return "available", "api_result_done", "API_DONE_HAS_ZIP"
+            # A full_zip_url is transport-level success only. Coverage must not
+            # mark the return usable until the ZIP opens and expected contents are
+            # validated.
+            return "transport_only", "api_result_done", "API_DONE_HAS_ZIP_URL"
         return "missing_result_url", "api_result_done_no_zip", "API_DONE_MISSING_FULL_ZIP_URL"
     if state_l in {"failed", "fail", "error"}:
         return "failed", "api_failed", "API_FAILED"
@@ -1479,6 +1501,254 @@ def section3_observation_status_from_api_state(state: str, full_zip_url: str = "
     if state_l:
         return state_l, "api_status", "API_STATUS"
     return "unknown", "api_status_unknown", "API_STATUS_UNKNOWN"
+
+
+def section3_api_artifact_path_pair(project: Path, api_batch_id: str, data_id: str) -> tuple[Path, Path]:
+    data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
+    return_dir = mineru_api_root(project) / (api_batch_id or "unknown_batch") / (data_id or "unknown")
+    meta = read_json_safely(return_dir / "_mineru_api_meta.json", default={})
+    zip_path = resolve_project_path(project, str(meta.get("zip_path", ""))) if isinstance(meta, dict) else None
+    extract_dir = resolve_project_path(project, str(meta.get("extract_dir", ""))) if isinstance(meta, dict) else None
+    return zip_path or (return_dir / "original_return.zip"), extract_dir or (return_dir / "extracted")
+
+
+def section3_count_extracted_artifacts(extract_dir: Path) -> dict[str, int]:
+    if not extract_dir.exists():
+        return {"markdown": 0, "json": 0, "debug_pdf": 0, "images": 0}
+    files = [p for p in extract_dir.rglob("*") if p.is_file()]
+    return {
+        "markdown": sum(1 for p in files if p.suffix.lower() == ".md" or p.name.lower() == "full.md"),
+        "json": sum(1 for p in files if p.suffix.lower() == ".json" or section3_file_looks_like_json(p)),
+        "debug_pdf": sum(1 for p in files if p.suffix.lower() == ".pdf"),
+        "images": sum(1 for p in files if p.suffix.lower() in IMAGE_EXTS),
+    }
+
+
+def section3_inspect_api_zip(zip_path: Path) -> dict[str, object]:
+    if not zip_path.exists():
+        return {
+            "zip_status": "not_fetched",
+            "zip_size_bytes": 0,
+            "zip_member_count": 0,
+            "has_full_md": False,
+            "json_count": 0,
+            "pdf_count": 0,
+            "image_count": 0,
+            "error": "",
+        }
+    zip_size = file_size_safely(zip_path)
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            bad_member = zf.testzip()
+            names = [n.replace("\\", "/") for n in zf.namelist() if not n.endswith("/")]
+    except Exception as e:
+        return {
+            "zip_status": "invalid",
+            "zip_size_bytes": zip_size,
+            "zip_member_count": 0,
+            "has_full_md": False,
+            "json_count": 0,
+            "pdf_count": 0,
+            "image_count": 0,
+            "error": repr(e),
+        }
+    if bad_member:
+        return {
+            "zip_status": "invalid",
+            "zip_size_bytes": zip_size,
+            "zip_member_count": len(names),
+            "has_full_md": False,
+            "json_count": 0,
+            "pdf_count": 0,
+            "image_count": 0,
+            "error": f"bad member: {bad_member}",
+        }
+    info = classify_return_member_names(names)
+    has_full_md = bool(info.get("has_full_md"))
+    json_count = int(info.get("json_count") or 0)
+    pdf_count = int(info.get("pdf_count") or 0)
+    image_count = int(info.get("image_count") or 0)
+    if not names:
+        zip_status = "degenerate_empty"
+    elif not has_full_md:
+        zip_status = "missing_markdown"
+    elif json_count <= 0:
+        zip_status = "missing_json"
+    else:
+        zip_status = "valid"
+    return {
+        "zip_status": zip_status,
+        "zip_size_bytes": zip_size,
+        "zip_member_count": len(names),
+        "has_full_md": has_full_md,
+        "json_count": json_count,
+        "pdf_count": pdf_count,
+        "image_count": image_count,
+        "error": str(info.get("error", "")),
+    }
+
+
+def section3_api_artifact_audit_for_result(project: Path, result_row: dict, upload_lookup: dict[str, dict] | None = None) -> dict:
+    meta = section3_report_meta()
+    data_id = str(result_row.get("data_id") or Path(str(result_row.get("file_name", ""))).stem).strip()
+    data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
+    api_batch_id = str(result_row.get("api_batch_id") or "unknown_batch").strip()
+    state = str(result_row.get("state") or "").strip().lower()
+    full_zip_url = str(result_row.get("full_zip_url") or "").strip()
+    zip_path, extract_dir = section3_api_artifact_path_pair(project, api_batch_id, data_id)
+    zip_group, zip_suffix = section3_relative_group(project, zip_path)
+    extract_group, extract_suffix = section3_relative_group(project, extract_dir)
+    zip_info = section3_inspect_api_zip(zip_path)
+    extracted_counts = section3_count_extracted_artifacts(extract_dir)
+    full_md_extracted = bool(find_full_md_under(extract_dir)) if extract_dir.exists() else False
+    required_markdown_found = bool(zip_info.get("has_full_md")) or full_md_extracted
+    required_json_count = max(int(zip_info.get("json_count") or 0), int(extracted_counts.get("json") or 0))
+    required_debug_pdf_count = max(int(zip_info.get("pdf_count") or 0), int(extracted_counts.get("debug_pdf") or 0))
+    required_image_count = max(int(zip_info.get("image_count") or 0), int(extracted_counts.get("images") or 0))
+    zip_status = str(zip_info.get("zip_status") or "")
+    api_result_url_status = "available" if full_zip_url else "missing"
+
+    if state in {"failed", "fail", "error"}:
+        artifact_status = "failed"
+        exception_code = "API_TASK_FAILED"
+    elif state in {"running", "pending", "waiting-file", "waiting_file", "submitted", "processing"}:
+        artifact_status = "running"
+        exception_code = "API_RUNNING"
+    elif not full_zip_url:
+        artifact_status = "missing_result_url"
+        exception_code = "API_DONE_MISSING_FULL_ZIP_URL"
+    elif zip_status == "not_fetched":
+        artifact_status = "not_fetched"
+        exception_code = "API_ZIP_NOT_FETCHED"
+    elif zip_status in {"invalid", "degenerate_empty"}:
+        artifact_status = "failed"
+        exception_code = "API_ZIP_INVALID" if zip_status == "invalid" else "API_ZIP_DEGENERATE"
+    elif not required_markdown_found:
+        artifact_status = "failed"
+        exception_code = "API_ZIP_MISSING_MARKDOWN"
+    elif required_json_count <= 0:
+        artifact_status = "partial"
+        exception_code = "API_ZIP_MISSING_JSON"
+    elif not full_md_extracted:
+        artifact_status = "transport_only"
+        exception_code = "API_ZIP_VALID_NOT_EXTRACTED"
+    else:
+        artifact_status = "ready_for_normalize"
+        exception_code = ""
+
+    if not required_markdown_found:
+        required_files_status = "missing_markdown"
+    elif required_json_count <= 0:
+        required_files_status = "missing_json"
+    elif not full_md_extracted:
+        required_files_status = "zip_valid_not_extracted"
+    else:
+        required_files_status = "complete"
+
+    upload_row = (upload_lookup or {}).get(data_id, {})
+    return {
+        **meta,
+        "project_id": project.name,
+        "chunk_id": data_id,
+        "upload_index": upload_row.get("upload_index", ""),
+        "api_batch_id": api_batch_id,
+        "api_task_id": str(result_row.get("task_id") or result_row.get("api_task_id") or ""),
+        "data_id": data_id,
+        "api_task_status": state,
+        "api_result_url_status": api_result_url_status,
+        "zip_path_group": zip_group,
+        "zip_path_suffix": zip_suffix,
+        "extract_path_group": extract_group,
+        "extract_path_suffix": extract_suffix,
+        "zip_status": zip_status,
+        "zip_size_bytes": int(zip_info.get("zip_size_bytes") or 0),
+        "zip_member_count": int(zip_info.get("zip_member_count") or 0),
+        "required_markdown_found": "yes" if required_markdown_found else "no",
+        "required_json_count": required_json_count,
+        "required_debug_pdf_count": required_debug_pdf_count,
+        "required_image_count": required_image_count,
+        "required_files_status": required_files_status,
+        "artifact_status": artifact_status,
+        "exception_code": exception_code,
+        "notes_code": str(zip_info.get("error") or ""),
+    }
+
+
+def section3_api_artifact_audit_rows(project: Path, upload_rows: list[dict] | None = None) -> list[dict]:
+    upload_lookup = {section3_upload_chunk_id(r): r for r in (upload_rows or section3_upload_rows(project))}
+    rows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for result_row in read_csv(mineru_api_results_path(project)):
+        data_id = str(result_row.get("data_id") or Path(str(result_row.get("file_name", ""))).stem).strip()
+        data_id = mineru_data_id_from_upload_row({"chunk_id": data_id})
+        api_batch_id = str(result_row.get("api_batch_id") or "unknown_batch").strip()
+        key = (api_batch_id, data_id)
+        seen.add(key)
+        rows.append(section3_api_artifact_audit_for_result(project, result_row, upload_lookup))
+    api_root = mineru_api_root(project)
+    if api_root.exists():
+        for meta_path in sorted(api_root.rglob("_mineru_api_meta.json"), key=lambda p: natural_key(str(p))):
+            meta = read_json_safely(meta_path, default={})
+            if not isinstance(meta, dict):
+                continue
+            data_id = mineru_data_id_from_upload_row({"chunk_id": str(meta.get("data_id") or meta_path.parent.name)})
+            api_batch_id = str(meta.get("api_batch_id") or meta_path.parent.parent.name or "unknown_batch")
+            key = (api_batch_id, data_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(section3_api_artifact_audit_for_result(project, {
+                "api_batch_id": api_batch_id,
+                "data_id": data_id,
+                "file_name": str(meta.get("file_name") or f"{data_id}.pdf"),
+                "state": "done",
+                "full_zip_url": str(meta.get("full_zip_url") or "local_checkpoint"),
+            }, upload_lookup))
+    return rows
+
+
+def section3_best_api_artifact_by_chunk(rows: list[dict]) -> dict[str, dict]:
+    priority = {
+        "ready_for_normalize": 0,
+        "partial": 1,
+        "transport_only": 2,
+        "not_fetched": 3,
+        "missing_result_url": 4,
+        "running": 5,
+        "failed": 6,
+    }
+    best: dict[str, dict] = {}
+    for row in rows:
+        chunk_id = str(row.get("chunk_id") or "").strip()
+        if not chunk_id:
+            continue
+        old = best.get(chunk_id)
+        if old is None or priority.get(str(row.get("artifact_status", "")), 9) < priority.get(str(old.get("artifact_status", "")), 9):
+            best[chunk_id] = row
+    return best
+
+
+def section3_api_artifact_exception_for_coverage(project: Path, chunk_id: str, audit: dict, next_index: int) -> dict | None:
+    exception_code = str(audit.get("exception_code") or "").strip()
+    if not exception_code:
+        return None
+    severity = "error" if str(audit.get("artifact_status")) == "failed" else "warning"
+    return {
+        **section3_report_meta(),
+        "exception_id": f"EXC{next_index:05d}",
+        "project_id": project.name,
+        "chunk_id": chunk_id,
+        "phase": "api_artifact_validation",
+        "severity": severity,
+        "item_kind": "api_zip",
+        "location_group": str(audit.get("zip_path_group", "")),
+        "relative_path": str(audit.get("zip_path_suffix", "")),
+        "reason_code": exception_code,
+        "observed_value": f"zip_status={audit.get('zip_status','')}; required_files={audit.get('required_files_status','')}",
+        "expected_value": "valid extracted API ZIP with full.md and JSON evidence",
+        "action_required": "refetch_or_retry_api_return",
+        "status": "open",
+    }
 
 
 def section3_make_observation(
@@ -1875,7 +2145,7 @@ def section3_return_shape_for_observations(observations: list[dict]) -> str:
         return "markdown_only"
     if "json" in modes:
         return "json_only"
-    if "zip" in modes and "available" in statuses:
+    if "zip" in modes and (statuses & {"available", "transport_only", "missing_result_url", "not_fetched"}):
         return "api_zip_ready"
     if statuses & {"failed"}:
         return "failed"
@@ -1918,7 +2188,7 @@ def section3_selected_adapter(observations: list[dict]) -> str:
     return str(available[0].get("source_adapter", "none")) or "none"
 
 
-def section3_recommend_action(row: dict, observations: list[dict], normalized_status: str, return_shape: str) -> tuple[str, str, str]:
+def section3_recommend_action(row: dict, observations: list[dict], normalized_status: str, return_shape: str, api_artifact: dict | None = None) -> tuple[str, str, str]:
     """Return a machine/debug action, reason, and retry status.
 
     This is intentionally conservative. UI must not present this as a direct
@@ -1931,19 +2201,32 @@ def section3_recommend_action(row: dict, observations: list[dict], normalized_st
     if normalized_status.startswith("normalized_with_evidence") or normalized_status == "normalized_markdown_only":
         return "none", "none", "none"
 
+    api_status = str((api_artifact or {}).get("artifact_status", "") or "")
+    api_exception = str((api_artifact or {}).get("exception_code", "") or "")
+    if api_status in {"running"}:
+        return "wait_for_api", api_exception or "API_RUNNING", "api_running"
+    if api_status in {"missing_result_url"}:
+        return "fetch_api_result", api_exception or "API_DONE_MISSING_FULL_ZIP_URL", "api_retry_available"
+    if api_status in {"not_fetched", "transport_only"}:
+        return "fetch_api_result", api_exception or "API_ZIP_NOT_FETCHED_OR_NOT_EXTRACTED", "api_retry_available"
+    if api_status in {"failed", "partial"}:
+        return "api_retry_failed", api_exception or "API_ARTIFACT_INVALID_OR_PARTIAL", "api_retry_available" if upload_pdf_status == "available" else "blocked_missing_upload_pdf"
+    if api_status == "ready_for_normalize":
+        # A verified fetched API return is already present. It may still need
+        # normalization/adoption, but it is not a reupload gap.
+        return "none", "RETURN_AVAILABLE", "none"
+
     api_obs = [o for o in observations if o.get("source_adapter") == "api"]
     if any(o.get("status") == "missing_result_url" for o in api_obs):
         return "fetch_api_result", "API_DONE_MISSING_FULL_ZIP_URL", "api_retry_available"
-    if any(o.get("status") == "available" and o.get("artifact_mode") == "zip" for o in api_obs):
-        return "fetch_api_result", "API_DONE_HAS_ZIP", "api_retry_available"
     if any(o.get("status") == "failed" for o in api_obs):
         return "api_retry_failed", "API_FAILED", "api_retry_available" if upload_pdf_status == "available" else "blocked_missing_upload_pdf"
     if any(o.get("status") == "running" for o in api_obs):
         return "wait_for_api", "API_RUNNING", "api_running"
 
-    # A usable return is already present. It may still need normalization, but it
-    # is not a reupload/API gap and should not enter the reupload queue.
-    if return_shape in {"full_evidence", "markdown_only", "mixed_partial", "api_zip_ready"}:
+    # A usable non-API return is already present. It may still need normalization,
+    # but it is not a reupload/API gap and should not enter the reupload queue.
+    if return_shape in {"full_evidence", "markdown_only", "mixed_partial"}:
         return "none", "RETURN_AVAILABLE", "none"
 
     if return_shape == "json_only":
@@ -1986,6 +2269,8 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
     object_rows: list[dict] = []
     queue_rows: list[dict] = []
     upload_rows = section3_upload_rows(project)
+    api_artifact_rows = section3_api_artifact_audit_rows(project, upload_rows)
+    api_artifact_by_chunk = section3_best_api_artifact_by_chunk(api_artifact_rows)
     for row in upload_rows:
         row = dict(row)
         row["_project"] = str(project)
@@ -1999,15 +2284,34 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
         image_status = section3_artifact_status(obs, {"images", "full_evidence"})
         selected_adapter = section3_selected_adapter(obs)
         upload_pdf_status, upload_pdf_suffix = section2_upload_pdf_status_for_manifest_row(project, row)
-        action, reason, retry_status = section3_recommend_action(row, obs, normalized_status, return_shape)
+        api_artifact = api_artifact_by_chunk.get(chunk_id, {})
+        api_artifact_status = str(api_artifact.get("artifact_status", "") or "")
+        api_zip_status = str(api_artifact.get("zip_status", "") or "")
+        action, reason, retry_status = section3_recommend_action(row, obs, normalized_status, return_shape, api_artifact)
+        api_exception = section3_api_artifact_exception_for_coverage(project, chunk_id, api_artifact, len(exceptions) + 1) if api_artifact else None
+        if api_exception:
+            exceptions.append(api_exception)
+
         if normalized_status.startswith("normalized"):
             current = "adopted_complete" if evidence_status == "available" else "adopted_partial"
+        elif api_artifact_status == "ready_for_normalize":
+            current = "return_available"
+        elif api_artifact_status in {"not_fetched", "missing_result_url", "transport_only"}:
+            current = "return_transport_only"
+        elif api_artifact_status == "partial":
+            current = "return_partial_api_artifact"
+        elif api_artifact_status == "failed":
+            current = "failed"
+        elif api_artifact_status == "running":
+            current = "running"
         elif return_shape == "none":
             current = "missing" if upload_pdf_status == "available" else "missing_return_and_upload_pdf"
         elif return_shape in {"failed", "running"}:
             current = return_shape
         elif return_shape == "json_only":
             current = "partial_json_only"
+        elif return_shape == "api_zip_ready":
+            current = "return_transport_only"
         else:
             current = "return_available"
         upload_scope_state = "ready_for_api_retry" if upload_pdf_status == "available" else "blocked_missing_upload_pdf"
@@ -2032,6 +2336,13 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
             "image_status": image_status,
             "normalized_status": normalized_status,
             "evidence_status": evidence_status,
+            "api_task_status": api_artifact.get("api_task_status", ""),
+            "api_result_url_status": api_artifact.get("api_result_url_status", ""),
+            "api_zip_status": api_zip_status,
+            "api_zip_size_bytes": api_artifact.get("zip_size_bytes", ""),
+            "api_zip_member_count": api_artifact.get("zip_member_count", ""),
+            "api_zip_required_files_status": api_artifact.get("required_files_status", ""),
+            "api_zip_error_code": api_artifact.get("exception_code", ""),
             "retry_status": retry_status,
             "retry_reason_code": reason,
             "recommended_action": action,
@@ -2049,6 +2360,8 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
             "json_status": json_status,
             "debug_pdf_status": debug_pdf_status,
             "image_status": image_status,
+            "api_zip_status": api_zip_status,
+            "api_zip_required_files_status": api_artifact.get("required_files_status", ""),
             "adoption_status": current,
             "retry_status": retry_status,
             "retry_reason_code": reason,
@@ -2118,17 +2431,18 @@ def section3_build_return_status(project: Path) -> tuple[list[dict], list[dict],
         row["chunk_count"] = len({c for c in chunks if c})
         return_group_rows.append(row)
 
-    return coverage_rows, queue_rows, return_group_rows, object_rows, exceptions
+    return coverage_rows, queue_rows, return_group_rows, object_rows, exceptions, api_artifact_rows
 
 
 def section3_write_return_status_reports(project: Path, source_command: str = "section3-return-status") -> dict:
     reports_dir = section3_reports_dir(project)
-    coverage_rows, queue_rows, return_group_rows, object_rows, exceptions = section3_build_return_status(project)
+    coverage_rows, queue_rows, return_group_rows, object_rows, exceptions, api_artifact_rows = section3_build_return_status(project)
     coverage_path = reports_dir / "section3_upload_coverage.csv"
     queue_path = reports_dir / "section3_reupload_queue.csv"
     groups_path = reports_dir / "section3_return_groups.csv"
     objects_path = reports_dir / "section3_return_objects.csv"
     exceptions_path = reports_dir / "section3_exceptions.csv"
+    api_audit_path = reports_dir / "section3_api_artifact_audit.csv"
     scope_path = reports_dir / "section3_upload_scope_summary.csv"
 
     upload_scope = {**section3_report_meta(), **section2_upload_scope_status(project, section3_upload_rows(project))}
@@ -2137,32 +2451,40 @@ def section3_write_return_status_reports(project: Path, source_command: str = "s
     write_csv(queue_path, queue_rows, SECTION3_REUPLOAD_QUEUE_FIELDS)
     write_csv(groups_path, return_group_rows, SECTION3_RETURN_GROUP_FIELDS)
     write_csv(objects_path, object_rows, SECTION3_RETURN_OBJECT_FIELDS)
+    write_csv(api_audit_path, api_artifact_rows, SECTION3_API_ARTIFACT_AUDIT_FIELDS)
 
     existing_exceptions = read_csv(exceptions_path)
     kept = [r for r in existing_exceptions if str(r.get("phase", "")) != "return_discovery"]
     write_csv(exceptions_path, kept + exceptions, SECTION3_EXCEPTION_FIELDS)
-    section3_write_report_registry(project, [scope_path, coverage_path, queue_path, groups_path, objects_path, exceptions_path], source_command)
+    section3_write_report_registry(project, [scope_path, coverage_path, queue_path, groups_path, objects_path, api_audit_path, exceptions_path], source_command)
 
     total = len(coverage_rows)
-    attention_statuses = {"missing", "missing_return_and_upload_pdf", "partial_json_only", "failed", "running"}
+    attention_statuses = {
+        "missing", "missing_return_and_upload_pdf", "partial_json_only",
+        "failed", "running", "return_transport_only", "return_partial_api_artifact",
+    }
     passed = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) not in attention_statuses)
     missing = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) in {"missing", "missing_return_and_upload_pdf"})
     missing_upload_pdf = sum(1 for r in coverage_rows if str(r.get("upload_pdf_status", "")) == "missing")
     partial = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")).startswith("partial") or str(r.get("return_shape", "")) == "json_only")
     failed = sum(1 for r in coverage_rows if "failed" in str(r.get("current_return_status", "")).lower() or "FAILED" in str(r.get("retry_reason_code", "")))
+    transport_only = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) == "return_transport_only")
+    api_partial = sum(1 for r in coverage_rows if str(r.get("current_return_status", "")) == "return_partial_api_artifact")
     return {
         "total": total,
         "passed": passed,
         "missing": missing,
         "missing_upload_pdf": missing_upload_pdf,
-        "partial": partial,
+        "partial": partial + api_partial,
         "failed": failed,
+        "transport_only": transport_only,
         "queue": len(queue_rows),
         "scope_path": scope_path,
         "coverage_path": coverage_path,
         "queue_path": queue_path,
         "groups_path": groups_path,
         "objects_path": objects_path,
+        "api_audit_path": api_audit_path,
         "exceptions_path": exceptions_path,
     }
 
@@ -2174,6 +2496,7 @@ def command_section3_return_status(args) -> None:
         "Section 3 upload coverage: "
         f"{summary['passed']}/{summary['total']} passed, "
         f"missing={summary['missing']}, partial={summary['partial']}, failed={summary['failed']}, "
+        f"transport_only={summary.get('transport_only', 0)}, "
         f"missing_upload_pdfs={summary.get('missing_upload_pdf', 0)}, queue={summary['queue']}."
     )
     if summary["queue"]:
@@ -2182,6 +2505,7 @@ def command_section3_return_status(args) -> None:
         print("All expected upload chunks have passed Section 3 return coverage.")
     print(f"Upload scope: {summary['scope_path']}")
     print(f"Coverage: {summary['coverage_path']}")
+    print(f"API artifact audit: {summary['api_audit_path']}")
     print(f"Reupload queue: {summary['queue_path']}")
 
 
@@ -6773,6 +7097,13 @@ def command_mineru_api_fetch(args) -> None:
             "fetched_at": current_timestamp(),
         }
         write_api_return_meta(return_dir, meta)
+        artifact_audit = section3_api_artifact_audit_for_result(project, {
+            "api_batch_id": api_batch_id,
+            "data_id": data_id,
+            "file_name": r.get("file_name", ""),
+            "state": r.get("state", "done"),
+            "full_zip_url": full_zip_url,
+        }, {})
         rows.append({
             "api_batch_id": api_batch_id,
             "file_name": r.get("file_name", ""),
@@ -6783,6 +7114,11 @@ def command_mineru_api_fetch(args) -> None:
             "full_md_path": rel_to_project(project, full_md) if full_md else "",
             "status": status if full_md else ("missing_full_md" if status == "ok" else status),
             "bytes": bytes_written,
+            "zip_status": artifact_audit.get("zip_status", ""),
+            "zip_member_count": artifact_audit.get("zip_member_count", ""),
+            "required_files_status": artifact_audit.get("required_files_status", ""),
+            "artifact_status": artifact_audit.get("artifact_status", ""),
+            "exception_code": artifact_audit.get("exception_code", ""),
             "notes": notes,
         })
         if full_md:

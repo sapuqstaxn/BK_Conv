@@ -22,6 +22,7 @@ import tempfile
 try:
     import pandas as pd
     import streamlit as st
+    import streamlit.components.v1 as components
 except Exception:
     print("Install optional app dependencies:")
     print("    python -m pip install streamlit pandas")
@@ -92,6 +93,37 @@ def open_path_in_os(path: Path) -> None:
         st.success(f"Opened: {path}")
     except Exception as e:
         st.error(f"Could not open {path}: {e}")
+
+def trigger_browser_notification(title: str, body: str) -> None:
+    """Trigger a browser notification; on Windows this appears via the browser if permission is granted."""
+    st.toast(body, icon="✅")
+    payload_title = json.dumps(str(title))
+    payload_body = json.dumps(str(body))
+    components.html(
+        f"""
+        <script>
+        (async function() {{
+          const title = {payload_title};
+          const body = {payload_body};
+          try {{
+            const N = window.Notification || (window.parent && window.parent.Notification);
+            if (!N) return;
+            let permission = N.permission;
+            if (permission === "default") {{
+              permission = await N.requestPermission();
+            }}
+            if (permission === "granted") {{
+              new N(title, {{ body: body }});
+            }}
+          }} catch (err) {{
+            console.log("Book Pipeline notification failed", err);
+          }}
+        }})();
+        </script>
+        """,
+        height=0,
+    )
+
 
 def run_cmd(args: list[str], cwd: Path | None = None, extra_env: dict[str, str] | None = None) -> bool:
     if not SCRIPT.exists():
@@ -651,10 +683,12 @@ with tab_returns:
     api_run1, api_run2, api_run3 = st.columns(3)
     with api_run1:
         if st.button("Run API from Section 2 upload queue", help="Submit selected upload-queue PDFs, bounded-poll, fetch completed ZIPs, then refresh return coverage."):
-            run_cmd(mineru_run_cmd("upload-queue"), extra_env=mineru_api_extra_env())
+            if run_cmd(mineru_run_cmd("upload-queue"), extra_env=mineru_api_extra_env()):
+                trigger_browser_notification("Book Pipeline API run finished", "Upload-queue API run finished. Check Section 3 coverage for ZIP/artifact validation.")
     with api_run2:
         if st.button("Run API for missing/failed coverage", help="Uses Section 3 coverage gaps, but only where the Section 2 upload PDF still exists."):
-            run_cmd(mineru_run_cmd("return-coverage-missing"), extra_env=mineru_api_extra_env())
+            if run_cmd(mineru_run_cmd("return-coverage-missing"), extra_env=mineru_api_extra_env()):
+                trigger_browser_notification("Book Pipeline API retry finished", "Missing/failed coverage API run finished. Check Section 3 coverage and artifact audit.")
     with api_run3:
         if st.button("Refresh return coverage after API run"):
             run_cmd(["section3-return-status", "--project", str(PROJECT)])
@@ -677,7 +711,7 @@ with tab_returns:
 
     st.markdown("**Section 3 return coverage**")
     st.caption("Coverage is scoped by Section 2 `upload_manifest.csv` + `02_upload_queue`. Compact UI shows identity/current status only; open the full CSV for debugging.")
-    cov_btn1, cov_btn2, cov_btn3, cov_btn4 = st.columns(4)
+    cov_btn1, cov_btn2, cov_btn3, cov_btn4, cov_btn5 = st.columns(5)
     with cov_btn1:
         if st.button("Refresh return coverage"):
             run_cmd(["section3-return-status", "--project", str(PROJECT)])
@@ -686,24 +720,29 @@ with tab_returns:
             run_cmd(["section3-reupload-queue", "--project", str(PROJECT)])
     coverage_report_path = PROJECT / "07_reports" / "section3_upload_coverage.csv"
     reupload_report_path = PROJECT / "07_reports" / "section3_reupload_queue.csv"
+    api_artifact_audit_path = PROJECT / "07_reports" / "section3_api_artifact_audit.csv"
     with cov_btn3:
         if st.button("Open full coverage report"):
             open_path_in_os(coverage_report_path)
     with cov_btn4:
         if st.button("Open reupload queue report"):
             open_path_in_os(reupload_report_path)
+    with cov_btn5:
+        if st.button("Open API artifact audit"):
+            open_path_in_os(api_artifact_audit_path)
 
     section3_coverage_ui_df = read_csv(coverage_report_path)
     section3_reupload_ui_df = read_csv(reupload_report_path)
     if section3_coverage_ui_df.empty:
         st.info("No Section 3 coverage report yet. Click **Refresh return coverage** after creating the upload queue or ingesting returns.")
     else:
-        ui_cols = [c for c in ["upload_index", "chunk_id", "current_return_status", "best_source_adapter", "upload_pdf_status"] if c in section3_coverage_ui_df.columns]
-        missing_like = section3_coverage_ui_df.get("current_return_status", pd.Series(dtype=str)).astype(str).str.contains("missing|failed|partial|running", case=False, na=False)
-        problem_count = int(missing_like.sum())
+        ui_cols = [c for c in ["upload_index", "chunk_id", "current_return_status", "best_source_adapter", "upload_pdf_status", "api_zip_status"] if c in section3_coverage_ui_df.columns]
+        missing_like = section3_coverage_ui_df.get("current_return_status", pd.Series(dtype=str)).astype(str).str.contains("missing|failed|partial|running|transport", case=False, na=False)
+        api_bad_like = section3_coverage_ui_df.get("api_zip_status", pd.Series(dtype=str)).astype(str).str.contains("invalid|degenerate|missing_markdown|missing_json|not_fetched|valid_not_extracted", case=False, na=False)
+        problem_count = int((missing_like | api_bad_like).sum())
         passed_count = int(len(section3_coverage_ui_df) - problem_count)
         if problem_count:
-            st.warning(f"Section 3 return coverage has {problem_count} item(s) missing/failed/partial/running. Open the full report or reupload queue before assuming all returns succeeded.")
+            st.warning(f"Section 3 return coverage has {problem_count} item(s) missing/failed/partial/running/transport-only. Open the full report, API artifact audit, or reupload queue before assuming all returns succeeded.")
         else:
             st.success(f"All {len(section3_coverage_ui_df)} expected upload chunk(s) passed Section 3 return coverage.")
         st.dataframe(section3_coverage_ui_df[ui_cols] if ui_cols else section3_coverage_ui_df, width="stretch", height=min(520, 80 + 28 * max(1, min(15, len(section3_coverage_ui_df)))))
