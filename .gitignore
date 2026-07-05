@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -11,6 +11,7 @@ book_pipeline_env/
 launcher_config.local.json
 .env
 *.key
+*_token*
 token*.txt
 
 # Patch/input archives
@@ -33,11 +34,3 @@ workspace/
 
 # Streamlit local secrets/cache
 .streamlit/secrets.toml
-
-# Secret token files only
-*_token.txt
-*_token.json
-*_token.local
-token*.txt
-token*.json
-token*.local
