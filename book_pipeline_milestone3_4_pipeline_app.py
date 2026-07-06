@@ -578,7 +578,7 @@ with tab_returns:
     with api_c:
         mineru_language = st.text_input("Language optional", value="", key="mineru_language", help="Leave blank for MinerU default.")
         mineru_limit = st.number_input("Trial file limit", min_value=0, max_value=199, value=0, step=1, key="mineru_trial_limit", help="0 = no local limit.")
-        mineru_max_files = st.number_input("API files/request", min_value=1, max_value=199, value=180, step=1, key="mineru_max_files", help="MinerU API request cap is below 200; old manual upload batching is unchanged.")
+        mineru_max_files = st.number_input("API files/request", min_value=1, max_value=50, value=50, step=1, key="mineru_max_files", help="MinerU local batch upload request limit is 50 files. Old manual upload batching is unchanged.")
         mineru_is_ocr = st.selectbox("OCR", ["auto", "false", "true"], index=0, key="mineru_is_ocr")
     with api_d:
         mineru_enable_formula = st.selectbox("Formula", ["auto", "true", "false"], index=0, key="mineru_enable_formula")
@@ -588,6 +588,11 @@ with tab_returns:
         mineru_chunks = st.text_input("API chunk filter optional", value="", key="mineru_chunks", help="Comma-separated chunk_id/data_id values. Useful for reuploading one failed chunk.")
         mineru_poll_rounds = st.number_input("Bounded poll rounds", min_value=0, max_value=120, value=12, step=1, key="mineru_poll_rounds")
         mineru_poll_interval = st.number_input("Poll interval sec", min_value=0, max_value=300, value=10, step=5, key="mineru_poll_interval")
+        mineru_run_mode = st.selectbox("API run mode", ["sequence", "parallel", "manual_step"], index=0, key="mineru_run_mode")
+        mineru_token_page_budget = st.number_input("Current token page budget", min_value=0, max_value=10000, value=0, step=50, key="mineru_token_page_budget", help="0 = no cap. Use this to convert only X pages with the current token.")
+        mineru_target_pages_per_batch = st.number_input("Target pages/API request", min_value=1, max_value=240, value=200, step=10, key="mineru_target_pages_per_batch", help="Controls total pages per API request batch; separate from individual PDF chunk size.")
+        mineru_max_pages_per_batch = st.number_input("Max pages/API request", min_value=1, max_value=300, value=240, step=10, key="mineru_max_pages_per_batch")
+        mineru_trial_target_pages = st.number_input("Trial target pages", min_value=1, max_value=200, value=80, step=10, key="mineru_trial_target_pages")
 
     if mineru_token_env.strip() and len(mineru_token_env.strip()) > 40 and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", mineru_token_env.strip()):
         st.warning("The token env var field looks like a token value. Put the token in the password field instead, or set an environment variable named MINERU_API_TOKEN.")
@@ -606,6 +611,9 @@ with tab_returns:
             "--enable-formula", mineru_enable_formula,
             "--enable-table", mineru_enable_table,
             "--max-files", str(int(mineru_max_files)),
+            "--token-page-budget", str(int(mineru_token_page_budget)),
+            "--target-pages-per-api-batch", str(int(mineru_target_pages_per_batch)),
+            "--max-pages-per-api-batch", str(int(mineru_max_pages_per_batch)),
         ]
         if mineru_language.strip():
             cmd.extend(["--language", mineru_language.strip()])
@@ -635,11 +643,41 @@ with tab_returns:
             cmd = [part for part in cmd if part not in {"--only-missing", "--retry-failed"}]
         cmd.extend([
             "--scope", scope,
+            "--run-mode", mineru_run_mode,
+            "--trial-target-pages", str(int(mineru_trial_target_pages)),
             "--poll-rounds", str(int(mineru_poll_rounds)),
             "--poll-interval", str(int(mineru_poll_interval)),
             "--fetch-complete",
         ])
         return cmd
+
+    st.markdown("**Section 3 MinerU upload partitions**")
+    st.caption("Section 2 stays virtual book structure. Section 3 creates physical MinerU-safe PDF chunks.")
+    part_a, part_b, part_c, part_d = st.columns(4)
+    with part_a:
+        part_quality = st.selectbox("Partition quality profile", ["noisy", "moderate", "pristine"], index=1, key="section3_partition_quality")
+        part_start = st.number_input("Start page", min_value=1, value=1, step=1, key="section3_part_start")
+    with part_b:
+        part_end = st.number_input("End page (0 = PDF end)", min_value=0, value=0, step=1, key="section3_part_end")
+        part_prefix = st.text_input("Partition prefix", value="mineru", key="section3_part_prefix")
+    with part_c:
+        if st.button("Build Section 3 upload partitions"):
+            cmd = [
+                "section3-build-upload-partitions",
+                "--project", str(PROJECT),
+                "--quality", part_quality,
+                "--start-page", str(int(part_start)),
+                "--prefix", part_prefix.strip() or "mineru",
+                "--target-pages-per-api-batch", str(int(mineru_target_pages_per_batch)),
+                "--max-pages-per-api-batch", str(int(mineru_max_pages_per_batch)),
+                "--overwrite",
+            ]
+            if int(part_end):
+                cmd.extend(["--end-page", str(int(part_end))])
+            run_cmd(cmd)
+    with part_d:
+        if st.button("Open partition risk report"):
+            open_path_in_os(PROJECT / "07_reports" / "section3_upload_partition_risk.csv")
 
     st.markdown("**Full/evidence return promotion controls**")
     norm_a, norm_b, norm_c, norm_d = st.columns(4)
@@ -684,18 +722,28 @@ with tab_returns:
                 cmd.append("--cleanup-source-extracted")
             run_cmd(cmd)
 
-    api_run1, api_run2, api_run3 = st.columns(3)
+    api_run1, api_run2, api_run3, api_run4 = st.columns(4)
     with api_run1:
-        if st.button("Run API from Section 2 upload queue", help="Submit selected upload-queue PDFs, bounded-poll, fetch completed ZIPs, then refresh return coverage."):
-            if run_cmd(mineru_run_cmd("upload-queue"), extra_env=mineru_api_extra_env()):
-                trigger_browser_notification("Book Pipeline API run finished", "Upload-queue API run finished. Check Section 3 coverage for ZIP/artifact validation.")
+        if st.button("Preview API run", help="Write grouped campaign/token/request-batch preview without uploading."):
+            cmd = mineru_run_cmd("trial")
+            cmd[0] = "section3-api-plan"
+            cmd = [part for part in cmd if part not in {"--poll-rounds", "--poll-interval", "--fetch-complete"}]
+            # Keep preview explicit: trial mode picks one chunk closest to trial target pages.
+            run_cmd(cmd)
     with api_run2:
-        if st.button("Refetch/retry API for missing/failed coverage", help="Uses Section 3 coverage gaps, but only where the Section 2 upload PDF still exists."):
+        if st.button("Run API trial chunk", help="Submit one chunk closest to the trial target pages."):
+            if run_cmd(mineru_run_cmd("trial"), extra_env=mineru_api_extra_env()):
+                trigger_browser_notification("Book Pipeline API trial finished", "Trial API run finished. Check Section 3 coverage and API artifact audit.")
+    with api_run3:
+        if st.button("Run API from Section 3 upload partitions", help="Submit selected partition PDFs, bounded-poll, fetch completed ZIPs, then refresh return coverage."):
+            if run_cmd(mineru_run_cmd("upload-queue"), extra_env=mineru_api_extra_env()):
+                trigger_browser_notification("Book Pipeline API run finished", "Upload-partition API run finished. Check Section 3 coverage for ZIP/artifact validation.")
+    with api_run4:
+        if st.button("Refetch/retry API for missing/failed coverage", help="Refetches bad full_zip_url artifacts first, then retries true API failed/missing chunks."):
             if run_cmd(mineru_run_cmd("return-coverage-missing"), extra_env=mineru_api_extra_env()):
                 trigger_browser_notification("Book Pipeline API retry finished", "Coverage-gap API recovery finished. Check Section 3 coverage and artifact audit.")
-    with api_run3:
-        if st.button("Refresh return coverage after API run"):
-            run_cmd(["section3-return-status", "--project", str(PROJECT)])
+    if st.button("Refresh return coverage after API run"):
+        run_cmd(["section3-return-status", "--project", str(PROJECT)])
 
     api_btn6, api_btn7, api_btn8 = st.columns(3)
     with api_btn6:
@@ -714,7 +762,7 @@ with tab_returns:
                 st.warning("Enter part of a data_id/upload name first.")
 
     st.markdown("**Section 3 return coverage**")
-    st.caption("Coverage is scoped by Section 2 `upload_manifest.csv` + `02_upload_queue`. Compact UI shows identity/current status only; open the full CSV for debugging.")
+    st.caption("Coverage is scoped by Section 3 upload partitions (`upload_manifest.csv` + `02_upload_queue`) while Section 2 stays virtual book structure. Compact UI shows identity/current status only; open full CSVs for debugging.")
     cov_btn1, cov_btn2, cov_btn3, cov_btn4, cov_btn5 = st.columns(5)
     with cov_btn1:
         if st.button("Refresh return coverage"):
@@ -725,6 +773,9 @@ with tab_returns:
     coverage_report_path = PROJECT / "07_reports" / "section3_upload_coverage.csv"
     reupload_report_path = PROJECT / "07_reports" / "section3_reupload_queue.csv"
     api_artifact_audit_path = PROJECT / "07_reports" / "section3_api_artifact_audit.csv"
+    api_run_preview_path = PROJECT / "07_reports" / "section3_api_run_preview.csv"
+    api_recovery_path = PROJECT / "07_reports" / "section3_api_recovery_classes.csv"
+    api_page_coverage_path = PROJECT / "07_reports" / "section3_api_page_coverage.csv"
     with cov_btn3:
         if st.button("Open full coverage report"):
             open_path_in_os(coverage_report_path)
@@ -734,6 +785,16 @@ with tab_returns:
     with cov_btn5:
         if st.button("Open API artifact audit"):
             open_path_in_os(api_artifact_audit_path)
+    cov2_a, cov2_b, cov2_c = st.columns(3)
+    with cov2_a:
+        if st.button("Open API run preview"):
+            open_path_in_os(api_run_preview_path)
+    with cov2_b:
+        if st.button("Open API recovery classes"):
+            open_path_in_os(api_recovery_path)
+    with cov2_c:
+        if st.button("Open API page coverage"):
+            open_path_in_os(api_page_coverage_path)
 
     section3_coverage_ui_df = read_csv(coverage_report_path)
     section3_reupload_ui_df = read_csv(reupload_report_path)

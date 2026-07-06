@@ -923,7 +923,7 @@ def section3_known_path_bases(project: Path) -> list[tuple[str, str, str]]:
         ("SRC_RAW", "03_return_inbox/raw", "raw/orphan return source"),
         ("SRC_INCOMING", "03_return_inbox/incoming", "unified return drop zone"),
         ("RETURN_INBOX", "03_return_inbox", "return inbox fallback"),
-        ("UPLOAD_QUEUE", "02_upload_queue", "Section 2 upload queue"),
+        ("UPLOAD_QUEUE", "02_upload_queue", "Section 3 MinerU upload partition queue"),
         ("ACTIVE_NORMALIZED", "04_normalized_mineru", "active normalized package"),
         ("REPORTS", "07_reports", "reports"),
         ("IMPORT_BUFFER", "99_import_buffer", "import buffer"),
@@ -1307,6 +1307,98 @@ SECTION3_API_ARTIFACT_AUDIT_FIELDS = [
     "zip_member_count", "required_markdown_found", "required_json_count",
     "required_debug_pdf_count", "required_image_count", "required_files_status",
     "artifact_status", "exception_code", "notes_code",
+]
+
+
+SECTION3_PARTITION_PROFILE_SCHEMA_VERSION = "section3.partition_profile.v1"
+SECTION3_UPLOAD_PARTITION_PLAN_SCHEMA_VERSION = "section3.upload_partition_plan.v1"
+SECTION3_API_CAMPAIGN_SCHEMA_VERSION = "section3.api_campaign_plan.v1"
+
+SECTION3_UPLOAD_PARTITION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "partition_id", "chunk_id", "source_pdf", "source_page_start", "source_page_end",
+    "page_count", "quality_tier", "target_pages_per_chunk", "max_pages_per_chunk",
+    "pdf_output_suffix", "pdf_exists", "pdf_size_bytes", "partition_reason",
+    "section2_start_unit_id", "section2_end_unit_id", "crosses_section2_boundary",
+    "nearest_section2_boundary", "risk_status", "risk_reason_code", "status",
+]
+
+SECTION3_UPLOAD_PARTITION_RISK_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "risk_group_id", "risk_status", "risk_reason_code", "chunk_count", "total_pages",
+    "largest_chunk_pages", "largest_chunk_id", "total_pdf_bytes", "affected_chunk_ids",
+    "recommended_fix",
+]
+
+SECTION3_API_TOKEN_REGISTRY_FIELDS = [
+    "schema_version", "pipeline_version", "created_at",
+    "token_alias", "token_source_type", "token_source_label", "enabled",
+    "page_budget_default", "file_budget_default", "request_file_limit",
+    "run_mode_allowed", "notes_code",
+]
+
+SECTION3_API_CAMPAIGN_PLAN_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "run_mode", "token_alias", "source_partition_filter",
+    "assigned_chunk_count", "assigned_page_count", "assigned_pdf_bytes", "page_budget",
+    "file_budget", "request_file_limit", "sequence_order", "parallel_group_id",
+    "plan_status", "overflow_policy", "notes_code",
+]
+
+SECTION3_TOKEN_CHUNK_ASSIGNMENT_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "token_alias", "chunk_id",
+    "source_page_start", "source_page_end", "page_count", "pdf_size_bytes",
+    "assignment_order", "assignment_status", "reason_code",
+]
+
+SECTION3_API_REQUEST_BATCH_PLAN_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "request_batch_id", "token_alias",
+    "run_mode", "sequence_order", "parallel_group_id", "chunk_count", "total_pages",
+    "total_pdf_bytes", "largest_chunk_pages", "largest_chunk_id", "request_file_limit",
+    "target_pages_per_api_batch", "batch_risk_status", "batch_status", "notes_code",
+]
+
+SECTION3_API_REQUEST_BATCH_CHUNK_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "request_batch_id", "token_alias",
+    "chunk_id", "page_count", "pdf_size_bytes", "position_in_request",
+    "submit_status", "task_id", "data_id",
+]
+
+SECTION3_API_TASK_STATE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "attempt_id", "campaign_id", "allocation_id", "request_batch_id",
+    "token_alias", "task_id", "batch_id", "data_id", "api_state", "api_err_code",
+    "api_err_msg", "progress_extracted_pages", "progress_total_pages",
+    "full_zip_url_status", "markdown_url_status", "last_polled_at", "task_state_status",
+]
+
+SECTION3_API_PAGE_COVERAGE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "source_page_start", "source_page_end", "expected_page_count",
+    "observed_page_count", "observed_page_start", "observed_page_end",
+    "coverage_method", "coverage_status", "missing_page_count_estimate",
+    "evidence_source", "notes_code",
+]
+
+SECTION3_API_RECOVERY_CLASS_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "attempt_id", "token_alias", "page_count", "pdf_exists",
+    "api_state", "artifact_status", "zip_status", "coverage_status",
+    "normalized_status", "recovery_class", "recovery_priority", "next_action",
+    "auto_action_allowed", "reason_code",
+]
+
+SECTION3_API_RUN_PREVIEW_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "preview_id", "run_scope", "run_mode", "token_alias", "candidate_chunk_count",
+    "candidate_page_count", "candidate_pdf_bytes", "request_batch_count",
+    "largest_chunk_pages", "largest_chunk_id", "download_refetch_count",
+    "same_chunk_retry_count", "split_required_count", "normalize_pending_count",
+    "blocked_count", "will_submit_count", "will_refetch_count", "will_normalize_count",
+    "requires_manual_review_count", "status",
 ]
 
 
@@ -2502,11 +2594,18 @@ def section3_write_return_status_reports(project: Path, source_command: str = "s
     write_csv(groups_path, return_group_rows, SECTION3_RETURN_GROUP_FIELDS)
     write_csv(objects_path, object_rows, SECTION3_RETURN_OBJECT_FIELDS)
     write_csv(api_audit_path, api_artifact_rows, SECTION3_API_ARTIFACT_AUDIT_FIELDS)
+    task_rows = section3_write_api_task_state_report(project)
+    page_coverage_rows = section3_write_api_page_coverage_report(project, section3_upload_rows(project))
+    recovery_rows = section3_write_api_recovery_classes_report(project, coverage_rows, page_coverage_rows)
 
     existing_exceptions = read_csv(exceptions_path)
     kept = [r for r in existing_exceptions if str(r.get("phase", "")) != "return_discovery"]
     write_csv(exceptions_path, kept + exceptions, SECTION3_EXCEPTION_FIELDS)
-    section3_write_report_registry(project, [scope_path, coverage_path, queue_path, groups_path, objects_path, api_audit_path, exceptions_path], source_command)
+    section3_write_report_registry(project, [
+        scope_path, coverage_path, queue_path, groups_path, objects_path, api_audit_path,
+        section3_api_task_state_path(project), section3_api_page_coverage_path(project),
+        section3_api_recovery_classes_path(project), exceptions_path,
+    ], source_command)
 
     total = len(coverage_rows)
     attention_statuses = {
@@ -2535,6 +2634,9 @@ def section3_write_return_status_reports(project: Path, source_command: str = "s
         "groups_path": groups_path,
         "objects_path": objects_path,
         "api_audit_path": api_audit_path,
+        "api_task_state_path": section3_api_task_state_path(project),
+        "api_page_coverage_path": section3_api_page_coverage_path(project),
+        "api_recovery_classes_path": section3_api_recovery_classes_path(project),
         "exceptions_path": exceptions_path,
     }
 
@@ -6651,6 +6753,831 @@ def section2_upload_scope_status(project: Path, rows: list[dict] | None = None) 
         "upload_scope_status": state,
     }
 
+
+# -----------------------------------------------------------------------------
+# Section 3 MinerU upload partition / API planning / recovery
+# -----------------------------------------------------------------------------
+
+def section3_partition_profile_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_partition_profile.json"
+
+
+def section3_upload_partition_plan_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_upload_partition_plan.csv"
+
+
+def section3_token_registry_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_api_token_registry.csv"
+
+
+def section3_api_campaign_plan_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_api_campaign_plan.csv"
+
+
+def section3_token_chunk_assignments_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_token_chunk_assignments.csv"
+
+
+def section3_api_request_batch_plan_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_api_request_batch_plan.csv"
+
+
+def section3_api_request_batch_chunks_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_api_request_batch_chunks.csv"
+
+
+def section3_api_task_state_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_task_state.csv"
+
+
+def section3_api_page_coverage_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_page_coverage.csv"
+
+
+def section3_api_recovery_classes_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_recovery_classes.csv"
+
+
+def section3_api_run_preview_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_run_preview.csv"
+
+
+def section3_quality_chunk_profile(quality: str, args=None) -> tuple[int, int]:
+    """Return (target_pages_per_chunk, max_pages_per_chunk)."""
+    q = str(quality or "moderate").strip().lower()
+    defaults = {
+        "noisy": (20, 40),
+        "moderate": (40, 80),
+        "pristine": (60, 100),
+    }
+    target, max_pages = defaults.get(q, defaults["moderate"])
+    if args is not None:
+        if q == "noisy":
+            target = int(getattr(args, "noisy_pages", target) or target)
+            max_pages = int(getattr(args, "noisy_max_pages", max_pages) or max_pages)
+        elif q == "pristine":
+            target = int(getattr(args, "pristine_pages", target) or target)
+            max_pages = int(getattr(args, "pristine_max_pages", max_pages) or max_pages)
+        else:
+            target = int(getattr(args, "moderate_pages", target) or target)
+            max_pages = int(getattr(args, "moderate_max_pages", max_pages) or max_pages)
+    target = max(1, min(200, target))
+    max_pages = max(target, min(200, max_pages))
+    return target, max_pages
+
+
+def section3_default_partition_profile(project: Path, pdf_path: Path, page_count: int, args=None) -> dict:
+    noisy_target, noisy_max = section3_quality_chunk_profile("noisy", args)
+    moderate_target, moderate_max = section3_quality_chunk_profile("moderate", args)
+    pristine_target, pristine_max = section3_quality_chunk_profile("pristine", args)
+    return {
+        "schema_version": SECTION3_PARTITION_PROFILE_SCHEMA_VERSION,
+        "pipeline_version": pipeline_version(),
+        "created_at": current_timestamp(),
+        "source_pdf": rel_to_project(project, pdf_path),
+        "profile_name": str(getattr(args, "profile_name", "api_safe_default") or "api_safe_default") if args is not None else "api_safe_default",
+        "page_numbering": {
+            "base": "pdf_page_index_1_based",
+            "source_page_start": 1,
+            "source_page_end": page_count,
+        },
+        "quality_chunk_profiles": {
+            "noisy": {"target_pages_per_chunk": noisy_target, "max_pages_per_chunk": noisy_max, "reason": "high OCR/layout risk"},
+            "moderate": {"target_pages_per_chunk": moderate_target, "max_pages_per_chunk": moderate_max, "reason": "normal risk"},
+            "pristine": {"target_pages_per_chunk": pristine_target, "max_pages_per_chunk": pristine_max, "reason": "low risk"},
+        },
+        "absolute_limits": {
+            "max_pages_per_file": 200,
+            "max_mb_per_file": 200,
+            "max_files_per_api_request": 50,
+        },
+        "batch_policy": {
+            "target_pages_per_api_batch": int(getattr(args, "target_pages_per_api_batch", 200) or 200) if args is not None else 200,
+            "max_pages_per_api_batch": int(getattr(args, "max_pages_per_api_batch", 240) or 240) if args is not None else 240,
+            "max_files_per_api_batch": 50,
+            "do_not_overload_mineru": True,
+        },
+        "section2_guidance": {
+            "use_chapter_boundaries_when_possible": True,
+            "allow_cross_chapter_chunks": True,
+            "record_nearest_chapter_boundary": True,
+            "source_plan": "01_plan/chapter_plan.csv",
+        },
+    }
+
+
+def section3_chapter_units_for_overlap(project: Path) -> list[dict]:
+    rows = read_csv(project / "01_plan" / "chapter_plan.csv")
+    out: list[dict] = []
+    for r in rows:
+        try:
+            start = int(float(str(r.get("pdf_start", "")).strip()))
+            end = int(float(str(r.get("pdf_end", "")).strip()))
+        except Exception:
+            continue
+        if start <= end:
+            out.append({
+                "unit_id": str(r.get("unit_id") or r.get("title") or "").strip(),
+                "title": str(r.get("title") or "").strip(),
+                "start": start,
+                "end": end,
+            })
+    out.sort(key=lambda r: (int(r["start"]), int(r["end"])))
+    return out
+
+
+def section3_overlap_guidance(project: Path, start: int, end: int) -> tuple[str, str, str, str]:
+    units = section3_chapter_units_for_overlap(project)
+    overlaps = [u for u in units if int(u["start"]) <= end and int(u["end"]) >= start]
+    if not overlaps:
+        return "", "", "", ""
+    first = str(overlaps[0].get("unit_id", ""))
+    last = str(overlaps[-1].get("unit_id", ""))
+    crosses = "yes" if len({str(u.get("unit_id", "")) for u in overlaps}) > 1 else "no"
+    boundaries = []
+    for u in units:
+        s = int(u["start"])
+        if start <= s <= end and s != start:
+            boundaries.append(f"{u.get('unit_id','')}@p{s:04d}")
+    nearest = ";".join(boundaries[:4])
+    return first, last, crosses, nearest
+
+
+def section3_assign_partition_batches(rows: list[dict], target_pages: int = 200, max_pages: int = 240) -> None:
+    batch_no = 1
+    current_pages = 0
+    current_count = 0
+    for row in rows:
+        pages = safe_int(row.get("page_count"), 0)
+        if current_count and (current_pages + pages > max_pages or current_pages >= target_pages):
+            batch_no += 1
+            current_pages = 0
+            current_count = 0
+        row["batch_id"] = f"batch_{batch_no:03d}"
+        current_pages += pages
+        current_count += 1
+
+
+def section3_upload_partition_risk_rows(project: Path, partition_rows: list[dict]) -> list[dict]:
+    meta = section3_report_meta()
+    groups: dict[tuple[str, str], dict] = {}
+    for row in partition_rows:
+        risk_status = str(row.get("risk_status", "") or "safe")
+        reason = str(row.get("risk_reason_code", "") or ("NONE" if risk_status == "safe" else "UNKNOWN"))
+        key = (risk_status, reason)
+        g = groups.setdefault(key, {
+            **meta,
+            "risk_group_id": "",
+            "risk_status": risk_status,
+            "risk_reason_code": reason,
+            "chunk_count": 0,
+            "total_pages": 0,
+            "largest_chunk_pages": 0,
+            "largest_chunk_id": "",
+            "total_pdf_bytes": 0,
+            "_chunks": [],
+            "recommended_fix": "",
+        })
+        pages = safe_int(row.get("page_count"), 0)
+        size = safe_int(row.get("pdf_size_bytes"), 0)
+        g["chunk_count"] = safe_int(g.get("chunk_count"), 0) + 1
+        g["total_pages"] = safe_int(g.get("total_pages"), 0) + pages
+        g["total_pdf_bytes"] = safe_int(g.get("total_pdf_bytes"), 0) + size
+        if pages > safe_int(g.get("largest_chunk_pages"), 0):
+            g["largest_chunk_pages"] = pages
+            g["largest_chunk_id"] = row.get("chunk_id", "")
+        g["_chunks"].append(str(row.get("chunk_id", "")))
+    out = []
+    for idx, (_key, row) in enumerate(sorted(groups.items(), key=lambda kv: natural_key("|".join(kv[0]))), start=1):
+        chunks = [c for c in row.pop("_chunks", []) if c]
+        row["risk_group_id"] = f"RISK{idx:03d}"
+        row["affected_chunk_ids"] = ";".join(chunks[:20]) + (";..." if len(chunks) > 20 else "")
+        reason = str(row.get("risk_reason_code", ""))
+        if reason in {"OVERSIZED_PAGE_COUNT", "OVERSIZED_FILE_SIZE"}:
+            row["recommended_fix"] = "rebuild Section 3 upload partition with smaller per-file chunk limit"
+        elif reason == "CROSSES_SECTION2_BOUNDARY":
+            row["recommended_fix"] = "usually acceptable; Section 2 remains virtual structure for assembly"
+        elif reason == "PDF_MISSING":
+            row["recommended_fix"] = "recreate Section 3 upload PDFs"
+        else:
+            row["recommended_fix"] = "none"
+        out.append(row)
+    return out
+
+
+def section3_write_upload_partition_reports(project: Path, partition_rows: list[dict], source_command: str) -> None:
+    write_csv(section3_upload_partition_plan_path(project), partition_rows, SECTION3_UPLOAD_PARTITION_FIELDS)
+    risk_path = section3_reports_dir(project) / "section3_upload_partition_risk.csv"
+    write_csv(risk_path, section3_upload_partition_risk_rows(project, partition_rows), SECTION3_UPLOAD_PARTITION_RISK_FIELDS)
+    section3_write_report_registry(project, [section3_upload_partition_plan_path(project), risk_path], source_command)
+
+
+def section3_make_upload_manifest_from_partitions(project: Path, partition_rows: list[dict]) -> list[dict]:
+    upload_rows: list[dict] = []
+    for idx, row in enumerate(partition_rows, start=1):
+        chunk_id = str(row.get("chunk_id", ""))
+        pdf_name = Path(str(row.get("pdf_output_suffix", ""))).name
+        upload_rows.append({
+            "upload_index": f"{idx:03d}",
+            "batch_id": str(row.get("batch_id", "")),
+            "chunk_id": chunk_id,
+            "unit_id": chunk_id,
+            "title": f"MinerU upload pages {row.get('source_page_start')}-{row.get('source_page_end')}",
+            "pdf_start": row.get("source_page_start", ""),
+            "pdf_end": row.get("source_page_end", ""),
+            "page_count": row.get("page_count", ""),
+            "quality": row.get("quality_tier", ""),
+            "expected_pdf_name": pdf_name,
+            "process_status": "queued",
+            "upload_method": "api",
+            "api_task_id": "",
+            "api_state": "",
+            "api_error": "",
+            "return_path": "",
+            "normalized_path": "",
+        })
+    return upload_rows
+
+
+def command_section3_build_upload_partitions(args) -> None:
+    """Create MinerU-safe physical upload PDF partitions. Section 2 remains virtual book structure."""
+    pymupdf = import_pymupdf()
+    project = project_path_from_args(args)
+    ensure_minimal_manifest(project, book_id=getattr(args, "book_id", ""))
+    pdf_path = get_source_pdf(project, getattr(args, "pdf", None))
+    doc = pymupdf.open(str(pdf_path))
+    page_count = len(doc)
+    start = max(1, int(getattr(args, "start_page", 1) or 1))
+    end = int(getattr(args, "end_page", 0) or page_count)
+    if start < 1 or end > page_count or start > end:
+        raise SystemExit(f"Invalid page range {start}-{end}; source PDF has {page_count} pages.")
+    quality = str(getattr(args, "quality", "moderate") or "moderate").strip().lower()
+    target_pages, max_pages = section3_quality_chunk_profile(quality, args)
+    target_batch_pages = int(getattr(args, "target_pages_per_api_batch", 200) or 200)
+    max_batch_pages = int(getattr(args, "max_pages_per_api_batch", 240) or 240)
+    prefix = sanitize_name(str(getattr(args, "prefix", "mineru") or "mineru")).lower()
+    overwrite = bool(getattr(args, "overwrite", False))
+    plan_only = bool(getattr(args, "plan_only", False))
+    upload_dir = project / "02_upload_queue"
+    if upload_dir.exists() and overwrite and not plan_only:
+        shutil.rmtree(upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    write_json_safely(section3_partition_profile_path(project), section3_default_partition_profile(project, pdf_path, page_count, args))
+
+    partition_rows: list[dict] = []
+    meta = section3_report_meta()
+    page_ranges = split_ranges(start, end, target_pages)
+    for idx, (a, b) in enumerate(page_ranges, start=1):
+        pages = b - a + 1
+        expected_stem = f"{idx:03d}__{prefix}_p{a:04d}-p{b:04d}__{quality}"
+        pdf_name = expected_stem + ".pdf"
+        # batch_id is assigned after rows are built; keep suffix updated later.
+        first_unit, last_unit, crosses, nearest = section3_overlap_guidance(project, a, b)
+        risk_status = "safe"
+        risk_reason = ""
+        if pages > 200:
+            risk_status = "unsafe_exceeds_page_limit"
+            risk_reason = "OVERSIZED_PAGE_COUNT"
+        elif pages > max_pages:
+            risk_status = "warning_large_chunk"
+            risk_reason = "OVERSIZED_PAGE_COUNT"
+        elif crosses == "yes":
+            risk_status = "warning_crosses_boundary"
+            risk_reason = "CROSSES_SECTION2_BOUNDARY"
+        row = {
+            **meta,
+            "partition_id": f"P{idx:04d}",
+            "chunk_id": expected_stem,
+            "source_pdf": rel_to_project(project, pdf_path),
+            "source_page_start": a,
+            "source_page_end": b,
+            "page_count": pages,
+            "quality_tier": quality,
+            "target_pages_per_chunk": target_pages,
+            "max_pages_per_chunk": max_pages,
+            "pdf_output_suffix": "",
+            "pdf_exists": "false",
+            "pdf_size_bytes": 0,
+            "partition_reason": "initial_partition",
+            "section2_start_unit_id": first_unit,
+            "section2_end_unit_id": last_unit,
+            "crosses_section2_boundary": crosses,
+            "nearest_section2_boundary": nearest,
+            "risk_status": risk_status,
+            "risk_reason_code": risk_reason,
+            "status": "planned",
+            "_pdf_name": pdf_name,
+            "_start": a,
+            "_end": b,
+        }
+        partition_rows.append(row)
+    section3_assign_partition_batches(partition_rows, target_pages=target_batch_pages, max_pages=max_batch_pages)
+
+    for row in partition_rows:
+        pdf_name = str(row.pop("_pdf_name"))
+        batch_id = str(row.get("batch_id", "batch_001"))
+        out_pdf = upload_dir / batch_id / pdf_name
+        row["pdf_output_suffix"] = rel_to_project(project, out_pdf)
+        if not plan_only:
+            if out_pdf.exists() and not overwrite:
+                pass
+            else:
+                split_pdf_range(doc, int(row.pop("_start", row["source_page_start"])), int(row.pop("_end", row["source_page_end"])), out_pdf)
+        else:
+            row.pop("_start", None)
+            row.pop("_end", None)
+        row["pdf_exists"] = "true" if out_pdf.exists() else "false"
+        row["pdf_size_bytes"] = file_size_safely(out_pdf)
+        row["status"] = "pdf_created" if out_pdf.exists() else ("planned" if plan_only else "pdf_missing")
+    doc.close()
+
+    section3_write_upload_partition_reports(project, partition_rows, "section3-build-upload-partitions")
+    upload_rows = section3_make_upload_manifest_from_partitions(project, partition_rows)
+    fields = ["upload_index", "batch_id", "chunk_id", "unit_id", "title", "pdf_start", "pdf_end", "page_count", "quality", "expected_pdf_name", "process_status", "upload_method", "api_task_id", "api_state", "api_error", "return_path", "normalized_path"]
+    write_csv(project / "01_plan" / "upload_manifest.csv", upload_rows, fields)
+    section3_write_return_status_reports(project, source_command="section3-build-upload-partitions")
+    print(f"Created Section 3 MinerU upload partition plan with {len(partition_rows)} chunk(s).")
+    print(f"Upload partition plan: {section3_upload_partition_plan_path(project)}")
+    print(f"Upload manifest: {project / '01_plan' / 'upload_manifest.csv'}")
+    print(f"Upload queue: {upload_dir}")
+
+
+def section3_selected_page_count(row: dict) -> int:
+    pages = safe_int(row.get("page_count"), 0)
+    if pages:
+        return pages
+    try:
+        return int(float(str(row.get("pdf_end", "")))) - int(float(str(row.get("pdf_start", "")))) + 1
+    except Exception:
+        return 0
+
+
+def section3_limit_selected_by_token_budget(selected: list[tuple[int, dict, Path, str]], args) -> list[tuple[int, dict, Path, str]]:
+    budget = safe_int(getattr(args, "token_page_budget", 0), 0)
+    if budget <= 0:
+        return selected
+    out: list[tuple[int, dict, Path, str]] = []
+    pages_used = 0
+    for item in selected:
+        pages = section3_selected_page_count(item[1])
+        if pages <= 0:
+            pages = 1
+        if pages_used + pages > budget:
+            continue
+        out.append(item)
+        pages_used += pages
+    return out
+
+
+def section3_group_selected_into_api_requests(
+    selected: list[tuple[int, dict, Path, str]],
+    *,
+    max_files: int = 50,
+    target_pages: int = 200,
+    max_pages: int = 240,
+) -> list[list[tuple[int, dict, Path, str]]]:
+    groups: list[list[tuple[int, dict, Path, str]]] = []
+    current: list[tuple[int, dict, Path, str]] = []
+    current_pages = 0
+    for item in selected:
+        pages = max(1, section3_selected_page_count(item[1]))
+        if current and (len(current) >= max_files or current_pages + pages > max_pages or current_pages >= target_pages):
+            groups.append(current)
+            current = []
+            current_pages = 0
+        current.append(item)
+        current_pages += pages
+    if current:
+        groups.append(current)
+    return groups
+
+
+def section3_token_alias_from_args(args) -> str:
+    explicit = str(getattr(args, "token_label", "") or "").strip()
+    if explicit:
+        return sanitize_name(explicit)
+    return sanitize_name(str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN"))
+
+
+def section3_write_api_planning_reports(
+    project: Path,
+    selected: list[tuple[int, dict, Path, str]],
+    args,
+    *,
+    run_scope: str,
+    source_command: str,
+) -> dict:
+    meta = section3_report_meta()
+    token_alias = section3_token_alias_from_args(args)
+    run_mode = str(getattr(args, "run_mode", "sequence") or "sequence")
+    max_files = max(1, min(50, int(getattr(args, "max_files", 50) or 50)))
+    target_pages = int(getattr(args, "target_pages_per_api_batch", 200) or 200)
+    max_pages = int(getattr(args, "max_pages_per_api_batch", 240) or 240)
+    page_budget = safe_int(getattr(args, "token_page_budget", 0), 0)
+    campaign_id = f"CAMP_{time.strftime('%Y%m%d_%H%M%S')}"
+    allocation_id = "ALLOC001"
+    groups = section3_group_selected_into_api_requests(selected, max_files=max_files, target_pages=target_pages, max_pages=max_pages)
+
+    rows = []
+    total_pages = 0
+    total_bytes = 0
+    largest_pages = 0
+    largest_chunk = ""
+    for _idx, row, pdf_path, data_id in selected:
+        pages = section3_selected_page_count(row)
+        size = file_size_safely(pdf_path)
+        total_pages += pages
+        total_bytes += size
+        if pages > largest_pages:
+            largest_pages = pages
+            largest_chunk = data_id
+
+    token_registry_rows = [{
+        "schema_version": "section3.api_token_registry.v1",
+        "pipeline_version": pipeline_version(),
+        "created_at": current_timestamp(),
+        "token_alias": token_alias,
+        "token_source_type": "env" if str(getattr(args, "token_env", "") or "").strip() else "manual_runtime",
+        "token_source_label": str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN"),
+        "enabled": "true",
+        "page_budget_default": page_budget,
+        "file_budget_default": max_files,
+        "request_file_limit": max_files,
+        "run_mode_allowed": "sequence_or_parallel",
+        "notes_code": "raw_token_not_stored",
+    }]
+
+    campaign_rows = [{
+        **meta,
+        "campaign_id": campaign_id,
+        "allocation_id": allocation_id,
+        "run_mode": run_mode,
+        "token_alias": token_alias,
+        "source_partition_filter": run_scope,
+        "assigned_chunk_count": len(selected),
+        "assigned_page_count": total_pages,
+        "assigned_pdf_bytes": total_bytes,
+        "page_budget": page_budget,
+        "file_budget": max_files,
+        "request_file_limit": max_files,
+        "sequence_order": "1" if run_mode == "sequence" else "",
+        "parallel_group_id": "PG001" if run_mode == "parallel" else "",
+        "plan_status": "planned",
+        "overflow_policy": "defer_to_next_token",
+        "notes_code": "",
+    }]
+
+    assignment_rows = []
+    batch_plan_rows = []
+    batch_chunk_rows = []
+    order = 1
+    for group_no, group in enumerate(groups, start=1):
+        batch_id = f"REQ{group_no:03d}"
+        b_pages = sum(section3_selected_page_count(r) for _i, r, _p, _d in group)
+        b_bytes = sum(file_size_safely(p) for _i, _r, p, _d in group)
+        b_largest_pages = 0
+        b_largest_chunk = ""
+        for _i, r, _p, d in group:
+            pages = section3_selected_page_count(r)
+            if pages > b_largest_pages:
+                b_largest_pages = pages
+                b_largest_chunk = d
+        risk = "safe"
+        if len(group) > max_files:
+            risk = "unsafe_exceeds_file_limit"
+        elif b_pages > max_pages:
+            risk = "unsafe_exceeds_page_target"
+        elif b_pages >= target_pages:
+            risk = "warning_near_page_target"
+        batch_plan_rows.append({
+            **meta,
+            "campaign_id": campaign_id,
+            "allocation_id": allocation_id,
+            "request_batch_id": batch_id,
+            "token_alias": token_alias,
+            "run_mode": run_mode,
+            "sequence_order": str(group_no) if run_mode == "sequence" else "",
+            "parallel_group_id": "PG001" if run_mode == "parallel" else "",
+            "chunk_count": len(group),
+            "total_pages": b_pages,
+            "total_pdf_bytes": b_bytes,
+            "largest_chunk_pages": b_largest_pages,
+            "largest_chunk_id": b_largest_chunk,
+            "request_file_limit": max_files,
+            "target_pages_per_api_batch": target_pages,
+            "batch_risk_status": risk,
+            "batch_status": "planned",
+            "notes_code": "",
+        })
+        for pos, (_idx, row, pdf_path, data_id) in enumerate(group, start=1):
+            pages = section3_selected_page_count(row)
+            size = file_size_safely(pdf_path)
+            assignment_rows.append({
+                **meta,
+                "campaign_id": campaign_id,
+                "allocation_id": allocation_id,
+                "token_alias": token_alias,
+                "chunk_id": data_id,
+                "source_page_start": row.get("pdf_start", ""),
+                "source_page_end": row.get("pdf_end", ""),
+                "page_count": pages,
+                "pdf_size_bytes": size,
+                "assignment_order": order,
+                "assignment_status": "assigned",
+                "reason_code": "FITS_BUDGET",
+            })
+            batch_chunk_rows.append({
+                **meta,
+                "campaign_id": campaign_id,
+                "allocation_id": allocation_id,
+                "request_batch_id": batch_id,
+                "token_alias": token_alias,
+                "chunk_id": data_id,
+                "page_count": pages,
+                "pdf_size_bytes": size,
+                "position_in_request": pos,
+                "submit_status": "planned",
+                "task_id": "",
+                "data_id": data_id,
+            })
+            order += 1
+
+    recovery_rows = read_csv(section3_api_recovery_classes_path(project))
+    refetch_count = sum(1 for r in recovery_rows if r.get("recovery_class") == "download_refetch")
+    retry_count = sum(1 for r in recovery_rows if r.get("recovery_class") == "api_retry_same_chunk")
+    split_count = sum(1 for r in recovery_rows if r.get("recovery_class") in {"split_required", "section3_repartition_required"})
+    norm_count = sum(1 for r in recovery_rows if r.get("recovery_class") == "normalize_pending")
+    blocked_count = sum(1 for r in recovery_rows if str(r.get("auto_action_allowed", "")) == "no")
+    preview_rows = [{
+        **meta,
+        "preview_id": campaign_id,
+        "run_scope": run_scope,
+        "run_mode": run_mode,
+        "token_alias": token_alias,
+        "candidate_chunk_count": len(selected),
+        "candidate_page_count": total_pages,
+        "candidate_pdf_bytes": total_bytes,
+        "request_batch_count": len(groups),
+        "largest_chunk_pages": largest_pages,
+        "largest_chunk_id": largest_chunk,
+        "download_refetch_count": refetch_count,
+        "same_chunk_retry_count": retry_count,
+        "split_required_count": split_count,
+        "normalize_pending_count": norm_count,
+        "blocked_count": blocked_count,
+        "will_submit_count": len(selected),
+        "will_refetch_count": refetch_count if run_scope == "return-coverage-missing" else 0,
+        "will_normalize_count": 0,
+        "requires_manual_review_count": split_count + blocked_count,
+        "status": "planned",
+    }]
+
+    write_csv(section3_token_registry_path(project), token_registry_rows, SECTION3_API_TOKEN_REGISTRY_FIELDS)
+    write_csv(section3_api_campaign_plan_path(project), campaign_rows, SECTION3_API_CAMPAIGN_PLAN_FIELDS)
+    write_csv(section3_token_chunk_assignments_path(project), assignment_rows, SECTION3_TOKEN_CHUNK_ASSIGNMENT_FIELDS)
+    write_csv(section3_api_request_batch_plan_path(project), batch_plan_rows, SECTION3_API_REQUEST_BATCH_PLAN_FIELDS)
+    write_csv(section3_api_request_batch_chunks_path(project), batch_chunk_rows, SECTION3_API_REQUEST_BATCH_CHUNK_FIELDS)
+    write_csv(section3_api_run_preview_path(project), preview_rows, SECTION3_API_RUN_PREVIEW_FIELDS)
+    section3_write_report_registry(project, [
+        section3_token_registry_path(project),
+        section3_api_campaign_plan_path(project),
+        section3_token_chunk_assignments_path(project),
+        section3_api_request_batch_plan_path(project),
+        section3_api_request_batch_chunks_path(project),
+        section3_api_run_preview_path(project),
+    ], source_command)
+    return {"campaign_id": campaign_id, "groups": groups, "preview_rows": preview_rows}
+
+
+def command_section3_api_plan(args) -> None:
+    project = project_path_from_args(args)
+    scope = str(getattr(args, "scope", "upload-queue") or "upload-queue")
+    if scope == "return-coverage-missing":
+        chunks = section3_chunks_for_api_return_coverage(project, args)
+        plan_args = argparse.Namespace(**vars(args))
+        plan_args.chunks = ",".join(chunks)
+        selected = selected_upload_rows_for_mineru_api(project, plan_args) if chunks else []
+    elif scope == "trial":
+        plan_args = argparse.Namespace(**vars(args))
+        plan_args.limit = 0
+        selected_all = selected_upload_rows_for_mineru_api(project, plan_args)
+        target = safe_int(getattr(args, "trial_target_pages", 80), 80)
+        selected = sorted(selected_all, key=lambda item: (abs(section3_selected_page_count(item[1]) - target), section3_selected_page_count(item[1])))[0:1]
+    else:
+        selected = selected_upload_rows_for_mineru_api(project, args)
+    selected = section3_limit_selected_by_token_budget(selected, args)
+    info = section3_write_api_planning_reports(project, selected, args, run_scope=scope, source_command="section3-api-plan")
+    print(f"Wrote Section 3 API run preview for {len(selected)} chunk(s), {len(info['groups'])} API request batch(es).")
+    print(f"Preview: {section3_api_run_preview_path(project)}")
+    print(f"Request batches: {section3_api_request_batch_plan_path(project)}")
+
+
+def section3_latest_api_results_by_chunk(project: Path) -> dict[str, dict]:
+    latest: dict[str, tuple[str, dict]] = {}
+    for row in mineru_api_result_rows_with_manifest_fallback(project, section3_upload_rows(project)):
+        data_id = str(row.get("data_id") or Path(str(row.get("file_name", ""))).stem).strip()
+        if not data_id:
+            continue
+        ts = str(row.get("polled_at") or "")
+        old = latest.get(data_id)
+        if old is None or ts >= old[0]:
+            latest[data_id] = (ts, row)
+    return {k: v for k, (_ts, v) in latest.items()}
+
+
+def section3_write_api_task_state_report(project: Path) -> list[dict]:
+    meta = section3_report_meta()
+    latest_results = section3_latest_api_results_by_chunk(project)
+    jobs_by_data_id: dict[str, dict] = {}
+    for row in read_csv(mineru_api_jobs_path(project)):
+        data_id = str(row.get("data_id") or "").strip()
+        if data_id:
+            jobs_by_data_id[data_id] = row
+    rows = []
+    for chunk_id, result in sorted(latest_results.items(), key=lambda kv: natural_key(kv[0])):
+        job = jobs_by_data_id.get(chunk_id, {})
+        state = str(result.get("state") or "").strip()
+        full_zip_url = str(result.get("full_zip_url") or "").strip()
+        if state == "done" and full_zip_url:
+            task_state_status = "done_has_result_url"
+        elif state == "failed":
+            task_state_status = "failed_retryable"
+        elif state in {"pending", "running", "converting", "waiting-file", "uploading"}:
+            task_state_status = "active"
+        else:
+            task_state_status = "unknown"
+        rows.append({
+            **meta,
+            "chunk_id": chunk_id,
+            "attempt_id": f"{result.get('api_batch_id','')}:{chunk_id}",
+            "campaign_id": "",
+            "allocation_id": "",
+            "request_batch_id": "",
+            "token_alias": job.get("token_label", ""),
+            "task_id": result.get("api_batch_id", ""),
+            "batch_id": result.get("api_batch_id", ""),
+            "data_id": chunk_id,
+            "api_state": state,
+            "api_err_code": "",
+            "api_err_msg": result.get("err_msg", ""),
+            "progress_extracted_pages": result.get("extracted_pages", ""),
+            "progress_total_pages": result.get("total_pages", ""),
+            "full_zip_url_status": "available" if full_zip_url else "missing",
+            "markdown_url_status": "",
+            "last_polled_at": result.get("polled_at", ""),
+            "task_state_status": task_state_status,
+        })
+    write_csv(section3_api_task_state_path(project), rows, SECTION3_API_TASK_STATE_FIELDS)
+    return rows
+
+
+def section3_write_api_page_coverage_report(project: Path, upload_rows: list[dict] | None = None) -> list[dict]:
+    meta = section3_report_meta()
+    upload_rows = upload_rows if upload_rows is not None else section3_upload_rows(project)
+    latest_results = section3_latest_api_results_by_chunk(project)
+    rows = []
+    for row in upload_rows:
+        chunk_id = section3_upload_chunk_id(row)
+        expected = section3_selected_page_count(row)
+        result = latest_results.get(chunk_id, {})
+        observed = safe_int(result.get("extracted_pages"), 0)
+        total = safe_int(result.get("total_pages"), 0)
+        if not observed and total:
+            observed = total
+        method = "api_progress" if (observed or total) else "unknown"
+        if not result:
+            status = "not_available"
+            missing = expected
+        elif not observed:
+            status = "unknown"
+            missing = ""
+        elif expected and observed >= expected:
+            status = "complete"
+            missing = 0
+        elif observed > 0:
+            status = "truncated" if expected and observed < expected else "partial"
+            missing = max(0, expected - observed) if expected else ""
+        else:
+            status = "unknown"
+            missing = ""
+        rows.append({
+            **meta,
+            "chunk_id": chunk_id,
+            "source_page_start": row.get("pdf_start", ""),
+            "source_page_end": row.get("pdf_end", ""),
+            "expected_page_count": expected,
+            "observed_page_count": observed,
+            "observed_page_start": row.get("pdf_start", "") if observed else "",
+            "observed_page_end": (safe_int(row.get("pdf_start"), 0) + observed - 1) if observed and safe_int(row.get("pdf_start"), 0) else "",
+            "coverage_method": method,
+            "coverage_status": status,
+            "missing_page_count_estimate": missing,
+            "evidence_source": "mineru_api_extract_progress" if method == "api_progress" else "",
+            "notes_code": "",
+        })
+    write_csv(section3_api_page_coverage_path(project), rows, SECTION3_API_PAGE_COVERAGE_FIELDS)
+    return rows
+
+
+def section3_write_api_recovery_classes_report(
+    project: Path,
+    coverage_rows: list[dict],
+    page_coverage_rows: list[dict],
+) -> list[dict]:
+    meta = section3_report_meta()
+    page_by_chunk = {str(r.get("chunk_id")): r for r in page_coverage_rows}
+    task_by_chunk = {str(r.get("chunk_id")): r for r in read_csv(section3_api_task_state_path(project))}
+    rows: list[dict] = []
+    priority_order = {
+        "split_required": 10,
+        "section3_repartition_required": 20,
+        "download_refetch": 30,
+        "api_retry_same_chunk": 40,
+        "section3_upload_pdf_rebuild_required": 50,
+        "normalize_pending": 60,
+        "manual_review": 70,
+        "none": 99,
+    }
+    for row in coverage_rows:
+        chunk_id = str(row.get("chunk_id", ""))
+        page_row = page_by_chunk.get(chunk_id, {})
+        task_row = task_by_chunk.get(chunk_id, {})
+        page_count = safe_int(row.get("page_count") or row.get("page_end"), 0)
+        if not page_count:
+            try:
+                page_count = int(row.get("page_end", 0)) - int(row.get("page_start", 0)) + 1
+            except Exception:
+                page_count = 0
+        current = str(row.get("current_return_status", "")).lower()
+        reason = str(row.get("retry_reason_code", "")).upper()
+        retry = str(row.get("retry_status", "")).lower()
+        upload_pdf = str(row.get("upload_pdf_status", ""))
+        artifact = "usable_return" if current in {"return_available", "adopted_complete", "adopted_partial"} else str(row.get("api_zip_required_files_status", "") or row.get("current_return_status", ""))
+        zip_status = str(row.get("api_zip_status", ""))
+        coverage_status = str(page_row.get("coverage_status", ""))
+        normalized_status = str(row.get("normalized_status", ""))
+        api_state = str(row.get("api_task_status") or task_row.get("api_state", ""))
+        recovery_class = "none"
+        next_action = "none"
+        auto = "yes"
+        reason_code = "NONE"
+        if page_count > 200:
+            recovery_class = "split_required"
+            next_action = "split_chunk_and_resubmit"
+            auto = "manual_confirmation_required"
+            reason_code = "CHUNK_EXCEEDS_MINERU_PAGE_LIMIT"
+        elif coverage_status in {"partial", "truncated"}:
+            recovery_class = "split_required"
+            next_action = "split_chunk_and_resubmit"
+            auto = "manual_confirmation_required"
+            reason_code = "API_CONVERSION_TRUNCATED"
+        elif "refetch" in retry or current in {"return_transport_only", "return_partial_api_artifact"} or reason.startswith("API_ZIP_"):
+            recovery_class = "download_refetch"
+            next_action = "clear_and_refetch_zip"
+            auto = "yes"
+            reason_code = reason or "API_ARTIFACT_NEEDS_REFETCH"
+        elif current == "return_available":
+            recovery_class = "normalize_pending"
+            next_action = "normalize_available_return"
+            auto = "yes"
+            reason_code = "RETURN_AVAILABLE_NOT_NORMALIZED"
+        elif current == "missing" and upload_pdf == "available":
+            recovery_class = "api_retry_same_chunk"
+            next_action = "resubmit_same_chunk"
+            auto = "yes"
+            reason_code = "MISSING_RETURN"
+        elif "failed" in current or reason in {"API_FAILED", "API_TASK_FAILED"}:
+            recovery_class = "api_retry_same_chunk" if upload_pdf == "available" else "section3_upload_pdf_rebuild_required"
+            next_action = "resubmit_same_chunk" if upload_pdf == "available" else "rebuild_section3_upload_pdf"
+            auto = "yes" if upload_pdf == "available" else "no"
+            reason_code = reason or "API_FAILED"
+        elif upload_pdf != "available" and current in {"missing_return_and_upload_pdf", "missing"}:
+            recovery_class = "section3_upload_pdf_rebuild_required"
+            next_action = "rebuild_section3_upload_pdf"
+            auto = "no"
+            reason_code = "UPLOAD_PDF_MISSING"
+        rows.append({
+            **meta,
+            "chunk_id": chunk_id,
+            "attempt_id": task_row.get("attempt_id", ""),
+            "token_alias": task_row.get("token_alias", ""),
+            "page_count": page_count,
+            "pdf_exists": "yes" if upload_pdf == "available" else "no",
+            "api_state": api_state,
+            "artifact_status": artifact,
+            "zip_status": zip_status,
+            "coverage_status": coverage_status,
+            "normalized_status": normalized_status,
+            "recovery_class": recovery_class,
+            "recovery_priority": priority_order.get(recovery_class, 99),
+            "next_action": next_action,
+            "auto_action_allowed": auto,
+            "reason_code": reason_code,
+        })
+    write_csv(section3_api_recovery_classes_path(project), rows, SECTION3_API_RECOVERY_CLASS_FIELDS)
+    return rows
+
+
 def bool_payload_value(value: str) -> bool | None:
     text = str(value or "").strip().lower()
     if text in {"", "auto", "none"}:
@@ -6723,6 +7650,7 @@ def selected_upload_rows_for_mineru_api(project: Path, args) -> list[tuple[int, 
         selected.append((idx, row, pdf_path, data_id))
         if limit and len(selected) >= limit:
             break
+    selected = section3_limit_selected_by_token_budget(selected, args)
     if not selected:
         raise SystemExit("No upload queue PDFs selected/found for MinerU API submission.")
     return selected
@@ -6808,27 +7736,29 @@ def section3_chunks_for_api_artifact_refetch(project: Path, args) -> list[str]:
 
 
 def section3_chunks_for_api_return_coverage(project: Path, args) -> list[str]:
+    """Chunks requiring fresh conversion, after refetch/split/normalize cases are excluded."""
     section3_write_return_status_reports(project, source_command="mineru-api-run-scope")
-    rows = read_csv(section3_reports_dir(project) / "section3_upload_coverage.csv")
+    recovery_rows = read_csv(section3_api_recovery_classes_path(project))
     chunks_text = str(getattr(args, "chunks", "") or "").strip()
     chunk_filter = {c.strip() for c in re.split(r"[,;\n]+", chunks_text) if c.strip()}
     retry_failed = bool(getattr(args, "retry_failed", False))
     only_missing = bool(getattr(args, "only_missing", False))
     selected: list[str] = []
-    for row in rows:
+    for row in recovery_rows:
         chunk_id = str(row.get("chunk_id", "")).strip()
         if not chunk_id:
             continue
         if chunk_filter and chunk_id not in chunk_filter:
             continue
-        current = str(row.get("current_return_status", "")).lower()
-        reason = str(row.get("retry_reason_code", "")).upper()
-        if retry_failed and reason not in {"API_FAILED", "API_TASK_FAILED"} and "failed" not in current:
+        recovery_class = str(row.get("recovery_class", ""))
+        reason = str(row.get("reason_code", "")).upper()
+        if recovery_class != "api_retry_same_chunk":
             continue
-        if only_missing and current != "missing":
+        if retry_failed and reason not in {"API_FAILED", "API_TASK_FAILED"} and "FAILED" not in reason:
             continue
-        if section3_status_needs_api_return(row):
-            selected.append(chunk_id)
+        if only_missing and reason != "MISSING_RETURN":
+            continue
+        selected.append(chunk_id)
     limit = int(getattr(args, "limit", 0) or 0)
     if limit:
         selected = selected[:limit]
@@ -6888,11 +7818,34 @@ def command_mineru_api_run(args) -> None:
             raise SystemExit("No return-coverage missing/task-failed chunks with available Section 2 upload PDFs were found. If the queue contains API_ZIP_* rows, run artifact refetch first or use this command without --only-missing.")
         submit_args.chunks = ",".join(chunks)
         submit_args.only_missing = False
+    elif scope == "trial":
+        trial_args = argparse.Namespace(**vars(submit_args))
+        trial_args.limit = 0
+        selected_all = selected_upload_rows_for_mineru_api(project, trial_args)
+        target = safe_int(getattr(args, "trial_target_pages", 80), 80)
+        selected_trial = sorted(
+            selected_all,
+            key=lambda item: (abs(section3_selected_page_count(item[1]) - target), section3_selected_page_count(item[1])),
+        )[:1]
+        chunks = [data_id for _idx, _row, _pdf, data_id in selected_trial]
+        submit_args.chunks = ",".join(chunks)
     else:
-        # Use the Section 2 upload queue as scope. Existing --chunks/--limit flags
-        # still constrain the run. We do not force --only-missing here because this
-        # button is intended to mean "run from the current upload queue".
+        # Use the Section 3 MinerU upload partition queue. Existing --chunks/--limit
+        # flags still constrain the run. We do not force --only-missing here because
+        # this button is intended to mean "run from the current partition queue".
         chunks = [data_id for _idx, _row, _pdf, data_id in selected_upload_rows_for_mineru_api(project, submit_args)]
+
+    # Always write the compact run preview before attempting upload. The preview is
+    # the UI/readable surface; command_mineru_api_submit will repeat the plan with
+    # final selected rows for compatibility with direct CLI use.
+    if chunks:
+        preview_args = argparse.Namespace(**vars(submit_args))
+        preview_args.chunks = ",".join(chunks)
+        try:
+            selected_for_preview = selected_upload_rows_for_mineru_api(project, preview_args)
+            section3_write_api_planning_reports(project, selected_for_preview, preview_args, run_scope=scope, source_command="mineru-api-run-preview")
+        except SystemExit:
+            pass
 
     print(f"MinerU API run scope={scope}; selected_chunks={len(chunks)}")
     command_mineru_api_submit(submit_args)
@@ -6932,7 +7885,16 @@ def command_mineru_api_run(args) -> None:
 def command_mineru_api_submit(args) -> None:
     project = project_path_from_args(args)
     selected = selected_upload_rows_for_mineru_api(project, args)
-    max_files = max(1, min(199, int(getattr(args, "max_files", 180) or 180)))
+    max_files = max(1, min(50, int(getattr(args, "max_files", 50) or 50)))
+    target_pages = int(getattr(args, "target_pages_per_api_batch", 200) or 200)
+    max_pages = int(getattr(args, "max_pages_per_api_batch", 240) or 240)
+    request_groups = section3_group_selected_into_api_requests(
+        selected,
+        max_files=max_files,
+        target_pages=target_pages,
+        max_pages=max_pages,
+    )
+    section3_write_api_planning_reports(project, selected, args, run_scope="api-submit", source_command="mineru-api-submit")
     token = "" if bool(getattr(args, "dry_run", False)) else require_mineru_token(args)
     token_label = mineru_token_label(args, token) if token else str(getattr(args, "token_label", "") or getattr(args, "token_env", "MINERU_API_TOKEN"))
     token_hash = token_fingerprint(token) if token else ""
@@ -6940,8 +7902,7 @@ def command_mineru_api_submit(args) -> None:
     job_rows: list[dict] = []
     updates: dict[str, dict] = {}
 
-    for batch_no, start in enumerate(range(0, len(selected), max_files), start=1):
-        group = selected[start:start + max_files]
+    for batch_no, group in enumerate(request_groups, start=1):
         local_batch_id = f"api_submit_{time.strftime('%Y%m%d_%H%M%S')}_{batch_no:03d}"
         files = []
         file_paths: list[Path] = []
@@ -13782,7 +14743,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--enable-formula", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
     p.add_argument("--enable-table", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
     p.add_argument("--extra-formats", default="", help="Comma-separated extra exports: docx, html, latex.")
-    p.add_argument("--max-files", type=int, default=180, help="Max files per MinerU API signed-upload request. MinerU supports fewer than 200; this is capped at 199.")
+    p.add_argument("--max-files", type=int, default=50, help="Max files per MinerU API signed-upload request. MinerU local upload batch request limit is 50 files.")
+    p.add_argument("--token-page-budget", type=int, default=0, help="Only submit chunks whose total page count fits this current token budget; 0 means no cap.")
+    p.add_argument("--target-pages-per-api-batch", type=int, default=200, help="Target total pages per API request batch; separate from per-PDF chunk size.")
+    p.add_argument("--max-pages-per-api-batch", type=int, default=240, help="Soft safety cap for total pages in one API request batch.")
     p.add_argument("--limit", type=int, default=0, help="Optional local limit for trial runs.")
     p.add_argument("--start-index", default="", help="Optional upload_index start, e.g. 1 or 001.")
     p.add_argument("--end-index", default="", help="Optional upload_index end.")
@@ -13796,7 +14760,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("mineru-api-run", help="Submit, bounded-poll, and fetch MinerU API returns for upload queue or return-coverage gaps.")
     p.add_argument("--project", default=".")
-    p.add_argument("--scope", choices=["upload-queue", "return-coverage-missing"], default="upload-queue")
+    p.add_argument("--scope", choices=["trial", "upload-queue", "return-coverage-missing"], default="upload-queue")
     p.add_argument("--token-env", default="MINERU_API_TOKEN", help="Environment variable name containing the token, not the token itself.")
     p.add_argument("--token-value", default="", help="One-off runtime token value. Not written to project files, but may appear in shell history.")
     p.add_argument("--token-file", default="", help="Path to a local file containing the token. Not copied into the project.")
@@ -13809,7 +14773,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--enable-formula", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
     p.add_argument("--enable-table", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
     p.add_argument("--extra-formats", default="", help="Comma-separated extra exports: docx, html, latex.")
-    p.add_argument("--max-files", type=int, default=180, help="Max files per MinerU API signed-upload request, capped below 200.")
+    p.add_argument("--max-files", type=int, default=50, help="Max files per MinerU API signed-upload request; capped at 50 for local batch upload.")
+    p.add_argument("--run-mode", choices=["sequence", "parallel", "manual_step"], default="sequence")
+    p.add_argument("--token-page-budget", type=int, default=0, help="Only submit chunks whose total page count fits this current token budget; 0 means no cap.")
+    p.add_argument("--target-pages-per-api-batch", type=int, default=200)
+    p.add_argument("--max-pages-per-api-batch", type=int, default=240)
+    p.add_argument("--trial-target-pages", type=int, default=80)
     p.add_argument("--limit", type=int, default=0, help="Optional local limit for trial runs.")
     p.add_argument("--start-index", default="", help="Optional upload_index start, e.g. 1 or 001.")
     p.add_argument("--end-index", default="", help="Optional upload_index end.")
@@ -14132,6 +15101,46 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=command_quick_start_pdf)
 
     
+    p = sub.add_parser("section3-build-upload-partitions", help="Create Section 3 MinerU-safe physical upload PDF partitions.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--pdf", default=None)
+    p.add_argument("--book-id", default="adopted_book")
+    p.add_argument("--start-page", type=int, default=1)
+    p.add_argument("--end-page", type=int, default=None)
+    p.add_argument("--quality", choices=["noisy", "moderate", "pristine"], default="moderate")
+    p.add_argument("--prefix", default="mineru")
+    p.add_argument("--profile-name", default="api_safe_default")
+    p.add_argument("--noisy-pages", type=int, default=20)
+    p.add_argument("--noisy-max-pages", type=int, default=40)
+    p.add_argument("--moderate-pages", type=int, default=40)
+    p.add_argument("--moderate-max-pages", type=int, default=80)
+    p.add_argument("--pristine-pages", type=int, default=60)
+    p.add_argument("--pristine-max-pages", type=int, default=100)
+    p.add_argument("--target-pages-per-api-batch", type=int, default=200)
+    p.add_argument("--max-pages-per-api-batch", type=int, default=240)
+    p.add_argument("--plan-only", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_section3_build_upload_partitions)
+
+    p = sub.add_parser("section3-api-plan", help="Write Section 3 token/campaign/API batch preview without uploading.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--scope", choices=["trial", "upload-queue", "return-coverage-missing"], default="trial")
+    p.add_argument("--run-mode", choices=["sequence", "parallel", "manual_step"], default="sequence")
+    p.add_argument("--token-env", default="MINERU_API_TOKEN")
+    p.add_argument("--token-label", default="")
+    p.add_argument("--token-page-budget", type=int, default=0, help="Only select chunks whose total page count fits this token budget; 0 means no cap.")
+    p.add_argument("--max-files", type=int, default=50, help="Max files per API request; capped at MinerU's 50-file local upload request limit.")
+    p.add_argument("--target-pages-per-api-batch", type=int, default=200)
+    p.add_argument("--max-pages-per-api-batch", type=int, default=240)
+    p.add_argument("--trial-target-pages", type=int, default=80)
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--start-index", default="")
+    p.add_argument("--end-index", default="")
+    p.add_argument("--only-missing", action="store_true")
+    p.add_argument("--retry-failed", action="store_true")
+    p.add_argument("--chunks", default="")
+    p.set_defaults(func=command_section3_api_plan)
+
     p = sub.add_parser("section3-return-status", help="Build compact per-upload Section 3 return coverage and retry reports.")
     p.add_argument("--project", default=".")
     p.set_defaults(func=command_section3_return_status)

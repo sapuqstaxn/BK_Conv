@@ -38,6 +38,5 @@ workspace/
 *_token.txt
 *_token.json
 *_token.local
-token*.txt
 token*.json
 token*.local
