@@ -87,7 +87,7 @@ class Section3PartitionTokenRecoveryTests(unittest.TestCase):
         self.assertEqual(len(selected), 2)
         self.assertEqual(sum(bp.section3_selected_page_count(row) for _i, row, _p, _d in selected), 200)
 
-    def test_truncated_api_progress_becomes_split_required_not_same_chunk_retry(self) -> None:
+    def test_truncated_done_api_progress_becomes_download_refetch_not_token_retry(self) -> None:
         project = make_project()
         rows = write_upload_rows(project, [100])
         row = rows[0]
@@ -109,8 +109,9 @@ class Section3PartitionTokenRecoveryTests(unittest.TestCase):
         bp.section3_write_return_status_reports(project, source_command="test")
         recovery = bp.read_csv(bp.section3_api_recovery_classes_path(project))
         self.assertEqual(recovery[0]["coverage_status"], "truncated")
-        self.assertEqual(recovery[0]["recovery_class"], "split_required")
-        self.assertEqual(recovery[0]["next_action"], "split_chunk_and_resubmit")
+        self.assertEqual(recovery[0]["recovery_class"], "download_refetch")
+        self.assertEqual(recovery[0]["next_action"], "clear_and_refetch_zip")
+        self.assertEqual(recovery[0]["auto_action_allowed"], "yes")
 
     def test_submit_dry_run_caps_api_request_batches_at_50_files(self) -> None:
         project = make_project()

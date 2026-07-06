@@ -34,6 +34,21 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import Request, urlopen
 
+from section3_api_orchestration import (
+    API_REFETCH_PLAN_FIELDS as SECTION3_API_REFETCH_PLAN_FIELDS,
+    PAGE_RANGE_HANDLE_FIELDS as SECTION3_PAGE_RANGE_HANDLE_FIELDS,
+    TOKEN_POOL_FIELDS as SECTION3_API_TOKEN_POOL_FIELDS,
+    TokenPoolItem,
+    allocate_chunks_to_tokens,
+    build_page_range_handle_rows,
+    build_refetch_plan_rows,
+    extract_page_range_handle,
+    group_assigned_chunks_into_requests,
+    normalise_token_pool_rows,
+    selected_page_count as section3_api_selected_page_count,
+    single_token_pool_item,
+)
+
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp", ".tif", ".tiff"}
 YES_VALUES = {"yes", "y", "true", "1", "process", "now"}
 NO_VALUES = {"no", "n", "false", "0", "defer", "later", "skip"}
@@ -6766,6 +6781,18 @@ def section3_upload_partition_plan_path(project: Path) -> Path:
     return project / "01_plan" / "section3_upload_partition_plan.csv"
 
 
+def section3_api_token_pool_path(project: Path) -> Path:
+    return project / "01_plan" / "section3_api_token_pool.csv"
+
+
+def section3_chunk_page_range_handles_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_chunk_page_range_handles.csv"
+
+
+def section3_api_refetch_plan_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_refetch_plan.csv"
+
+
 def section3_token_registry_path(project: Path) -> Path:
     return project / "01_plan" / "section3_api_token_registry.csv"
 
@@ -7103,13 +7130,7 @@ def command_section3_build_upload_partitions(args) -> None:
 
 
 def section3_selected_page_count(row: dict) -> int:
-    pages = safe_int(row.get("page_count"), 0)
-    if pages:
-        return pages
-    try:
-        return int(float(str(row.get("pdf_end", "")))) - int(float(str(row.get("pdf_start", "")))) + 1
-    except Exception:
-        return 0
+    return section3_api_selected_page_count(row)
 
 
 def section3_limit_selected_by_token_budget(selected: list[tuple[int, dict, Path, str]], args) -> list[tuple[int, dict, Path, str]]:
@@ -7157,6 +7178,568 @@ def section3_token_alias_from_args(args) -> str:
     if explicit:
         return sanitize_name(explicit)
     return sanitize_name(str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN"))
+
+
+def section3_args_use_token_pool(project: Path, args) -> bool:
+    if bool(getattr(args, "use_token_pool", False)):
+        return True
+    token_pool = str(getattr(args, "token_pool", "") or "").strip()
+    if token_pool:
+        return True
+    return False
+
+
+def section3_resolve_token_pool_path(project: Path, args) -> Path:
+    value = str(getattr(args, "token_pool", "") or "").strip()
+    if not value:
+        return section3_api_token_pool_path(project)
+    candidate = Path(value).expanduser()
+    if candidate.is_absolute():
+        return candidate
+    return project / candidate
+
+
+def section3_load_api_tokens(project: Path, args) -> list[TokenPoolItem]:
+    usage_rows = read_csv(mineru_token_usage_path(project))
+    if section3_args_use_token_pool(project, args):
+        path = section3_resolve_token_pool_path(project, args)
+        rows = read_csv(path)
+        if not rows:
+            raise SystemExit(f"No token pool rows found: {path}")
+        tokens = normalise_token_pool_rows(
+            rows,
+            usage_rows=usage_rows,
+            default_page_limit=max(1, safe_int(getattr(args, "token_page_limit", 1000), 1000)),
+            zero_budget_disables=True,
+        )
+        enabled = [token for token in tokens if token.enabled and (token.effective_page_budget is None or token.effective_page_budget > 0)]
+        if not enabled:
+            raise SystemExit(
+                f"Token pool has no enabled tokens with a positive run budget: {path}. "
+                "Set page_budget_this_run for at least one token."
+            )
+        return tokens
+
+    return [
+        single_token_pool_item(
+            token_alias=section3_token_alias_from_args(args),
+            token_env=str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN"),
+            token_label=str(getattr(args, "token_label", "") or section3_token_alias_from_args(args)),
+            page_limit=max(0, safe_int(getattr(args, "token_page_limit", 1000), 1000)),
+            page_budget_this_run=max(0, safe_int(getattr(args, "token_page_budget", 0), 0)),
+            usage_rows=usage_rows,
+            expires_on=str(getattr(args, "token_expires_on", "") or "").strip(),
+        )
+    ]
+
+
+def section3_default_token_pool_rows(args) -> list[dict]:
+    now = current_timestamp()
+    alias = section3_token_alias_from_args(args)
+    env_name = str(getattr(args, "token_env", "MINERU_API_TOKEN") or "MINERU_API_TOKEN").strip() or "MINERU_API_TOKEN"
+    page_limit = max(1, safe_int(getattr(args, "token_page_limit", 1000), 1000))
+    page_budget = max(0, safe_int(getattr(args, "token_page_budget", page_limit), page_limit))
+    return [{
+        "schema_version": "section3.api_token_pool.v1",
+        "pipeline_version": pipeline_version(),
+        "created_at": now,
+        "token_alias": alias,
+        "token_env": env_name,
+        "token_label": str(getattr(args, "token_label", "") or alias),
+        "enabled": "true",
+        "page_limit": page_limit,
+        "page_budget_this_run": page_budget,
+        "tracked_pages_used": "",
+        "effective_page_budget": "",
+        "estimated_remaining_pages": "",
+        "expires_on": str(getattr(args, "token_expires_on", "") or "").strip(),
+        "notes_code": "raw_token_not_stored",
+    }]
+
+
+def command_section3_api_token_pool_init(args) -> None:
+    project = project_path_from_args(args)
+    path = section3_resolve_token_pool_path(project, args)
+    rows = read_csv(path)
+    new_row = section3_default_token_pool_rows(args)[0]
+    if rows and not bool(getattr(args, "overwrite", False)):
+        alias = str(new_row.get("token_alias", "") or "").strip()
+        replaced = False
+        for idx, row in enumerate(rows):
+            if str(row.get("token_alias", "") or "").strip() == alias:
+                merged = {**row, **new_row}
+                merged["created_at"] = row.get("created_at", new_row["created_at"])
+                rows[idx] = merged
+                replaced = True
+                break
+        if not replaced:
+            rows.append(new_row)
+        out_rows = rows
+    else:
+        out_rows = [new_row]
+    tokens = normalise_token_pool_rows(
+        out_rows,
+        usage_rows=read_csv(mineru_token_usage_path(project)),
+        default_page_limit=max(1, safe_int(getattr(args, "token_page_limit", 1000), 1000)),
+        zero_budget_disables=True,
+    )
+    write_csv(
+        path,
+        [
+            token.as_report_row(
+                schema_version="section3.api_token_pool.v1",
+                pipeline_version=pipeline_version(),
+                created_at=current_timestamp(),
+            )
+            for token in tokens
+        ],
+        SECTION3_API_TOKEN_POOL_FIELDS,
+    )
+    print(f"Wrote Section 3 API token pool with {len(tokens)} token row(s).")
+    print(f"Token pool: {path}")
+
+
+def section3_selected_chunks_for_planning(project: Path, selected: list[tuple[int, dict, Path, str]]) -> list[dict]:
+    chunks: list[dict] = []
+    for source_order, (_idx, row, pdf_path, data_id) in enumerate(selected, start=1):
+        handle = extract_page_range_handle(" ".join([
+            str(data_id),
+            str(row.get("chunk_id", "") or ""),
+            str(row.get("expected_pdf_name", "") or ""),
+            str(pdf_path.name),
+        ]))
+        chunks.append({
+            "source_order": source_order,
+            "chunk_id": data_id,
+            "source_page_start": row.get("pdf_start") or row.get("source_page_start") or handle.get("page_start", ""),
+            "source_page_end": row.get("pdf_end") or row.get("source_page_end") or handle.get("page_end", ""),
+            "page_count": section3_selected_page_count(row),
+            "pdf_size_bytes": file_size_safely(pdf_path),
+            "pdf_path": rel_to_project(project, pdf_path),
+            "expected_pdf_name": row.get("expected_pdf_name", pdf_path.name),
+            "page_range_handle": handle.get("page_range_handle", ""),
+            "page_range_handle_status": handle.get("status", ""),
+        })
+    return chunks
+
+
+def section3_write_page_range_handle_report(project: Path, selected: list[tuple[int, dict, Path, str]], source_command: str) -> list[dict]:
+    rows: list[dict] = []
+    for _idx, row, pdf_path, data_id in selected:
+        rows.append({
+            **row,
+            "chunk_id": data_id,
+            "pdf_path": rel_to_project(project, pdf_path),
+            "file_name": pdf_path.name,
+        })
+    handle_rows = build_page_range_handle_rows(
+        rows,
+        schema_version="section3.chunk_filename_page_range_handles.v1",
+        pipeline_version=pipeline_version(),
+        generated_at=current_timestamp(),
+    )
+    write_csv(section3_chunk_page_range_handles_path(project), handle_rows, SECTION3_PAGE_RANGE_HANDLE_FIELDS)
+    section3_write_report_registry(project, [section3_chunk_page_range_handles_path(project)], source_command)
+    return handle_rows
+
+
+def section3_token_args_for_item(args, token: TokenPoolItem) -> argparse.Namespace:
+    token_args = argparse.Namespace(**vars(args))
+    token_args.token_env = token.token_env
+    token_args.token_label = token.token_label or token.token_alias
+    token_args.token_page_limit = token.page_limit
+    token_args.token_page_budget = 0 if token.effective_page_budget is None else token.effective_page_budget
+    token_args.token_expires_on = token.expires_on
+    token_args.use_token_pool = False
+    token_args.token_pool = ""
+    return token_args
+
+
+def section3_build_api_orchestration_reports(
+    project: Path,
+    selected: list[tuple[int, dict, Path, str]],
+    args,
+    *,
+    run_scope: str,
+    source_command: str,
+) -> dict:
+    meta = section3_report_meta()
+    campaign_id = f"CAMP_{time.strftime('%Y%m%d_%H%M%S')}"
+    run_mode = str(getattr(args, "run_mode", "sequence") or "sequence")
+    max_files = max(1, min(50, safe_int(getattr(args, "max_files", 50), 50)))
+    target_pages = max(1, safe_int(getattr(args, "target_pages_per_api_batch", 200), 200))
+    max_pages = max(target_pages, safe_int(getattr(args, "max_pages_per_api_batch", 240), 240))
+    tokens = section3_load_api_tokens(project, args)
+    token_rows = [
+        token.as_report_row(
+            schema_version="section3.api_token_pool.v1",
+            pipeline_version=pipeline_version(),
+            created_at=current_timestamp(),
+        )
+        for token in tokens
+    ]
+    if section3_args_use_token_pool(project, args):
+        write_csv(section3_resolve_token_pool_path(project, args), token_rows, SECTION3_API_TOKEN_POOL_FIELDS)
+
+    chunks = section3_selected_chunks_for_planning(project, selected)
+    assignments = allocate_chunks_to_tokens(chunks, tokens, max_pages_per_file=200)
+    assigned_by_token: dict[str, list[dict]] = {}
+    token_lookup = {token.token_alias: token for token in tokens}
+    for assignment in assignments:
+        if assignment.get("assignment_status") == "assigned":
+            assigned_by_token.setdefault(str(assignment.get("token_alias", "")), []).append(assignment)
+
+    token_registry_rows = []
+    campaign_rows = []
+    assignment_rows = []
+    batch_plan_rows = []
+    batch_chunk_rows = []
+    preview_token_aliases = []
+    total_assigned_pages = 0
+    total_assigned_bytes = 0
+    batch_sequence = 1
+
+    for token_idx, token in enumerate(tokens, start=1):
+        token_registry_rows.append({
+            "schema_version": "section3.api_token_registry.v1",
+            "pipeline_version": pipeline_version(),
+            "created_at": current_timestamp(),
+            "token_alias": token.token_alias,
+            "token_source_type": "env",
+            "token_source_label": token.token_env,
+            "enabled": "true" if token.enabled else "false",
+            "page_budget_default": "" if token.effective_page_budget is None else token.effective_page_budget,
+            "file_budget_default": max_files,
+            "request_file_limit": max_files,
+            "run_mode_allowed": "sequence_or_parallel",
+            "notes_code": "raw_token_not_stored",
+        })
+        token_chunks = assigned_by_token.get(token.token_alias, [])
+        token_pages = sum(section3_selected_page_count(row) for row in token_chunks)
+        token_bytes = sum(safe_int(row.get("pdf_size_bytes"), 0) for row in token_chunks)
+        total_assigned_pages += token_pages
+        total_assigned_bytes += token_bytes
+        if token_chunks:
+            preview_token_aliases.append(token.token_alias)
+        campaign_rows.append({
+            **meta,
+            "campaign_id": campaign_id,
+            "allocation_id": f"ALLOC{token_idx:03d}",
+            "run_mode": run_mode,
+            "token_alias": token.token_alias,
+            "source_partition_filter": run_scope,
+            "assigned_chunk_count": len(token_chunks),
+            "assigned_page_count": token_pages,
+            "assigned_pdf_bytes": token_bytes,
+            "page_budget": "" if token.effective_page_budget is None else token.effective_page_budget,
+            "file_budget": max_files,
+            "request_file_limit": max_files,
+            "sequence_order": str(token_idx) if run_mode == "sequence" else "",
+            "parallel_group_id": "PG001" if run_mode == "parallel" else "",
+            "plan_status": "planned" if token_chunks else "no_chunks_assigned",
+            "overflow_policy": "defer_to_next_token",
+            "notes_code": token.notes_code,
+        })
+        for assignment in token_chunks:
+            assignment_rows.append({
+                **meta,
+                "campaign_id": campaign_id,
+                "allocation_id": f"ALLOC{token_idx:03d}",
+                "token_alias": token.token_alias,
+                "chunk_id": assignment.get("chunk_id", ""),
+                "source_page_start": assignment.get("source_page_start", ""),
+                "source_page_end": assignment.get("source_page_end", ""),
+                "page_count": assignment.get("page_count", ""),
+                "pdf_size_bytes": assignment.get("pdf_size_bytes", ""),
+                "assignment_order": assignment.get("assignment_order", ""),
+                "assignment_status": assignment.get("assignment_status", ""),
+                "reason_code": assignment.get("reason_code", ""),
+            })
+
+        request_groups = group_assigned_chunks_into_requests(
+            token_chunks,
+            max_files=max_files,
+            target_pages=target_pages,
+            max_pages=max_pages,
+        )
+        for request_idx, group in enumerate(request_groups, start=1):
+            batch_id = f"REQ{batch_sequence:03d}"
+            batch_sequence += 1
+            chunks_in_group = list(group["chunks"])
+            b_pages = safe_int(group.get("total_pages"), 0)
+            b_bytes = sum(safe_int(row.get("pdf_size_bytes"), 0) for row in chunks_in_group)
+            largest = max(chunks_in_group, key=lambda row: section3_selected_page_count(row)) if chunks_in_group else {}
+            risk = "safe"
+            if len(chunks_in_group) > max_files:
+                risk = "unsafe_exceeds_file_limit"
+            elif b_pages > max_pages:
+                risk = "unsafe_exceeds_page_target"
+            elif b_pages >= target_pages:
+                risk = "warning_near_page_target"
+            batch_plan_rows.append({
+                **meta,
+                "campaign_id": campaign_id,
+                "allocation_id": f"ALLOC{token_idx:03d}",
+                "request_batch_id": batch_id,
+                "token_alias": token.token_alias,
+                "run_mode": run_mode,
+                "sequence_order": str(request_idx) if run_mode == "sequence" else "",
+                "parallel_group_id": "PG001" if run_mode == "parallel" else "",
+                "chunk_count": len(chunks_in_group),
+                "total_pages": b_pages,
+                "total_pdf_bytes": b_bytes,
+                "largest_chunk_pages": section3_selected_page_count(largest) if largest else "",
+                "largest_chunk_id": largest.get("chunk_id", "") if largest else "",
+                "request_file_limit": max_files,
+                "target_pages_per_api_batch": target_pages,
+                "batch_risk_status": risk,
+                "batch_status": "planned",
+                "notes_code": "",
+            })
+            for position, chunk in enumerate(chunks_in_group, start=1):
+                batch_chunk_rows.append({
+                    **meta,
+                    "campaign_id": campaign_id,
+                    "allocation_id": f"ALLOC{token_idx:03d}",
+                    "request_batch_id": batch_id,
+                    "token_alias": token.token_alias,
+                    "chunk_id": chunk.get("chunk_id", ""),
+                    "page_count": chunk.get("page_count", ""),
+                    "pdf_size_bytes": chunk.get("pdf_size_bytes", ""),
+                    "position_in_request": position,
+                    "submit_status": "planned",
+                    "task_id": "",
+                    "data_id": chunk.get("chunk_id", ""),
+                })
+
+    blocked_assignments = [row for row in assignments if row.get("assignment_status") == "blocked"]
+    for blocked in blocked_assignments:
+        assignment_rows.append({
+            **meta,
+            "campaign_id": campaign_id,
+            "allocation_id": "",
+            "token_alias": "",
+            "chunk_id": blocked.get("chunk_id", ""),
+            "source_page_start": blocked.get("source_page_start", ""),
+            "source_page_end": blocked.get("source_page_end", ""),
+            "page_count": blocked.get("page_count", ""),
+            "pdf_size_bytes": blocked.get("pdf_size_bytes", ""),
+            "assignment_order": "",
+            "assignment_status": "blocked",
+            "reason_code": blocked.get("reason_code", ""),
+        })
+
+    candidate_pages = sum(section3_selected_page_count(row) for row in chunks)
+    candidate_bytes = sum(safe_int(row.get("pdf_size_bytes"), 0) for row in chunks)
+    largest_chunk = max(chunks, key=lambda row: section3_selected_page_count(row)) if chunks else {}
+    recovery_rows = read_csv(section3_api_recovery_classes_path(project))
+    refetch_count = sum(1 for row in recovery_rows if row.get("recovery_class") == "download_refetch")
+    retry_count = sum(1 for row in recovery_rows if row.get("recovery_class") == "api_retry_same_chunk")
+    split_count = sum(1 for row in recovery_rows if row.get("recovery_class") in {"split_required", "section3_repartition_required"})
+    norm_count = sum(1 for row in recovery_rows if row.get("recovery_class") == "normalize_pending")
+
+    preview_rows = [{
+        **meta,
+        "preview_id": campaign_id,
+        "run_scope": run_scope,
+        "run_mode": run_mode,
+        "token_alias": ";".join(preview_token_aliases),
+        "candidate_chunk_count": len(chunks),
+        "candidate_page_count": candidate_pages,
+        "candidate_pdf_bytes": candidate_bytes,
+        "request_batch_count": len(batch_plan_rows),
+        "largest_chunk_pages": section3_selected_page_count(largest_chunk) if largest_chunk else "",
+        "largest_chunk_id": largest_chunk.get("chunk_id", "") if largest_chunk else "",
+        "download_refetch_count": refetch_count,
+        "same_chunk_retry_count": retry_count,
+        "split_required_count": split_count,
+        "normalize_pending_count": norm_count,
+        "blocked_count": len(blocked_assignments),
+        "will_submit_count": len(assignment_rows) - len(blocked_assignments),
+        "will_refetch_count": 0,
+        "will_normalize_count": 0,
+        "requires_manual_review_count": len(blocked_assignments) + split_count,
+        "status": "planned_with_token_pool" if section3_args_use_token_pool(project, args) else "planned",
+    }]
+
+    write_csv(section3_token_registry_path(project), token_registry_rows, SECTION3_API_TOKEN_REGISTRY_FIELDS)
+    write_csv(section3_api_campaign_plan_path(project), campaign_rows, SECTION3_API_CAMPAIGN_PLAN_FIELDS)
+    write_csv(section3_token_chunk_assignments_path(project), assignment_rows, SECTION3_TOKEN_CHUNK_ASSIGNMENT_FIELDS)
+    write_csv(section3_api_request_batch_plan_path(project), batch_plan_rows, SECTION3_API_REQUEST_BATCH_PLAN_FIELDS)
+    write_csv(section3_api_request_batch_chunks_path(project), batch_chunk_rows, SECTION3_API_REQUEST_BATCH_CHUNK_FIELDS)
+    write_csv(section3_api_run_preview_path(project), preview_rows, SECTION3_API_RUN_PREVIEW_FIELDS)
+    section3_write_page_range_handle_report(project, selected, source_command)
+    section3_write_report_registry(project, [
+        section3_token_registry_path(project),
+        section3_api_campaign_plan_path(project),
+        section3_token_chunk_assignments_path(project),
+        section3_api_request_batch_plan_path(project),
+        section3_api_request_batch_chunks_path(project),
+        section3_api_run_preview_path(project),
+        section3_chunk_page_range_handles_path(project),
+    ], source_command)
+
+    return {
+        "campaign_id": campaign_id,
+        "tokens": tokens,
+        "assignments": assignments,
+        "assigned_by_token": assigned_by_token,
+        "batch_plan_rows": batch_plan_rows,
+        "preview_rows": preview_rows,
+    }
+
+
+def section3_run_orchestrated_chunks(
+    project: Path,
+    selected: list[tuple[int, dict, Path, str]],
+    args,
+    *,
+    run_scope: str,
+    source_command: str,
+) -> dict:
+    info = section3_build_api_orchestration_reports(project, selected, args, run_scope=run_scope, source_command=source_command)
+    assigned_by_token = info["assigned_by_token"]
+    if not any(assigned_by_token.values()):
+        raise SystemExit(
+            f"No chunks fit the available token budget for {run_scope}. "
+            f"Review {section3_token_chunk_assignments_path(project)}."
+        )
+    token_lookup = {token.token_alias: token for token in info["tokens"]}
+    for token_alias, assigned_rows in assigned_by_token.items():
+        token = token_lookup[token_alias]
+        chunk_ids = [str(row.get("chunk_id", "") or "").strip() for row in assigned_rows if str(row.get("chunk_id", "") or "").strip()]
+        if not chunk_ids:
+            continue
+        token_args = section3_token_args_for_item(args, token)
+        token_args.scope = "upload-queue"
+        token_args.chunks = ",".join(chunk_ids)
+        token_args.only_missing = False
+        token_args.retry_failed = False
+        token_args.token_value = "" if section3_args_use_token_pool(project, args) else str(getattr(args, "token_value", "") or "")
+        print(f"Section 3 API {run_scope}: token={token.token_alias}, chunks={len(chunk_ids)}, pages={sum(section3_selected_page_count(row) for row in assigned_rows)}")
+        command_mineru_api_run(token_args)
+    return info
+
+
+def section3_selected_for_upload_partitions(project: Path, args) -> list[tuple[int, dict, Path, str]]:
+    select_args = argparse.Namespace(**vars(args))
+    select_args.retry_failed = False
+    return selected_upload_rows_for_mineru_api(project, select_args)
+
+
+def section3_chunks_for_api_conversion_retry(project: Path, args) -> list[str]:
+    section3_write_return_status_reports(project, source_command="section3-api-retry-conversions-scope")
+    rows = read_csv(section3_reports_dir(project) / "section3_upload_coverage.csv")
+    chunks_text = str(getattr(args, "chunks", "") or "").strip()
+    chunk_filter = {c.strip() for c in re.split(r"[,;\n]+", chunks_text) if c.strip()}
+    selected: list[str] = []
+    for row in rows:
+        chunk_id = str(row.get("chunk_id", "") or "").strip()
+        if not chunk_id:
+            continue
+        if chunk_filter and chunk_id not in chunk_filter:
+            continue
+        api_state = str(row.get("api_task_status", "") or "").lower()
+        current = str(row.get("current_return_status", "") or "").lower()
+        reason = str(row.get("retry_reason_code", "") or "").upper()
+        if section3_status_needs_api_refetch(row):
+            continue
+        if api_state == "failed" or (current == "failed" and reason in {"API_FAILED", "API_TASK_FAILED"}):
+            selected.append(chunk_id)
+    limit = safe_int(getattr(args, "limit", 0), 0)
+    if limit:
+        selected = selected[:limit]
+    return selected
+
+
+def command_section3_api_run_upload_partitions(args) -> None:
+    project = project_path_from_args(args)
+    selected = section3_selected_for_upload_partitions(project, args)
+    info = section3_run_orchestrated_chunks(
+        project,
+        selected,
+        args,
+        run_scope="upload-partitions",
+        source_command="section3-api-run-upload-partitions",
+    )
+    print(f"Section 3 API upload-partitions planned {len(info['batch_plan_rows'])} request batch(es).")
+    print(f"Preview: {section3_api_run_preview_path(project)}")
+
+
+def command_section3_api_retry_conversions(args) -> None:
+    if not bool(getattr(args, "confirm_conversion_retry", False)):
+        raise SystemExit(
+            "Retrying failed MinerU conversions consumes token quota and often signals bad source/oversized partitions. "
+            "Rerun with --confirm-conversion-retry after inspecting section3_api_recovery_classes.csv."
+        )
+    project = project_path_from_args(args)
+    chunks = section3_chunks_for_api_conversion_retry(project, args)
+    if not chunks:
+        raise SystemExit("No failed conversion chunks selected. Refresh Section 3 return status and inspect recovery classes.")
+    select_args = argparse.Namespace(**vars(args))
+    select_args.chunks = ",".join(chunks)
+    select_args.only_missing = False
+    select_args.retry_failed = False
+    selected = selected_upload_rows_for_mineru_api(project, select_args)
+    info = section3_run_orchestrated_chunks(
+        project,
+        selected,
+        args,
+        run_scope="conversion-retry",
+        source_command="section3-api-retry-conversions",
+    )
+    print(f"Section 3 API conversion-retry planned {len(info['batch_plan_rows'])} request batch(es).")
+    print(f"Preview: {section3_api_run_preview_path(project)}")
+
+
+def command_section3_api_refetch_downloads(args) -> None:
+    project = project_path_from_args(args)
+    section3_write_return_status_reports(project, source_command="section3-api-refetch-downloads-scope")
+    recovery_rows = read_csv(section3_api_recovery_classes_path(project))
+    chunks_text = str(getattr(args, "chunks", "") or "").strip()
+    chunk_filter = {c.strip() for c in re.split(r"[,;\n]+", chunks_text) if c.strip()}
+    if chunk_filter:
+        recovery_rows = [row for row in recovery_rows if str(row.get("chunk_id", "") or "").strip() in chunk_filter]
+    upload_rows = section3_upload_rows(project)
+    chunk_page_counts = {mineru_data_id_from_upload_row(row): section3_selected_page_count(row) for row in upload_rows}
+    plan_rows = build_refetch_plan_rows(
+        recovery_rows,
+        chunk_page_counts=chunk_page_counts,
+        previous_fetch_rows=read_csv(mineru_api_fetch_report_path(project)),
+        schema_version="section3.api_refetch_plan.v1",
+        pipeline_version=pipeline_version(),
+        generated_at=current_timestamp(),
+        half_candidate_pages=bool(getattr(args, "half_candidate_pages", False)),
+        max_refetch_attempts=max(1, safe_int(getattr(args, "max_refetch_attempts", 2), 2)),
+    )
+    write_csv(section3_api_refetch_plan_path(project), plan_rows, SECTION3_API_REFETCH_PLAN_FIELDS)
+    section3_write_report_registry(project, [section3_api_refetch_plan_path(project)], "section3-api-refetch-downloads")
+    selected_chunks = [
+        str(row.get("chunk_id", "") or "").strip()
+        for row in plan_rows
+        if str(row.get("selected_for_refetch", "")).lower() == "yes" and str(row.get("chunk_id", "") or "").strip()
+    ]
+    blocked = [row for row in plan_rows if str(row.get("manual_review_required", "")).lower() == "yes"]
+    if blocked:
+        print(f"Manual review required for {len(blocked)} refetch candidate(s). See {section3_api_refetch_plan_path(project)}")
+    if not selected_chunks:
+        raise SystemExit(f"No API download refetch chunks selected. See {section3_api_refetch_plan_path(project)}")
+    print(f"Refetching {len(selected_chunks)} completed API ZIP artifact(s). This does not consume token quota.")
+    if bool(getattr(args, "dry_run", False)):
+        print("Dry run refetch chunks: " + ", ".join(selected_chunks))
+        return
+    fetch_args = argparse.Namespace(
+        project=str(project),
+        results_csv="",
+        include_not_done=False,
+        overwrite=True,
+        clear_degenerate=True,
+        chunks=",".join(selected_chunks),
+        timeout=max(1, safe_int(getattr(args, "timeout", 900), 900)),
+    )
+    command_mineru_api_fetch(fetch_args)
+    section3_write_return_status_reports(project, source_command="section3-api-refetch-downloads")
+    print(f"Refetch plan: {section3_api_refetch_plan_path(project)}")
 
 
 def section3_write_api_planning_reports(
@@ -7366,8 +7949,13 @@ def command_section3_api_plan(args) -> None:
     else:
         selected = selected_upload_rows_for_mineru_api(project, args)
     selected = section3_limit_selected_by_token_budget(selected, args)
-    info = section3_write_api_planning_reports(project, selected, args, run_scope=scope, source_command="section3-api-plan")
-    print(f"Wrote Section 3 API run preview for {len(selected)} chunk(s), {len(info['groups'])} API request batch(es).")
+    if section3_args_use_token_pool(project, args):
+        info = section3_build_api_orchestration_reports(project, selected, args, run_scope=scope, source_command="section3-api-plan")
+        print(f"Wrote Section 3 API token-pool run preview for {len(selected)} chunk(s), {len(info['batch_plan_rows'])} API request batch(es).")
+    else:
+        info = section3_write_api_planning_reports(project, selected, args, run_scope=scope, source_command="section3-api-plan")
+        section3_write_page_range_handle_report(project, selected, "section3-api-plan")
+        print(f"Wrote Section 3 API run preview for {len(selected)} chunk(s), {len(info['groups'])} API request batch(es).")
     print(f"Preview: {section3_api_run_preview_path(project)}")
     print(f"Request batches: {section3_api_request_batch_plan_path(project)}")
 
@@ -7522,35 +8110,40 @@ def section3_write_api_recovery_classes_report(
         auto = "yes"
         reason_code = "NONE"
         if page_count > 200:
-            recovery_class = "split_required"
-            next_action = "split_chunk_and_resubmit"
+            recovery_class = "section3_repartition_required"
+            next_action = "inspect_source_pdf_and_downscale_partition"
             auto = "manual_confirmation_required"
             reason_code = "CHUNK_EXCEEDS_MINERU_PAGE_LIMIT"
-        elif coverage_status in {"partial", "truncated"}:
-            recovery_class = "split_required"
-            next_action = "split_chunk_and_resubmit"
-            auto = "manual_confirmation_required"
-            reason_code = "API_CONVERSION_TRUNCATED"
         elif "refetch" in retry or current in {"return_transport_only", "return_partial_api_artifact"} or reason.startswith("API_ZIP_"):
             recovery_class = "download_refetch"
             next_action = "clear_and_refetch_zip"
             auto = "yes"
-            reason_code = reason or "API_ARTIFACT_NEEDS_REFETCH"
+            reason_code = reason or "DOWNLOAD_TRANSPORT_FAILED_REFETCH_ZIP"
+        elif coverage_status in {"partial", "truncated"} and api_state.lower() in {"done", "success", "completed"}:
+            recovery_class = "download_refetch"
+            next_action = "clear_and_refetch_zip"
+            auto = "yes"
+            reason_code = "API_DONE_BUT_LOCAL_RETURN_INCOMPLETE"
+        elif coverage_status in {"partial", "truncated"}:
+            recovery_class = "section3_repartition_required"
+            next_action = "inspect_source_pdf_and_downscale_partition"
+            auto = "manual_confirmation_required"
+            reason_code = "API_CONVERSION_TRUNCATED_CHECK_SOURCE"
         elif current == "return_available":
             recovery_class = "normalize_pending"
             next_action = "normalize_available_return"
             auto = "yes"
             reason_code = "RETURN_AVAILABLE_NOT_NORMALIZED"
+        elif "failed" in current or reason in {"API_FAILED", "API_TASK_FAILED"} or api_state.lower() == "failed":
+            recovery_class = "section3_repartition_required" if upload_pdf == "available" else "section3_upload_pdf_rebuild_required"
+            next_action = "inspect_source_pdf_and_downscale_partition" if upload_pdf == "available" else "rebuild_section3_upload_pdf"
+            auto = "manual_confirmation_required" if upload_pdf == "available" else "no"
+            reason_code = "API_CONVERSION_FAILED_CHECK_BASE_FILE_DOWNSCALE_PARTITION" if upload_pdf == "available" else "UPLOAD_PDF_MISSING_AFTER_API_FAILED"
         elif current == "missing" and upload_pdf == "available":
             recovery_class = "api_retry_same_chunk"
             next_action = "resubmit_same_chunk"
-            auto = "yes"
-            reason_code = "MISSING_RETURN"
-        elif "failed" in current or reason in {"API_FAILED", "API_TASK_FAILED"}:
-            recovery_class = "api_retry_same_chunk" if upload_pdf == "available" else "section3_upload_pdf_rebuild_required"
-            next_action = "resubmit_same_chunk" if upload_pdf == "available" else "rebuild_section3_upload_pdf"
-            auto = "yes" if upload_pdf == "available" else "no"
-            reason_code = reason or "API_FAILED"
+            auto = "manual_confirmation_required"
+            reason_code = "MISSING_RETURN_RETRY_CONSUMES_TOKEN"
         elif upload_pdf != "available" and current in {"missing_return_and_upload_pdf", "missing"}:
             recovery_class = "section3_upload_pdf_rebuild_required"
             next_action = "rebuild_section3_upload_pdf"
@@ -7902,8 +8495,9 @@ def command_mineru_api_submit(args) -> None:
     job_rows: list[dict] = []
     updates: dict[str, dict] = {}
 
+    token_run_label = sanitize_name(str(getattr(args, "token_label", "") or getattr(args, "token_env", "MINERU_API_TOKEN") or "token"))
     for batch_no, group in enumerate(request_groups, start=1):
-        local_batch_id = f"api_submit_{time.strftime('%Y%m%d_%H%M%S')}_{batch_no:03d}"
+        local_batch_id = f"api_submit_{time.strftime('%Y%m%d_%H%M%S')}_{token_run_label}_{batch_no:03d}"
         files = []
         file_paths: list[Path] = []
         for _idx, row, pdf_path, data_id in group:
@@ -15122,13 +15716,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(func=command_section3_build_upload_partitions)
 
+    p = sub.add_parser("section3-api-token-pool-init", help="Create/update the non-secret Section 3 MinerU token pool CSV.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--token-pool", default="")
+    p.add_argument("--token-env", default="MINERU_API_TOKEN", help="Environment variable name for this token.")
+    p.add_argument("--token-label", default="", help="Non-secret token label/alias.")
+    p.add_argument("--token-page-limit", type=int, default=1000)
+    p.add_argument("--token-page-budget", type=int, default=1000, help="Run budget for this token. In token-pool mode, 0 disables the token for upload.")
+    p.add_argument("--token-expires-on", default="")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_section3_api_token_pool_init)
+
     p = sub.add_parser("section3-api-plan", help="Write Section 3 token/campaign/API batch preview without uploading.")
     p.add_argument("--project", default=".")
     p.add_argument("--scope", choices=["trial", "upload-queue", "return-coverage-missing"], default="trial")
     p.add_argument("--run-mode", choices=["sequence", "parallel", "manual_step"], default="sequence")
     p.add_argument("--token-env", default="MINERU_API_TOKEN")
     p.add_argument("--token-label", default="")
-    p.add_argument("--token-page-budget", type=int, default=0, help="Only select chunks whose total page count fits this token budget; 0 means no cap.")
+    p.add_argument("--token-page-limit", type=int, default=1000)
+    p.add_argument("--token-page-budget", type=int, default=0, help="Single-token mode: 0 means no cap. Token-pool mode: per-row 0 disables that token.")
+    p.add_argument("--token-expires-on", default="")
+    p.add_argument("--token-pool", default="")
+    p.add_argument("--use-token-pool", action="store_true")
     p.add_argument("--max-files", type=int, default=50, help="Max files per API request; capped at MinerU's 50-file local upload request limit.")
     p.add_argument("--target-pages-per-api-batch", type=int, default=200)
     p.add_argument("--max-pages-per-api-batch", type=int, default=240)
@@ -15140,6 +15749,85 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--retry-failed", action="store_true")
     p.add_argument("--chunks", default="")
     p.set_defaults(func=command_section3_api_plan)
+
+    p = sub.add_parser("section3-api-run-upload-partitions", help="Run MinerU API from Section 3 upload partitions with token-pool allocation.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--token-pool", default="")
+    p.add_argument("--use-token-pool", action="store_true", default=True)
+    p.add_argument("--token-env", default="MINERU_API_TOKEN")
+    p.add_argument("--token-value", default="", help="Single-token fallback only. Token-pool runs should use environment variables.")
+    p.add_argument("--token-file", default="")
+    p.add_argument("--token-label", default="")
+    p.add_argument("--token-page-limit", type=int, default=1000)
+    p.add_argument("--token-page-budget", type=int, default=0)
+    p.add_argument("--token-expires-on", default="")
+    p.add_argument("--model-version", choices=["vlm", "pipeline"], default="vlm")
+    p.add_argument("--language", default="")
+    p.add_argument("--is-ocr", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-formula", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-table", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--extra-formats", default="")
+    p.add_argument("--max-files", type=int, default=50)
+    p.add_argument("--run-mode", choices=["sequence", "parallel", "manual_step"], default="sequence")
+    p.add_argument("--target-pages-per-api-batch", type=int, default=200)
+    p.add_argument("--max-pages-per-api-batch", type=int, default=240)
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--start-index", default="")
+    p.add_argument("--end-index", default="")
+    p.add_argument("--only-missing", action="store_true", default=True)
+    p.add_argument("--chunks", default="")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--timeout", type=int, default=90)
+    p.add_argument("--upload-timeout", type=int, default=900)
+    p.add_argument("--poll-rounds", type=int, default=12)
+    p.add_argument("--poll-interval", type=float, default=10.0)
+    p.add_argument("--fetch-complete", action="store_true", default=True)
+    p.add_argument("--fetch-timeout", type=int, default=900)
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_section3_api_run_upload_partitions)
+
+    p = sub.add_parser("section3-api-refetch-downloads", help="Refetch completed MinerU API ZIP downloads only; no token quota is consumed.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--chunks", default="")
+    p.add_argument("--half-candidate-pages", action="store_true", help="Refetch roughly half of candidate pages in this pass.")
+    p.add_argument("--max-refetch-attempts", type=int, default=2)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--timeout", type=int, default=900)
+    p.set_defaults(func=command_section3_api_refetch_downloads)
+
+    p = sub.add_parser("section3-api-retry-conversions", help="Explicitly retry failed MinerU conversions; this consumes token quota.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--confirm-conversion-retry", action="store_true")
+    p.add_argument("--token-pool", default="")
+    p.add_argument("--use-token-pool", action="store_true", default=True)
+    p.add_argument("--token-env", default="MINERU_API_TOKEN")
+    p.add_argument("--token-value", default="", help="Single-token fallback only. Token-pool runs should use environment variables.")
+    p.add_argument("--token-file", default="")
+    p.add_argument("--token-label", default="")
+    p.add_argument("--token-page-limit", type=int, default=1000)
+    p.add_argument("--token-page-budget", type=int, default=0)
+    p.add_argument("--token-expires-on", default="")
+    p.add_argument("--model-version", choices=["vlm", "pipeline"], default="vlm")
+    p.add_argument("--language", default="")
+    p.add_argument("--is-ocr", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-formula", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--enable-table", choices=["auto", "true", "false", "yes", "no", "1", "0"], default="auto")
+    p.add_argument("--extra-formats", default="")
+    p.add_argument("--max-files", type=int, default=50)
+    p.add_argument("--run-mode", choices=["sequence", "parallel", "manual_step"], default="sequence")
+    p.add_argument("--target-pages-per-api-batch", type=int, default=200)
+    p.add_argument("--max-pages-per-api-batch", type=int, default=240)
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--chunks", default="")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--timeout", type=int, default=90)
+    p.add_argument("--upload-timeout", type=int, default=900)
+    p.add_argument("--poll-rounds", type=int, default=12)
+    p.add_argument("--poll-interval", type=float, default=10.0)
+    p.add_argument("--fetch-complete", action="store_true", default=True)
+    p.add_argument("--fetch-timeout", type=int, default=900)
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=command_section3_api_retry_conversions)
 
     p = sub.add_parser("section3-return-status", help="Build compact per-upload Section 3 return coverage and retry reports.")
     p.add_argument("--project", default=".")

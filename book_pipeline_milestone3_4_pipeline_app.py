@@ -565,34 +565,98 @@ with tab_returns:
     st.write("Preferred path: submit upload_queue PDFs through the MinerU API, keep the original ZIP as the reversible checkpoint, then promote the extracted evidence into one active normalized/evidence package. Full client/API evidence packages are classified by contents, not folder labels; web Markdown remains the single-MD fallback.")
 
     st.markdown("**MinerU API-first workflow**")
-    st.caption("Token can be supplied from an environment variable, or pasted for this Streamlit run only. Token values are not written to project files; only a non-secret label/hash usage estimate is tracked.")
-    api_a, api_b, api_c, api_d = st.columns(4)
-    with api_a:
-        mineru_token_env = st.text_input("Token env var name", value="MINERU_API_TOKEN", key="mineru_token_env", help="Name of the environment variable, not the token itself.")
-        mineru_token_value = st.text_input("Paste token for this run optional", value="", type="password", key="mineru_token_value", help="Used only for subprocess environment during this Streamlit session.")
-        mineru_model_version = st.selectbox("Model version", ["vlm", "pipeline"], index=0, key="mineru_model_version")
-    with api_b:
-        mineru_token_label = st.text_input("Token label for tracking", value="", key="mineru_token_label", help="Non-secret label, e.g. mineru_july_token_1.")
-        mineru_token_page_limit = st.number_input("Token page reminder limit", min_value=1, max_value=100000, value=1000, step=100, key="mineru_token_page_limit")
-        mineru_token_expires_on = st.text_input("Token expires on optional", value="", key="mineru_token_expires_on", help="YYYY-MM-DD reminder only.")
-    with api_c:
-        mineru_language = st.text_input("Language optional", value="", key="mineru_language", help="Leave blank for MinerU default.")
-        mineru_limit = st.number_input("Trial file limit", min_value=0, max_value=199, value=0, step=1, key="mineru_trial_limit", help="0 = no local limit.")
-        mineru_max_files = st.number_input("API files/request", min_value=1, max_value=50, value=50, step=1, key="mineru_max_files", help="MinerU local batch upload request limit is 50 files. Old manual upload batching is unchanged.")
-        mineru_is_ocr = st.selectbox("OCR", ["auto", "false", "true"], index=0, key="mineru_is_ocr")
-    with api_d:
-        mineru_enable_formula = st.selectbox("Formula", ["auto", "true", "false"], index=0, key="mineru_enable_formula")
-        mineru_enable_table = st.selectbox("Table", ["auto", "true", "false"], index=0, key="mineru_enable_table")
-        mineru_only_missing = st.checkbox("Only missing API rows", value=True, key="mineru_only_missing")
-        mineru_retry_failed = st.checkbox("Retry failed API rows", value=False, key="mineru_retry_failed")
-        mineru_chunks = st.text_input("API chunk filter optional", value="", key="mineru_chunks", help="Comma-separated chunk_id/data_id values. Useful for reuploading one failed chunk.")
-        mineru_poll_rounds = st.number_input("Bounded poll rounds", min_value=0, max_value=120, value=12, step=1, key="mineru_poll_rounds")
-        mineru_poll_interval = st.number_input("Poll interval sec", min_value=0, max_value=300, value=10, step=5, key="mineru_poll_interval")
-        mineru_run_mode = st.selectbox("API run mode", ["sequence", "parallel", "manual_step"], index=0, key="mineru_run_mode")
-        mineru_token_page_budget = st.number_input("Current token page budget", min_value=0, max_value=10000, value=0, step=50, key="mineru_token_page_budget", help="0 = no cap. Use this to convert only X pages with the current token.")
-        mineru_target_pages_per_batch = st.number_input("Target pages/API request", min_value=1, max_value=240, value=200, step=10, key="mineru_target_pages_per_batch", help="Controls total pages per API request batch; separate from individual PDF chunk size.")
-        mineru_max_pages_per_batch = st.number_input("Max pages/API request", min_value=1, max_value=300, value=240, step=10, key="mineru_max_pages_per_batch")
-        mineru_trial_target_pages = st.number_input("Trial target pages", min_value=1, max_value=200, value=80, step=10, key="mineru_trial_target_pages")
+    st.caption("Token values are never written to project files. The token pool stores only aliases, environment variable names, budgets, and local usage estimates.")
+    token_pool_path = PROJECT / "01_plan" / "section3_api_token_pool.csv"
+    token_pool_rel = "01_plan/section3_api_token_pool.csv"
+    token_pool_columns = [
+        "schema_version", "pipeline_version", "created_at", "token_alias", "token_env",
+        "token_label", "enabled", "page_limit", "page_budget_this_run",
+        "tracked_pages_used", "effective_page_budget", "estimated_remaining_pages",
+        "expires_on", "notes_code",
+    ]
+
+    api_core_tab, api_token_tab, api_advanced_tab = st.tabs([
+        "Core API run",
+        "Token pool",
+        "Advanced MinerU settings",
+    ])
+
+    with api_token_tab:
+        tok_a, tok_b, tok_c, tok_d = st.columns(4)
+        with tok_a:
+            mineru_token_env = st.text_input("Token env var name", value="MINERU_API_TOKEN", key="mineru_token_env", help="Name of the environment variable, not the token itself.")
+            mineru_token_value = st.text_input("Paste token for this run optional", value="", type="password", key="mineru_token_value", help="Used only for subprocess environment during this Streamlit session.")
+        with tok_b:
+            mineru_token_label = st.text_input("Token label / alias", value="", key="mineru_token_label", help="Non-secret label, e.g. mineru_july_token_1.")
+            mineru_token_expires_on = st.text_input("Token expires on optional", value="", key="mineru_token_expires_on", help="YYYY-MM-DD reminder only.")
+        with tok_c:
+            mineru_token_page_limit = st.number_input("Token page reminder limit", min_value=1, max_value=100000, value=1000, step=100, key="mineru_token_page_limit")
+            mineru_token_page_budget = st.number_input("Token-pool run budget", min_value=0, max_value=10000, value=1000, step=50, key="mineru_token_page_budget", help="For token-pool rows, 0 disables that token for upload. Refetch ignores tokens.")
+        with tok_d:
+            mineru_use_token_pool = st.checkbox("Use token pool for partition upload/retry", value=True, key="mineru_use_token_pool")
+            if st.button("Add/update token pool row"):
+                cmd = [
+                    "section3-api-token-pool-init",
+                    "--project", str(PROJECT),
+                    "--token-pool", token_pool_rel,
+                    "--token-env", mineru_token_env.strip() or "MINERU_API_TOKEN",
+                    "--token-page-limit", str(int(mineru_token_page_limit)),
+                    "--token-page-budget", str(int(mineru_token_page_budget)),
+                ]
+                if mineru_token_label.strip():
+                    cmd.extend(["--token-label", mineru_token_label.strip()])
+                if mineru_token_expires_on.strip():
+                    cmd.extend(["--token-expires-on", mineru_token_expires_on.strip()])
+                run_cmd(cmd)
+
+        token_pool_df = read_csv(token_pool_path)
+        if token_pool_df.empty:
+            token_pool_df = pd.DataFrame(columns=token_pool_columns)
+            st.info("No token pool yet. Add a row above, or set environment variables and use single-token legacy actions.")
+        else:
+            for col in token_pool_columns:
+                if col not in token_pool_df.columns:
+                    token_pool_df[col] = ""
+            token_pool_df = token_pool_df[token_pool_columns]
+            enabled_count = int(token_pool_df.get("enabled", pd.Series(dtype=str)).astype(str).str.lower().isin(["true", "yes", "1", "enabled"]).sum())
+            effective_pages = pd.to_numeric(token_pool_df.get("effective_page_budget", pd.Series(dtype=str)), errors="coerce").fillna(0).astype(int).sum()
+            st.metric("Enabled token rows", enabled_count)
+            st.metric("Currently effective token-pool pages", int(effective_pages))
+        edited_token_pool_df = st.data_editor(token_pool_df, width="stretch", num_rows="dynamic", key="section3_token_pool_editor")
+        if st.button("Save token pool CSV"):
+            save_csv(edited_token_pool_df, token_pool_path)
+            st.success("Saved section3_api_token_pool.csv")
+
+    with api_advanced_tab:
+        adv_a, adv_b, adv_c, adv_d = st.columns(4)
+        with adv_a:
+            mineru_model_version = st.selectbox("Model version", ["vlm", "pipeline"], index=0, key="mineru_model_version")
+            mineru_language = st.text_input("Language optional", value="", key="mineru_language", help="Leave blank for MinerU default.")
+            mineru_is_ocr = st.selectbox("OCR", ["auto", "false", "true"], index=0, key="mineru_is_ocr")
+        with adv_b:
+            mineru_enable_formula = st.selectbox("Formula", ["auto", "true", "false"], index=0, key="mineru_enable_formula")
+            mineru_enable_table = st.selectbox("Table", ["auto", "true", "false"], index=0, key="mineru_enable_table")
+            mineru_max_files = st.number_input("API files/request", min_value=1, max_value=50, value=50, step=1, key="mineru_max_files", help="MinerU local batch upload request limit is 50 files.")
+        with adv_c:
+            mineru_chunks = st.text_input("API chunk filter optional", value="", key="mineru_chunks", help="Comma-separated chunk_id/data_id values.")
+            mineru_limit = st.number_input("Trial/file limit", min_value=0, max_value=199, value=0, step=1, key="mineru_trial_limit", help="0 = no local limit.")
+            mineru_only_missing = st.checkbox("Only missing API rows", value=True, key="mineru_only_missing")
+            mineru_retry_failed = st.checkbox("Legacy retry failed filter", value=False, key="mineru_retry_failed", help="Prefer the separated Retry failed conversions button below.")
+        with adv_d:
+            mineru_poll_rounds = st.number_input("Bounded poll rounds", min_value=0, max_value=120, value=12, step=1, key="mineru_poll_rounds")
+            mineru_poll_interval = st.number_input("Poll interval sec", min_value=0, max_value=300, value=10, step=5, key="mineru_poll_interval")
+            mineru_run_mode = st.selectbox("API run mode", ["sequence", "parallel", "manual_step"], index=0, key="mineru_run_mode")
+            mineru_target_pages_per_batch = st.number_input("Target pages/API request", min_value=1, max_value=240, value=200, step=10, key="mineru_target_pages_per_batch", help="Plans around 200 pages/request; separate from individual PDF chunk size.")
+            mineru_max_pages_per_batch = st.number_input("Max pages/API request", min_value=1, max_value=300, value=240, step=10, key="mineru_max_pages_per_batch")
+            mineru_trial_target_pages = st.number_input("Trial target pages", min_value=1, max_value=200, value=80, step=10, key="mineru_trial_target_pages")
+
+    with api_core_tab:
+        st.write("Use **Run from Section 3 upload partitions**, **Refetch completed ZIP downloads**, and **Retry failed conversions** below. Advanced MinerU/API knobs are hidden in the advanced tab.")
+        token_status_df = read_csv(PROJECT / "07_reports" / "mineru_token_status.csv")
+        if not token_status_df.empty:
+            st.dataframe(token_status_df, width="stretch")
+        if token_pool_path.exists():
+            st.caption(f"Token pool: `{token_pool_rel}`. Set each listed environment variable before launching Streamlit, or paste one runtime token for the matching env var above.")
 
     if mineru_token_env.strip() and len(mineru_token_env.strip()) > 40 and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", mineru_token_env.strip()):
         st.warning("The token env var field looks like a token value. Put the token in the password field instead, or set an environment variable named MINERU_API_TOKEN.")
@@ -633,13 +697,72 @@ with tab_returns:
             cmd.append("--dry-run")
         return cmd
 
+    def section3_api_orchestrated_cmd(command: str, *, dry_run: bool = False) -> list[str]:
+        cmd = [
+            command,
+            "--project", str(PROJECT),
+            "--token-pool", token_pool_rel,
+            "--token-env", mineru_token_env,
+            "--token-page-limit", str(int(mineru_token_page_limit)),
+            "--token-page-budget", str(int(mineru_token_page_budget)),
+            "--model-version", mineru_model_version,
+            "--is-ocr", mineru_is_ocr,
+            "--enable-formula", mineru_enable_formula,
+            "--enable-table", mineru_enable_table,
+            "--max-files", str(int(mineru_max_files)),
+            "--run-mode", mineru_run_mode,
+            "--target-pages-per-api-batch", str(int(mineru_target_pages_per_batch)),
+            "--max-pages-per-api-batch", str(int(mineru_max_pages_per_batch)),
+            "--poll-rounds", str(int(mineru_poll_rounds)),
+            "--poll-interval", str(int(mineru_poll_interval)),
+            "--fetch-complete",
+        ]
+        if mineru_use_token_pool:
+            cmd.append("--use-token-pool")
+        if mineru_language.strip():
+            cmd.extend(["--language", mineru_language.strip()])
+        if mineru_token_label.strip():
+            cmd.extend(["--token-label", mineru_token_label.strip()])
+        if mineru_token_expires_on.strip():
+            cmd.extend(["--token-expires-on", mineru_token_expires_on.strip()])
+        if int(mineru_limit):
+            cmd.extend(["--limit", str(int(mineru_limit))])
+        if mineru_chunks.strip():
+            cmd.extend(["--chunks", mineru_chunks.strip()])
+        if dry_run:
+            cmd.append("--dry-run")
+        return cmd
+
+    def section3_api_plan_cmd(scope: str) -> list[str]:
+        cmd = [
+            "section3-api-plan",
+            "--project", str(PROJECT),
+            "--scope", scope,
+            "--run-mode", mineru_run_mode,
+            "--token-env", mineru_token_env,
+            "--token-page-limit", str(int(mineru_token_page_limit)),
+            "--token-page-budget", str(int(mineru_token_page_budget)),
+            "--max-files", str(int(mineru_max_files)),
+            "--target-pages-per-api-batch", str(int(mineru_target_pages_per_batch)),
+            "--max-pages-per-api-batch", str(int(mineru_max_pages_per_batch)),
+            "--trial-target-pages", str(int(mineru_trial_target_pages)),
+        ]
+        if mineru_use_token_pool:
+            cmd.extend(["--token-pool", token_pool_rel, "--use-token-pool"])
+        if mineru_token_label.strip():
+            cmd.extend(["--token-label", mineru_token_label.strip()])
+        if int(mineru_limit):
+            cmd.extend(["--limit", str(int(mineru_limit))])
+        if mineru_chunks.strip():
+            cmd.extend(["--chunks", mineru_chunks.strip()])
+        if mineru_only_missing:
+            cmd.append("--only-missing")
+        return cmd
 
     def mineru_run_cmd(scope: str) -> list[str]:
         cmd = mineru_submit_cmd(dry_run=False)
         cmd[0] = "mineru-api-run"
         if scope == "return-coverage-missing":
-            # Coverage-gap recovery must not inherit the generic submit filters.
-            # It first refetches bad full_zip_url artifacts, then submits true missing/task-failed chunks.
             cmd = [part for part in cmd if part not in {"--only-missing", "--retry-failed"}]
         cmd.extend([
             "--scope", scope,
@@ -650,6 +773,7 @@ with tab_returns:
             "--fetch-complete",
         ])
         return cmd
+
 
     st.markdown("**Section 3 MinerU upload partitions**")
     st.caption("Section 2 stays virtual book structure. Section 3 creates physical MinerU-safe PDF chunks.")
@@ -694,17 +818,34 @@ with tab_returns:
 
     api_btn1, api_btn2, api_btn3, api_btn4, api_btn5 = st.columns(5)
     with api_btn1:
-        if st.button("API dry-run plan"):
-            run_cmd(mineru_submit_cmd(dry_run=True), extra_env=mineru_api_extra_env())
+        if st.button("Plan partition upload"):
+            run_cmd(section3_api_plan_cmd("upload-queue"), extra_env=mineru_api_extra_env())
     with api_btn2:
-        if st.button("Submit upload queue to API"):
-            run_cmd(mineru_submit_cmd(dry_run=False), extra_env=mineru_api_extra_env())
+        if st.button("Run from Section 3 upload partitions", help="Uses token-pool allocation and ~200-page API request batches. Upload/retry consumes token quota."):
+            if run_cmd(section3_api_orchestrated_cmd("section3-api-run-upload-partitions"), extra_env=mineru_api_extra_env()):
+                trigger_browser_notification("Book Pipeline API run finished", "Upload-partition API run finished. Check Section 3 coverage for ZIP/artifact validation.")
     with api_btn3:
-        if st.button("Poll API batches"):
-            run_cmd(["mineru-api-poll", "--project", str(PROJECT), "--token-env", mineru_token_env], extra_env=mineru_api_extra_env())
+        if st.button("Refetch completed ZIP downloads", help="Download/internet recovery only. Does not consume token quota."):
+            cmd = [
+                "section3-api-refetch-downloads",
+                "--project", str(PROJECT),
+                "--half-candidate-pages",
+                "--max-refetch-attempts", "2",
+                "--timeout", "900",
+            ]
+            if mineru_chunks.strip():
+                cmd.extend(["--chunks", mineru_chunks.strip()])
+            run_cmd(cmd)
     with api_btn4:
-        if st.button("Fetch API ZIP returns"):
-            run_cmd(["mineru-api-fetch", "--project", str(PROJECT)])
+        mineru_confirm_retry = st.checkbox("Confirm retry consumes token", value=False, key="mineru_confirm_conversion_retry")
+        if st.button("Retry failed conversions", help="Use only after checking base PDF/partition size. This consumes token quota."):
+            if not mineru_confirm_retry:
+                st.warning("Confirm the token-consuming retry first. Failed conversions usually need source PDF inspection or smaller partitions.")
+            else:
+                cmd = section3_api_orchestrated_cmd("section3-api-retry-conversions")
+                cmd.append("--confirm-conversion-retry")
+                if run_cmd(cmd, extra_env=mineru_api_extra_env()):
+                    trigger_browser_notification("Book Pipeline API retry finished", "Conversion retry finished. Check Section 3 coverage and artifact audit.")
     with api_btn5:
         if st.button("Normalize/promote evidence returns"):
             cmd = [
@@ -722,26 +863,30 @@ with tab_returns:
                 cmd.append("--cleanup-source-extracted")
             run_cmd(cmd)
 
-    api_run1, api_run2, api_run3, api_run4 = st.columns(4)
-    with api_run1:
-        if st.button("Preview API run", help="Write grouped campaign/token/request-batch preview without uploading."):
-            cmd = mineru_run_cmd("trial")
-            cmd[0] = "section3-api-plan"
-            cmd = [part for part in cmd if part not in {"--poll-rounds", "--poll-interval", "--fetch-complete"}]
-            # Keep preview explicit: trial mode picks one chunk closest to trial target pages.
-            run_cmd(cmd)
-    with api_run2:
-        if st.button("Run API trial chunk", help="Submit one chunk closest to the trial target pages."):
-            if run_cmd(mineru_run_cmd("trial"), extra_env=mineru_api_extra_env()):
-                trigger_browser_notification("Book Pipeline API trial finished", "Trial API run finished. Check Section 3 coverage and API artifact audit.")
-    with api_run3:
-        if st.button("Run API from Section 3 upload partitions", help="Submit selected partition PDFs, bounded-poll, fetch completed ZIPs, then refresh return coverage."):
-            if run_cmd(mineru_run_cmd("upload-queue"), extra_env=mineru_api_extra_env()):
-                trigger_browser_notification("Book Pipeline API run finished", "Upload-partition API run finished. Check Section 3 coverage for ZIP/artifact validation.")
-    with api_run4:
-        if st.button("Refetch/retry API for missing/failed coverage", help="Refetches bad full_zip_url artifacts first, then retries true API failed/missing chunks."):
-            if run_cmd(mineru_run_cmd("return-coverage-missing"), extra_env=mineru_api_extra_env()):
-                trigger_browser_notification("Book Pipeline API retry finished", "Coverage-gap API recovery finished. Check Section 3 coverage and artifact audit.")
+    with st.expander("Manual / legacy single-token API controls", expanded=False):
+        st.caption("These are kept for compatibility. Prefer the separated token-pool actions above.")
+        legacy_a, legacy_b, legacy_c, legacy_d = st.columns(4)
+        with legacy_a:
+            if st.button("Legacy dry-run submit"):
+                run_cmd(mineru_submit_cmd(dry_run=True), extra_env=mineru_api_extra_env())
+        with legacy_b:
+            if st.button("Legacy single-token submit"):
+                run_cmd(mineru_submit_cmd(dry_run=False), extra_env=mineru_api_extra_env())
+        with legacy_c:
+            if st.button("Poll API batches"):
+                run_cmd(["mineru-api-poll", "--project", str(PROJECT), "--token-env", mineru_token_env], extra_env=mineru_api_extra_env())
+        with legacy_d:
+            if st.button("Fetch API ZIP returns"):
+                run_cmd(["mineru-api-fetch", "--project", str(PROJECT)])
+        trial_a, trial_b = st.columns(2)
+        with trial_a:
+            if st.button("Preview trial chunk"):
+                run_cmd(section3_api_plan_cmd("trial"), extra_env=mineru_api_extra_env())
+        with trial_b:
+            if st.button("Run API trial chunk"):
+                if run_cmd(mineru_run_cmd("trial"), extra_env=mineru_api_extra_env()):
+                    trigger_browser_notification("Book Pipeline API trial finished", "Trial API run finished. Check Section 3 coverage and API artifact audit.")
+
     if st.button("Refresh return coverage after API run"):
         run_cmd(["section3-return-status", "--project", str(PROJECT)])
 
