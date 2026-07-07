@@ -2,24 +2,162 @@
 
 Section 3 owns the concrete conversion exchange lifecycle.
 
-Owns:
-- conversion chunk identity
+This contract inherits the old file-based app, but does not treat the old
+naming/report structure as clean. Old names remain accepted aliases while the
+new architecture defines explicit identity, nomenclature, lane, and lifecycle
+contracts.
+
+## Core principle
+
+```text
+Old architecture = compatibility surface.
+New architecture = explicit contracts.
+```
+
+## Section 3 owns
+
+- conversion object identity
 - page-range handles such as `p0001-p0040`
 - physical upload partitions
 - `02_upload_queue/` compatibility storage
 - MinerU API token/request planning
 - API submit/poll/fetch/refetch/retry coordination
+- planned manual return slots
 - return identity and artifact validation
 - page coverage
 - normalization/evidence adoption into active packages
 
-Does not own:
-- Section 2 book semantics, except as advisory input
-- Section 4 image semantic review
-- Section 5 final book assembly
-- Manager install/update policy
+## Section 3 does not own
 
-Identity rule:
-- `page_range_handle` is a global locator pattern.
-- `chunk_id` is the durable project-local conversion identity.
-- `source_page_start` / `source_page_end` remain authoritative numeric coordinates.
+- Section 2 book semantics, except as advisory boundaries
+- Section 5 assembly order
+- Section 6 global storage cleanup policy
+- App Update Manager installation rules
+
+## Nomenclature policy
+
+CSV is not identity authority.
+
+CSV may report identity, but should not invent identity or carry giant path
+lists as a substitute for clear naming. Default Section 3 reports should prefer
+compact identity fields and grouped path roles over repeated absolute paths.
+
+Canonical names should carry enough information to detect files placed in the
+wrong folder or wrong project.
+
+### Project-scoped names
+
+Future project-scoped directories and files may use forms such as:
+
+```text
+01_plan_qedcalc
+qedcalc__nomenclature.md
+qedcalc__conversion_manifest.json
+```
+
+Project-scoped filenames use double underscore between project id and descriptor
+so project ids may contain single underscores without ambiguous parsing. Loose
+legacy forms such as `qedcalc_nomenclature.md` are accepted only as ambiguous
+aliases.
+
+Existing folder names such as `01_plan/` and `07_reports/` remain supported.
+Architecture.3 only defines parsers/formatters; it does not rename folders.
+
+### Conversion object stems
+
+Canonical conversion object stems use:
+
+```text
+{project_id}__{object_kind}__{ordinal}__p{start:04d}-p{end:04d}__{lane}__{revision}
+```
+
+Examples:
+
+```text
+qedcalc__chunk__003__p0081-p0120__api__r01.pdf
+qedcalc__return__003__p0081-p0120__api__r01.zip
+qedcalc__evidence__003__p0081-p0120__api__r01/
+```
+
+Legacy names remain aliases:
+
+```text
+003__mineru_p0081-p0120__moderate.pdf
+```
+
+## Identity fields
+
+```text
+page_range_handle:
+  global-looking locator pattern, e.g. p0001-p0040
+
+chunk_id:
+  durable project-local conversion identity
+
+source_page_start / source_page_end:
+  authoritative numeric coordinates
+
+project_id:
+  guard against wrong-project placement
+
+revision:
+  future partition/retry/downscale revision such as r01/r02
+```
+
+The page range handle is not the full identity. The same page range may exist
+for different source PDFs, lanes, qualities, revisions, or projects.
+
+## Lanes
+
+### Lane A: API-managed conversion
+
+The system tracks the middle-state diagram:
+
+```text
+submit -> upload -> poll -> fetch -> validate -> normalize -> evidence ready
+```
+
+### Lane B: planned manual conversion
+
+A human tracks most of the conversion middle states outside the app. The system
+tracks:
+
+```text
+expected slot -> deposited return -> validation -> normalization
+```
+
+### Lane C: external/ad-hoc adoption
+
+Postponed until Section 2/5 implications stabilize. Architecture.3 reserves the
+lane name only.
+
+## Lifecycle vocabulary
+
+Architecture.3 defines state vocabulary only. Behavior remains in the legacy
+compatibility surface until later architecture steps.
+
+- `TaskState`
+- `ArtifactState`
+- `CoverageState`
+- `NormalizationState`
+- `RecoveryClass`
+- `ManualAcquisitionState`
+
+## Architecture.3 boundary
+
+Architecture.3 may add:
+
+- models.py
+- naming.py
+- lifecycle.py
+- lanes.py
+- report_schemas.py
+- tests and docs
+
+Architecture.3 must not move:
+
+- API submit/poll/fetch commands
+- manual return ingestion behavior
+- legacy upload adoption behavior
+- Streamlit Section 3 UI behavior
+- Section 5 assembly behavior

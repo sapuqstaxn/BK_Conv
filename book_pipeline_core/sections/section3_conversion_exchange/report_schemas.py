@@ -1,0 +1,156 @@
+"""Section 3 report schema constants.
+
+Architecture.3 extracts field lists only. Report-writing behavior remains in the
+legacy compatibility surface until later architecture steps.
+"""
+
+SECTION3_RETURN_OBJECT_SCHEMA_VERSION = "section3.return_object.v1"
+
+SECTION3_UPLOAD_COVERAGE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "upload_index", "page_start", "page_end", "quality",
+    "expected_pdf_suffix", "upload_pdf_status", "upload_pdf_suffix", "upload_scope_status",
+    "current_return_status", "best_source_adapter",
+    "return_shape", "markdown_status", "json_status", "debug_pdf_status",
+    "image_status", "normalized_status", "evidence_status",
+    "api_task_status", "api_result_url_status", "api_zip_status", "api_zip_size_bytes",
+    "api_zip_member_count", "api_zip_required_files_status", "api_zip_error_code",
+    "retry_status", "retry_reason_code", "recommended_action", "exception_count",
+]
+
+SECTION3_UPLOAD_SCOPE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "upload_manifest_rows", "upload_pdf_available", "upload_pdf_missing",
+    "upload_pdf_unknown", "upload_scope_status",
+]
+
+SECTION3_REUPLOAD_QUEUE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "upload_index", "page_start", "page_end", "quality",
+    "upload_pdf_status", "preferred_route", "reason_code", "last_source_adapter", "last_status",
+    "attempt_count", "recommended_command", "notes_code",
+]
+
+SECTION3_RETURN_GROUP_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "return_group_id", "source_group", "source_adapter", "artifact_mode",
+    "identity_match_status", "chunk_count", "file_count", "total_bytes",
+    "status", "notes_code",
+]
+
+SECTION3_RETURN_OBJECT_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "upload_index", "source_adapters_seen", "selected_source_adapter",
+    "return_completeness", "return_shape", "markdown_status", "json_status",
+    "debug_pdf_status", "image_status", "api_zip_status", "api_zip_required_files_status",
+    "adoption_status", "retry_status",
+    "retry_reason_code", "selected_observation_count",
+]
+
+SECTION3_EXCEPTION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "exception_id", "project_id", "chunk_id", "phase", "severity",
+    "item_kind", "location_group", "relative_path", "reason_code",
+    "observed_value", "expected_value", "action_required", "status",
+]
+
+SECTION3_API_ARTIFACT_AUDIT_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "project_id", "chunk_id", "upload_index", "api_batch_id", "api_task_id", "data_id",
+    "api_task_status", "api_result_url_status", "zip_path_group", "zip_path_suffix",
+    "extract_path_group", "extract_path_suffix", "zip_status", "zip_size_bytes",
+    "zip_member_count", "required_markdown_found", "required_json_count",
+    "required_debug_pdf_count", "required_image_count", "required_files_status",
+    "artifact_status", "exception_code", "notes_code",
+]
+
+SECTION3_PARTITION_PROFILE_SCHEMA_VERSION = "section3.partition_profile.v1"
+SECTION3_UPLOAD_PARTITION_PLAN_SCHEMA_VERSION = "section3.upload_partition_plan.v1"
+SECTION3_API_CAMPAIGN_SCHEMA_VERSION = "section3.api_campaign_plan.v1"
+
+SECTION3_UPLOAD_PARTITION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "partition_id", "chunk_id", "source_pdf", "source_page_start", "source_page_end",
+    "page_count", "quality_tier", "target_pages_per_chunk", "max_pages_per_chunk",
+    "pdf_output_suffix", "pdf_exists", "pdf_size_bytes", "partition_reason",
+    "section2_start_unit_id", "section2_end_unit_id", "crosses_section2_boundary",
+    "nearest_section2_boundary", "risk_status", "risk_reason_code", "status",
+]
+
+SECTION3_UPLOAD_PARTITION_RISK_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "risk_group_id", "risk_status", "risk_reason_code", "chunk_count", "total_pages",
+    "largest_chunk_pages", "largest_chunk_id", "total_pdf_bytes", "affected_chunk_ids",
+    "recommended_fix",
+]
+
+SECTION3_API_TOKEN_REGISTRY_FIELDS = [
+    "schema_version", "pipeline_version", "created_at",
+    "token_alias", "token_source_type", "token_source_label", "enabled",
+    "page_budget_default", "file_budget_default", "request_file_limit",
+    "run_mode_allowed", "notes_code",
+]
+
+SECTION3_API_CAMPAIGN_PLAN_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "run_mode", "token_alias", "source_partition_filter",
+    "assigned_chunk_count", "assigned_page_count", "assigned_pdf_bytes", "page_budget",
+    "file_budget", "request_file_limit", "sequence_order", "parallel_group_id",
+    "plan_status", "overflow_policy", "notes_code",
+]
+
+SECTION3_TOKEN_CHUNK_ASSIGNMENT_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "token_alias", "chunk_id",
+    "source_page_start", "source_page_end", "page_count", "pdf_size_bytes",
+    "assignment_order", "assignment_status", "reason_code",
+]
+
+SECTION3_API_REQUEST_BATCH_PLAN_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "request_batch_id", "token_alias",
+    "run_mode", "sequence_order", "parallel_group_id", "chunk_count", "total_pages",
+    "total_pdf_bytes", "largest_chunk_pages", "largest_chunk_id", "request_file_limit",
+    "target_pages_per_api_batch", "batch_risk_status", "batch_status", "notes_code",
+]
+
+SECTION3_API_REQUEST_BATCH_CHUNK_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "campaign_id", "allocation_id", "request_batch_id", "token_alias",
+    "chunk_id", "page_count", "pdf_size_bytes", "position_in_request",
+    "submit_status", "task_id", "data_id",
+]
+
+SECTION3_API_TASK_STATE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "attempt_id", "campaign_id", "allocation_id", "request_batch_id",
+    "token_alias", "task_id", "batch_id", "data_id", "api_state", "api_err_code",
+    "api_err_msg", "progress_extracted_pages", "progress_total_pages",
+    "full_zip_url_status", "markdown_url_status", "last_polled_at", "task_state_status",
+]
+
+SECTION3_API_PAGE_COVERAGE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "source_page_start", "source_page_end", "expected_page_count",
+    "observed_page_count", "observed_page_start", "observed_page_end",
+    "coverage_method", "coverage_status", "missing_page_count_estimate",
+    "evidence_source", "notes_code",
+]
+
+SECTION3_API_RECOVERY_CLASS_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "chunk_id", "attempt_id", "token_alias", "page_count", "pdf_exists",
+    "api_state", "artifact_status", "zip_status", "coverage_status",
+    "normalized_status", "recovery_class", "recovery_priority", "next_action",
+    "auto_action_allowed", "reason_code",
+]
+
+SECTION3_API_RUN_PREVIEW_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "preview_id", "run_scope", "run_mode", "token_alias", "candidate_chunk_count",
+    "candidate_page_count", "candidate_pdf_bytes", "request_batch_count",
+    "largest_chunk_pages", "largest_chunk_id", "download_refetch_count",
+    "same_chunk_retry_count", "split_required_count", "normalize_pending_count",
+    "blocked_count", "will_submit_count", "will_refetch_count", "will_normalize_count",
+    "requires_manual_review_count", "status",
+]

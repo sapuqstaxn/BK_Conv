@@ -1,7 +1,7 @@
 {
-  "version": "3.4.8.9-architecture.2",
-  "name": "shared_helper_extraction_patch",
-  "base_version": "3.4.8.9-architecture.1",
+  "version": "3.4.8.9-architecture.3",
+  "name": "section3_models_nomenclature_contracts_patch",
+  "base_version": "3.4.8.9-architecture.2",
   "created_at": "2026-07-06",
   "manager_min_version": "0.3.4",
   "install_roots": [
@@ -9,16 +9,17 @@
   ],
   "required_files": [
     "VERSION.json",
-    "README_ARCHITECTURE_SHARED_HELPERS_PATCH.md",
+    "README_ARCHITECTURE_SECTION3_MODELS_PATCH.md",
     "book_pipeline.py",
-    "book_pipeline_core/shared/text_io.py",
-    "book_pipeline_core/shared/csv_io.py",
-    "book_pipeline_core/shared/json_io.py",
-    "book_pipeline_core/shared/time_utils.py",
-    "book_pipeline_core/shared/naming.py",
-    "book_pipeline_core/shared/path_utils.py",
-    "tests/test_architecture_shared_helpers.py",
-    "docs/architecture/architecture_3_section3_extraction_notes.md"
+    "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
+    "book_pipeline_core/sections/section3_conversion_exchange/models.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/naming.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/lifecycle.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/lanes.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
+    "tests/test_section3_conversion_exchange_models.py",
+    "docs/architecture/architecture_3_section3_models_nomenclature_plan.md"
   ],
-  "notes": "No-feature architecture. Extracts dependency-light shared helpers into book_pipeline_core/shared while preserving book_pipeline.py compatibility wrappers. Adds equivalence tests and records Architecture.3 Section 3 extraction notes. No Section 3 behavior, CLI behavior, or legacy adoption changed."
+  "notes": "No-feature architecture patch. Extracts Section 3 identity models, nomenclature parsers/formatters, lane and lifecycle vocabularies, and section-local report schema constants. Keeps legacy behavior and public compatibility names. No API submit/poll/fetch, UI, legacy adoption, or mass rename behavior changed."
 }
