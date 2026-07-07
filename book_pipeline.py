@@ -34,6 +34,29 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import Request, urlopen
 
+from book_pipeline_core.shared.csv_io import (
+    read_csv as core_read_csv,
+    write_csv as core_write_csv,
+    write_csv_preserve_fields as core_write_csv_preserve_fields,
+)
+from book_pipeline_core.shared.json_io import (
+    read_json_safely as core_read_json_safely,
+    write_json_safely as core_write_json_safely,
+)
+from book_pipeline_core.shared.naming import (
+    natural_key as core_natural_key,
+    sanitize_name as core_sanitize_name,
+)
+from book_pipeline_core.shared.path_utils import (
+    path_is_inside as core_path_is_inside,
+    rel_to_project as core_rel_to_project,
+)
+from book_pipeline_core.shared.text_io import (
+    read_text_safely as core_read_text_safely,
+    write_text_safely as core_write_text_safely,
+)
+from book_pipeline_core.shared.time_utils import current_timestamp as core_current_timestamp
+
 from section3_api_orchestration import (
     API_REFETCH_PLAN_FIELDS as SECTION3_API_REFETCH_PLAN_FIELDS,
     PAGE_RANGE_HANDLE_FIELDS as SECTION3_PAGE_RANGE_HANDLE_FIELDS,
@@ -572,63 +595,35 @@ def import_pymupdf():
 
 
 def read_text_safely(path: Path) -> str:
-    for enc in ("utf-8", "utf-8-sig", "cp1252"):
-        try:
-            return path.read_text(encoding=enc)
-        except UnicodeDecodeError:
-            continue
-    return path.read_text(encoding="utf-8", errors="replace")
+    return core_read_text_safely(path)
 
 
 def write_text_safely(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    core_write_text_safely(path, text)
 
 
 def write_csv(path: Path, rows: list[dict], fieldnames: list[str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({k: row.get(k, "") for k in fieldnames})
+    core_write_csv(path, rows, fieldnames)
 
 
 def read_csv(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
+    return core_read_csv(path)
 
 
 def write_csv_preserve_fields(path: Path, rows: list[dict], preferred_fields: list[str] | None = None) -> None:
-    fields: list[str] = []
-    for field in preferred_fields or []:
-        if field not in fields:
-            fields.append(field)
-    for row in rows:
-        for field in row.keys():
-            if field not in fields:
-                fields.append(field)
-    write_csv(path, rows, fields)
+    core_write_csv_preserve_fields(path, rows, preferred_fields)
 
 
 def read_json_safely(path: Path, default=None):
-    if not path.exists():
-        return default
-    try:
-        return json.loads(read_text_safely(path))
-    except Exception:
-        return default
+    return core_read_json_safely(path, default=default)
 
 
 def write_json_safely(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    core_write_json_safely(path, data)
 
 
 def current_timestamp() -> str:
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return core_current_timestamp()
 
 
 def workspace_projects_csv(workspace: Path) -> Path:
@@ -744,16 +739,7 @@ def update_manifest_fields(project: Path, updates: dict[str, str], overwrite: bo
 
 
 def sanitize_name(name: str) -> str:
-    name = name.strip()
-    name = re.sub(r"\.pdf$", "", name, flags=re.IGNORECASE)
-    name = re.sub(r"\.md$", "", name, flags=re.IGNORECASE)
-    name = re.sub(r"^MinerU_markdown_", "", name, flags=re.IGNORECASE)
-    # Strip very long task IDs at the end.
-    name = re.sub(r"[_-]\d{10,}$", "", name)
-    name = name.replace(" ", "_")
-    name = re.sub(r"[^A-Za-z0-9._=-]+", "_", name)
-    name = re.sub(r"_+", "_", name).strip("._- ")
-    return name or "unnamed_chunk"
+    return core_sanitize_name(name)
 
 
 def shorten_name(name: str, max_len: int = 48) -> str:
@@ -882,14 +868,11 @@ def get_source_pdf(project: Path, pdf_arg: str | None = None) -> Path:
 
 
 def rel_to_project(project: Path, path: Path) -> str:
-    try:
-        return path.resolve().relative_to(project.resolve()).as_posix()
-    except Exception:
-        return path.as_posix()
+    return core_rel_to_project(project, path)
 
 
 def natural_key(s: str):
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+    return core_natural_key(s)
 
 
 SECTION3_SCHEMA_VERSION = "section3.grouped.v1"
@@ -3414,11 +3397,7 @@ def paths_are_same_file(a: Path, b: Path) -> bool:
 
 
 def path_is_inside(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-        return True
-    except Exception:
-        return False
+    return core_path_is_inside(path, root)
 
 
 def is_remote_url(ref: str) -> bool:
