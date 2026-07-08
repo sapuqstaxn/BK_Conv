@@ -1,25 +1,28 @@
 {
-  "version": "3.4.8.9-architecture.3",
-  "name": "section3_models_nomenclature_contracts_patch",
-  "base_version": "3.4.8.9-architecture.2",
-  "created_at": "2026-07-06",
-  "manager_min_version": "0.3.4",
-  "install_roots": [
-    "book_pipeline_core"
-  ],
+  "version": "3.4.8.9-architecture.3-policy.1",
+  "name": "assistant_packet_operating_protocol_deposit_patch",
+  "base_version": "3.4.8.9-architecture.3",
+  "created_at": "2026-07-07",
+  "manager_min_version": "0.3.13",
+  "install_roots": [],
   "required_files": [
     "VERSION.json",
-    "README_ARCHITECTURE_SECTION3_MODELS_PATCH.md",
-    "book_pipeline.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "book_pipeline_core/sections/section3_conversion_exchange/models.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/naming.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/lifecycle.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/lanes.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
-    "tests/test_section3_conversion_exchange_models.py",
-    "docs/architecture/architecture_3_section3_models_nomenclature_plan.md"
+    "README_ASSISTANT_PACKET_OPERATING_PROTOCOL_PATCH.md",
+    "docs/collaboration_policy/assistant_packet_operating_protocol.md"
   ],
-  "notes": "No-feature architecture patch. Extracts Section 3 identity models, nomenclature parsers/formatters, lane and lifecycle vocabularies, and section-local report schema constants. Keeps legacy behavior and public compatibility names. No API submit/poll/fetch, UI, legacy adoption, or mass rename behavior changed."
+  "assistant_shelf_deposits": [
+    {
+      "source_path": "docs/collaboration_policy/assistant_packet_operating_protocol.md",
+      "target_path": "docs/collaboration_policy/assistant_packet_operating_protocol.md",
+      "shelf_kind": "collaboration_policy",
+      "file_kind": "markdown",
+      "status": "active",
+      "lifecycle": "persistent_until_obsoleted",
+      "update_frequency": "durable",
+      "stage": "global",
+      "default_selected": true,
+      "reason": "Future assistants need to know how to create, classify, deposit, obsolete, and retrieve assistant shelf notes."
+    }
+  ],
+  "notes": "Documentation-only collaboration policy deposit. Adds durable assistant packet operating protocol for shelf-classified notes and historical context retrieval."
 }
