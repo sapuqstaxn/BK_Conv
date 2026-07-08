@@ -1,7 +1,7 @@
 {
-  "version": "3.4.8.9-architecture.3-policy.2",
-  "name": "assistant_packet_memory_and_version_note_policy_patch",
-  "base_version": "3.4.8.9-architecture.3",
+  "version": "3.4.8.9-architecture.3-policy.3",
+  "name": "manager_dock_contract_v0_3_15_compatibility_note_patch",
+  "base_version": "3.4.8.9-architecture.3-policy.2",
   "created_at": "2026-07-08",
   "manager_min_version": "0.3.15",
   "install_roots": [
@@ -9,22 +9,23 @@
   ],
   "required_files": [
     "VERSION.json",
-    "README_COLLABORATION_POLICY_VERSION_NOTE_SORTING_PATCH.md",
-    "docs/collaboration_policy/assistant_packet_memory_and_version_note_policy.md"
+    "README_MANAGER_DOCK_COMPATIBILITY_NOTE_PATCH.md",
+    "docs/collaboration_policy/manager_dock_contract_v0_3_15_compatibility_note.md"
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/collaboration_policy/assistant_packet_memory_and_version_note_policy.md",
-      "target_path": "docs/collaboration_policy/assistant_packet_memory_and_version_note_policy.md",
+      "source_path": "docs/collaboration_policy/manager_dock_contract_v0_3_15_compatibility_note.md",
+      "target_path": "docs/collaboration_policy/manager_dock_contract_v0_3_15_compatibility_note.md",
       "shelf_kind": "collaboration_policy",
       "file_kind": "markdown",
       "status": "active",
-      "lifecycle": "persistent_until_obsoleted",
+      "lifecycle": "persistent_until_replaced",
       "update_frequency": "durable",
-      "stage": "global",
+      "stage": "3.4",
+      "version": "3.4.8.9-architecture.3-policy.3",
       "default_selected": true,
-      "reason": "Pins assistant packet memory, version-note sorting, and unmarked Markdown compatibility workflow."
+      "reason": "Pins Book Pipeline architecture.4+ to the current Manager v0.3.15 docking surface until a tested replacement dock exists."
     }
   ],
-  "notes": "Policy-only patch. Installs a collaboration-policy note describing how assistants should deposit, classify, update, and request assistant-memory notes. Clarifies that version notes belong under docs/version_notes/<version>/ and that arbitrary unmarked Markdown should not be treated as sorted unless it has path/frontmatter/deposit metadata."
+  "notes": "Policy-only patch. Installs a durable dock compatibility note that freezes Book Pipeline architecture.4+ to the current Manager v0.3.15 docking surface and records which future Manager features Book Pipeline must not depend on yet."
 }
