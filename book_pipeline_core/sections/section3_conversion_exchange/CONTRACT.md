@@ -186,3 +186,32 @@ Section 3 should not create giant CSVs just to remember what file names mean.
 Default reports should be compact and regenerable. Identity should be carried by
 project-scoped/canonical names, page-range handles, lane/revision fields, and
 explicit manifests when necessary.
+
+
+## Architecture.5 compact report helper boundary
+
+Architecture.5 adds pure report-policy and row-builder helpers:
+
+```text
+report_policy.py
+report_rows.py
+```
+
+These helpers may:
+
+- truncate long previews deterministically
+- group status counts
+- reject absolute paths as default report identity
+- build compact row dictionaries
+- point to legacy assumption handles
+
+These helpers must not:
+
+- scan the filesystem
+- submit/poll/fetch API jobs
+- normalize returns
+- rename files
+- replace Section 3 command behavior
+- create giant CSV mediation as identity authority
+
+Legacy handle: `S3-LH-007`.

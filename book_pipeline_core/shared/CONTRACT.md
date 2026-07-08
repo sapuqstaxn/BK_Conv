@@ -33,3 +33,13 @@ CSV must not be the primary identity authority.
 Shared nomenclature may detect wrong project/role/descriptor evidence from a
 filename. It must not perform storage migration or decide whether a Section 3
 artifact is valid.
+
+
+## Architecture.5 report-policy guardrail
+
+Shared helpers may support compact reporting primitives, but Section 3-specific
+report policy belongs in `sections/section3_conversion_exchange/`.
+
+Do not turn shared helpers into a giant report engine. Reports should summarize,
+audit, or cache regenerable facts. They should not become the primary identity
+authority.

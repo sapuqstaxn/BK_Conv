@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.4",
+  "pipeline_version": "3.4.8.9-architecture.5",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -46,6 +46,13 @@
       "current_status": "tolerated_old_behavior",
       "risk": "creates_deep_path_distinctions_and_giant_csv_mediation",
       "future_action": "prefer_project_scoped_canonical_names_and_compact_grouped_reports"
+    },
+    {
+      "handle_id": "S3-LH-007",
+      "name": "report CSV as implicit identity registry",
+      "current_status": "tolerated_old_reporting_behavior",
+      "risk": "turns_csv_files_into_identity_authority",
+      "future_action": "keep_reports_compact_regenerable_and_make_nomenclature_identity_parsers_authoritative"
     }
   ]
 }

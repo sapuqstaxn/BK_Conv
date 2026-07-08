@@ -6,7 +6,7 @@ assistant_shelf:
   lifecycle: investigation_open
   update_frequency: open_handle
   stage: "3.4"
-  version: "3.4.8.9-architecture.4"
+  version: "3.4.8.9-architecture.5"
   default_selected: true
   review_status: current
   physical_path: docs/investigations/3.4/section3_legacy_assumption_handles.md
@@ -59,6 +59,15 @@ Future action: identity parser plus evidence manifest authority.
 Current status: tolerated old behavior.  
 Risk: creates five-directory-deep distinctions and giant CSV path mediation.  
 Future action: prefer project-scoped/canonical names and compact grouped reports.
+
+
+### S3-LH-007 — report CSV as implicit identity registry
+
+Current status: tolerated old reporting behavior.  
+Risk: turns CSV files into the real identity authority, recreating heavy
+orientation and path-mediation problems.  
+Future action: keep reports compact/regenerable and make nomenclature/identity
+parsers the authority for file meaning.
 
 ## Return
 

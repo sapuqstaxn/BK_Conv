@@ -84,6 +84,8 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
 from book_pipeline_core.sections.section3_conversion_exchange import (
     identity_matching as section3_identity_matching,
     legacy_dialects as section3_legacy_dialects,
+    report_policy as section3_report_policy,
+    report_rows as section3_report_rows,
 )
 
 from section3_api_orchestration import (
@@ -1047,6 +1049,70 @@ def section3_report_meta() -> dict:
         "pipeline_version": pipeline_version(),
         "generated_at": section3_timestamp(),
     }
+
+
+def section3_truncate_preview(values, limit: int = 20) -> str:
+    return section3_report_policy.truncate_preview(values, limit)
+
+
+def section3_grouped_status_counts(rows: list[dict], field: str) -> dict[str, int]:
+    return section3_report_policy.grouped_status_counts(rows, field)
+
+
+def section3_status_count(rows: list[dict], field: str, value: str) -> int:
+    return section3_report_policy.status_count(rows, field, value)
+
+
+def section3_compact_path_reference(path_group: str, path_suffix: str = "") -> dict[str, str]:
+    return section3_report_policy.compact_path_reference(path_group, path_suffix)
+
+
+def section3_require_no_absolute_path(value: str) -> bool:
+    return section3_report_policy.require_no_absolute_path(value)
+
+
+def section3_make_section3_meta_row(schema_version: str, pipeline_version_value: str, generated_at: str) -> dict[str, str]:
+    return section3_report_rows.make_section3_meta_row(
+        schema_version=schema_version,
+        pipeline_version=pipeline_version_value,
+        generated_at=generated_at,
+    )
+
+
+def section3_make_legacy_assumption_handle_row(
+    *,
+    handle_id: str,
+    name: str,
+    current_status: str,
+    risk: str,
+    future_action: str,
+) -> dict[str, str]:
+    return section3_report_rows.make_legacy_assumption_handle_row(
+        handle_id=handle_id,
+        name=name,
+        current_status=current_status,
+        risk=risk,
+        future_action=future_action,
+    )
+
+
+def section3_make_nomenclature_mismatch_row(
+    *,
+    expected_project_id: str,
+    observed_name: str,
+    expected_lane: str = "",
+    observed_lane: str = "",
+    expected_object_kind: str = "",
+    observed_object_kind: str = "",
+) -> dict[str, str]:
+    return section3_report_rows.make_nomenclature_mismatch_row(
+        expected_project_id=expected_project_id,
+        observed_name=observed_name,
+        expected_lane=expected_lane,
+        observed_lane=observed_lane,
+        expected_object_kind=expected_object_kind,
+        observed_object_kind=observed_object_kind,
+    )
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:
