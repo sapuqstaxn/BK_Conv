@@ -1,19 +1,21 @@
 {
-  "version": "3.4.8.9-architecture.3-policy.1",
-  "name": "assistant_packet_operating_protocol_deposit_patch",
+  "version": "3.4.8.9-architecture.3-policy.2",
+  "name": "assistant_packet_memory_and_version_note_policy_patch",
   "base_version": "3.4.8.9-architecture.3",
-  "created_at": "2026-07-07",
-  "manager_min_version": "0.3.13",
-  "install_roots": [],
+  "created_at": "2026-07-08",
+  "manager_min_version": "0.3.15",
+  "install_roots": [
+    "docs"
+  ],
   "required_files": [
     "VERSION.json",
-    "README_ASSISTANT_PACKET_OPERATING_PROTOCOL_PATCH.md",
-    "docs/collaboration_policy/assistant_packet_operating_protocol.md"
+    "README_COLLABORATION_POLICY_VERSION_NOTE_SORTING_PATCH.md",
+    "docs/collaboration_policy/assistant_packet_memory_and_version_note_policy.md"
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/collaboration_policy/assistant_packet_operating_protocol.md",
-      "target_path": "docs/collaboration_policy/assistant_packet_operating_protocol.md",
+      "source_path": "docs/collaboration_policy/assistant_packet_memory_and_version_note_policy.md",
+      "target_path": "docs/collaboration_policy/assistant_packet_memory_and_version_note_policy.md",
       "shelf_kind": "collaboration_policy",
       "file_kind": "markdown",
       "status": "active",
@@ -21,8 +23,8 @@
       "update_frequency": "durable",
       "stage": "global",
       "default_selected": true,
-      "reason": "Future assistants need to know how to create, classify, deposit, obsolete, and retrieve assistant shelf notes."
+      "reason": "Pins assistant packet memory, version-note sorting, and unmarked Markdown compatibility workflow."
     }
   ],
-  "notes": "Documentation-only collaboration policy deposit. Adds durable assistant packet operating protocol for shelf-classified notes and historical context retrieval."
+  "notes": "Policy-only patch. Installs a collaboration-policy note describing how assistants should deposit, classify, update, and request assistant-memory notes. Clarifies that version notes belong under docs/version_notes/<version>/ and that arbitrary unmarked Markdown should not be treated as sorted unless it has path/frontmatter/deposit metadata."
 }
