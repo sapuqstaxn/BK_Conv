@@ -1,31 +1,86 @@
 {
-  "version": "3.4.8.9-architecture.3-policy.3",
-  "name": "manager_dock_contract_v0_3_15_compatibility_note_patch",
-  "base_version": "3.4.8.9-architecture.3-policy.2",
+  "version": "3.4.8.9-architecture.4",
+  "name": "section3_nomenclature_identity_helpers_patch",
+  "base_version": "3.4.8.9-architecture.3-policy.3",
   "created_at": "2026-07-08",
   "manager_min_version": "0.3.15",
+  "notes": "Adds shared project-scoped nomenclature, Section 3 legacy dialect parsers, pure Section 3 identity matching helpers, compatibility wrappers, and tri-editable legacy assumption handles. No API behavior, UI behavior, legacy adoption, or file renaming is moved.",
   "install_roots": [
+    "book_pipeline_core",
     "docs"
   ],
   "required_files": [
     "VERSION.json",
-    "README_MANAGER_DOCK_COMPATIBILITY_NOTE_PATCH.md",
-    "docs/collaboration_policy/manager_dock_contract_v0_3_15_compatibility_note.md"
+    "book_pipeline.py",
+    "book_pipeline_core/shared/nomenclature.py",
+    "book_pipeline_core/shared/CONTRACT.md",
+    "book_pipeline_core/sections/section3_conversion_exchange/naming.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/legacy_dialects.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/identity_matching.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
+    "tests/test_architecture_nomenclature.py",
+    "tests/test_section3_identity_helpers.py",
+    "docs/version_notes/3.4.8.9-architecture.4/architecture_4_version_note.md",
+    "docs/architecture/architecture_4_nomenclature_identity_helpers_plan.md",
+    "docs/investigations/3.4/section3_legacy_assumption_handles.md",
+    "docs/investigations/3.4/section3_legacy_assumption_handles.json"
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/collaboration_policy/manager_dock_contract_v0_3_15_compatibility_note.md",
-      "target_path": "docs/collaboration_policy/manager_dock_contract_v0_3_15_compatibility_note.md",
-      "shelf_kind": "collaboration_policy",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.4/architecture_4_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.4/architecture_4_version_note.md",
+      "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
-      "lifecycle": "persistent_until_replaced",
-      "update_frequency": "durable",
+      "lifecycle": "version_scoped",
+      "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.3-policy.3",
+      "version": "3.4.8.9-architecture.4",
       "default_selected": true,
-      "reason": "Pins Book Pipeline architecture.4+ to the current Manager v0.3.15 docking surface until a tested replacement dock exists."
+      "review_status": "current",
+      "reason": "Architecture.4 version-scoped patch note."
+    },
+    {
+      "source_path": "docs/architecture/architecture_4_nomenclature_identity_helpers_plan.md",
+      "target_path": "docs/architecture/architecture_4_nomenclature_identity_helpers_plan.md",
+      "shelf_kind": "architecture_doc",
+      "file_kind": "markdown",
+      "status": "active",
+      "lifecycle": "version_scoped",
+      "update_frequency": "per_version",
+      "stage": "3.4",
+      "version": "3.4.8.9-architecture.4",
+      "default_selected": true,
+      "review_status": "current",
+      "reason": "Architecture.4 plan and scope."
+    },
+    {
+      "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
+      "target_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
+      "shelf_kind": "investigation_handle",
+      "file_kind": "markdown",
+      "status": "active",
+      "lifecycle": "investigation_open",
+      "update_frequency": "open_handle",
+      "stage": "3.4",
+      "version": "3.4.8.9-architecture.4",
+      "default_selected": true,
+      "review_status": "current",
+      "reason": "Human-readable Section 3 legacy assumption handle ledger."
+    },
+    {
+      "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
+      "target_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
+      "shelf_kind": "investigation_handle",
+      "file_kind": "json",
+      "status": "active",
+      "lifecycle": "investigation_open",
+      "update_frequency": "open_handle",
+      "stage": "3.4",
+      "version": "3.4.8.9-architecture.4",
+      "default_selected": true,
+      "review_status": "current",
+      "reason": "Script-parsable Section 3 legacy assumption handle ledger."
     }
-  ],
-  "notes": "Policy-only patch. Installs a durable dock compatibility note that freezes Book Pipeline architecture.4+ to the current Manager v0.3.15 docking surface and records which future Manager features Book Pipeline must not depend on yet."
+  ]
 }

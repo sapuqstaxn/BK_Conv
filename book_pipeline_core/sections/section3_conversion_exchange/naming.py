@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from book_pipeline_core.shared.naming import sanitize_name
+from book_pipeline_core.shared import nomenclature as shared_nomenclature
 
 from .lanes import ConversionLane
 from .models import FileNomenclature, NomenclatureCheck, PageRange
@@ -18,25 +19,13 @@ from .models import FileNomenclature, NomenclatureCheck, PageRange
 
 PAGE_RANGE_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9])p(?P<start>\d{4})-p(?P<end>\d{4})(?!\d)")
 REVISION_RE = re.compile(r"^r\d{2,}$", re.IGNORECASE)
-KNOWN_PROJECT_ROLE_PREFIXES = (
-    "00_source_pdf",
-    "01_plan",
-    "02_upload_queue",
-    "03_return_inbox",
-    "04_normalized_mineru",
-    "04_marked_md",
-    "05_review",
-    "06_assembled",
-    "07_reports",
-    "08_deferred_scope",
-    "99_import_buffer",
-)
+KNOWN_PROJECT_ROLE_PREFIXES = shared_nomenclature.DEFAULT_PROJECT_ROLE_PREFIXES
 
 
 
 def normalize_project_id(value: str) -> str:
     """Normalize a project id for canonical filenames."""
-    return sanitize_name(str(value or "")).lower()
+    return shared_nomenclature.normalize_project_id(value)
 
 
 def normalize_object_kind(value: str) -> str:
@@ -82,48 +71,33 @@ def strip_known_suffix(name: str) -> tuple[str, str]:
 
 def format_project_scoped_dir(role_prefix: str, project_id: str) -> str:
     """Format a project-scoped directory name such as 01_plan_qedcalc."""
-    role = sanitize_name(str(role_prefix or "role")).lower()
-    return f"{role}_{normalize_project_id(project_id)}"
+    return shared_nomenclature.format_project_scoped_dir(role_prefix, project_id)
 
 
 def parse_project_scoped_dir(name: str) -> dict[str, str]:
     """Parse project-scoped directory names such as 01_plan_qedcalc."""
-    text = str(name or "").strip().strip("/\\")
-    base = Path(text).name
-    for role_prefix in sorted(KNOWN_PROJECT_ROLE_PREFIXES, key=len, reverse=True):
-        marker = role_prefix + "_"
-        if base.startswith(marker) and len(base) > len(marker):
-            return {"status": "ok", "role_prefix": role_prefix, "project_id": base[len(marker):]}
-    return {"status": "unrecognized", "role_prefix": "", "project_id": ""}
+    parsed = shared_nomenclature.parse_project_scoped_dir(name, known_role_prefixes=KNOWN_PROJECT_ROLE_PREFIXES)
+    return {
+        "status": parsed.status,
+        "role_prefix": parsed.role_prefix,
+        "project_id": parsed.project_id,
+    }
 
 
 def format_project_scoped_filename(project_id: str, descriptor: str, extension: str = "") -> str:
-    """Format a project-scoped filename such as qedcalc__nomenclature.md.
-
-    Double underscore is used so project ids may safely contain single
-    underscores without making parsing ambiguous.
-    """
-    ext = str(extension or "")
-    if ext and not ext.startswith("."):
-        ext = "." + ext
-    return f"{normalize_project_id(project_id)}__{sanitize_name(str(descriptor or 'file')).lower()}{ext}"
+    """Format a project-scoped filename such as qedcalc__nomenclature.md."""
+    return shared_nomenclature.format_project_scoped_filename(project_id, descriptor, extension)
 
 
 def parse_project_scoped_filename(name: str) -> dict[str, str]:
     """Parse project-scoped filenames such as qedcalc__nomenclature.md."""
-    stem, suffix = strip_known_suffix(name)
-    if "__" in stem:
-        project_id, descriptor = stem.split("__", 1)
-        status = "ok"
-    elif "_" in stem:
-        # Legacy/loose form is accepted as ambiguous because project ids may contain underscores.
-        project_id, descriptor = stem.split("_", 1)
-        status = "ambiguous_legacy"
-    else:
-        return {"status": "unrecognized", "project_id": "", "descriptor": "", "extension": suffix}
-    if not project_id or not descriptor:
-        return {"status": "unrecognized", "project_id": "", "descriptor": descriptor, "extension": suffix}
-    return {"status": status, "project_id": project_id, "descriptor": descriptor, "extension": suffix}
+    parsed = shared_nomenclature.parse_project_scoped_filename(name)
+    return {
+        "status": parsed.status,
+        "project_id": parsed.project_id,
+        "descriptor": parsed.descriptor,
+        "extension": parsed.extension,
+    }
 
 
 def format_canonical_conversion_stem(

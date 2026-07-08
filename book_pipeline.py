@@ -81,6 +81,11 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_UPLOAD_SCOPE_FIELDS,
 )
 
+from book_pipeline_core.sections.section3_conversion_exchange import (
+    identity_matching as section3_identity_matching,
+    legacy_dialects as section3_legacy_dialects,
+)
+
 from section3_api_orchestration import (
     API_REFETCH_PLAN_FIELDS as SECTION3_API_REFETCH_PLAN_FIELDS,
     PAGE_RANGE_HANDLE_FIELDS as SECTION3_PAGE_RANGE_HANDLE_FIELDS,
@@ -1317,32 +1322,11 @@ def section3_expected_pdf_suffix(row: dict) -> str:
 
 def section3_client_folder_upload_stem(name: str) -> str:
     """Strip MinerU client task suffix: <upload>.pdf-<uuid/random> -> <upload>."""
-    clean = str(name or "").strip()
-    m = re.match(r"^(?P<stem>.+?)\.pdf-[A-Za-z0-9][A-Za-z0-9._-]{6,}$", clean, flags=re.IGNORECASE)
-    if m:
-        return m.group("stem")
-    if clean.lower().endswith(".pdf"):
-        return clean[:-4]
-    return clean
+    return section3_legacy_dialects.strip_client_task_suffix(name)
 
 
 def section3_candidate_names_for_path(path: Path | str, extra: list[str] | None = None) -> list[str]:
-    p = Path(str(path))
-    names = [p.name, p.stem, section3_client_folder_upload_stem(p.name), section3_client_folder_upload_stem(p.stem)]
-    for part in reversed(p.parts[-4:]):
-        names.append(part)
-        names.append(section3_client_folder_upload_stem(part))
-    if extra:
-        names.extend([str(x) for x in extra if str(x).strip()])
-    # Keep order while removing empty duplicates.
-    seen: set[str] = set()
-    out: list[str] = []
-    for name in names:
-        name = str(name or "").strip()
-        if name and name not in seen:
-            seen.add(name)
-            out.append(name)
-    return out
+    return section3_legacy_dialects.legacy_name_candidates_from_path(path, extra=extra)
 
 
 def section3_resolve_upload_identity(project: Path, candidate_names: list[str]) -> dict:
@@ -5517,267 +5501,60 @@ def manifest_order(project: Path) -> dict[str, int]:
 
 
 def strip_uuid_suffix(name: str) -> str:
-    # MinerU/client returns sometimes append UUID-like suffixes after the original upload filename.
-    return re.sub(r"[-_][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", "", name)
+    return section3_legacy_dialects.strip_uuid_suffix(name)
 
 
 def strip_task_suffix(name: str) -> str:
-    # MinerU web returns often append very long numeric task IDs.
-    return re.sub(r"[_-]\d{10,}$", "", name)
+    return section3_legacy_dialects.strip_task_suffix(name)
 
 
 def name_aliases(name: str) -> set[str]:
-    raw = str(name or "")
-    base = Path(raw).name
-    stem = Path(base).stem if Path(base).suffix else base
-    candidates = {raw, base, stem, strip_uuid_suffix(base), strip_uuid_suffix(stem), strip_task_suffix(base), strip_task_suffix(stem)}
-    out: set[str] = set()
-    for c in candidates:
-        if not c:
-            continue
-        out.add(sanitize_name(c))
-        out.add(shorten_name(c))
-        # If the name contains .pdf inside a returned folder name, strip everything after .pdf.
-        m = re.search(r"(.+?\.pdf)", c, flags=re.IGNORECASE)
-        if m:
-            out.add(sanitize_name(m.group(1)))
-            out.add(shorten_name(m.group(1)))
-            out.add(sanitize_name(Path(m.group(1)).stem))
-            out.add(shorten_name(Path(m.group(1)).stem))
-    return {x for x in out if x}
+    return section3_legacy_dialects.name_aliases(name)
 
 
 def upload_manifest_aliases(row: dict) -> set[str]:
-    aliases: set[str] = set()
-    for key in ["expected_pdf_name", "chunk_id", "unit_id", "title", "normalized_path", "return_path"]:
-        value = row.get(key, "")
-        if value:
-            aliases |= name_aliases(value)
-    # Also index by upload prefix if present.
-    ui = str(row.get("upload_index", "")).strip()
-    if ui:
-        try:
-            aliases.add(f"{int(float(ui)):03d}")
-        except Exception:
-            aliases.add(ui)
-    return aliases
+    return section3_legacy_dialects.upload_manifest_aliases(row)
 
 
 def extract_upload_index(text: str) -> int | None:
-    s = sanitize_name(text)
-    # Canonical upload names use 001__unit__quality, but web wrappers often
-    # carry simplified variants such as 012_ch09_p0266-p0283_moderate.
-    m = re.match(r"^(\d{1,6})(?:__|_)(?=[A-Za-z0-9])", s)
-    if m:
-        try:
-            return int(m.group(1))
-        except Exception:
-            return None
-    return None
+    return section3_legacy_dialects.extract_upload_index(text)
 
 
 def extract_page_range(text: str) -> tuple[int, int] | None:
-    s = sanitize_name(text)
-    # Common generated form: p0426-p0465, also accept 426-465.
-    patterns = [
-        r"p(\d{1,6})[-_]p(\d{1,6})",
-        r"pdf[_-]?pages?[_-]?(\d{1,6})[-_](\d{1,6})",
-        r"(^|[^0-9])(\d{1,6})[-_](\d{1,6})([^0-9]|$)",
-    ]
-    for pat in patterns:
-        m = re.search(pat, s, flags=re.IGNORECASE)
-        if not m:
-            continue
-        nums = [g for g in m.groups() if g and re.fullmatch(r"\d{1,6}", g)]
-        if len(nums) >= 2:
-            a, b = int(nums[0]), int(nums[1])
-            if a <= b:
-                return a, b
-    return None
+    return section3_legacy_dialects.extract_page_range(text)
 
 
 def best_upload_manifest_match(project: Path, chunk_name: str, md_path: Path) -> tuple[int | None, int, str]:
     """Return (manifest_index, score, reason)."""
     rows = read_csv(project / "01_plan" / "upload_manifest.csv")
-    if not rows:
-        return None, 0, "no_upload_manifest"
-    text = " ".join([chunk_name, md_path.name, str(md_path.parent.name)])
-    aliases = name_aliases(chunk_name) | name_aliases(md_path.name) | name_aliases(md_path.parent.name)
-    page_range = extract_page_range(text)
-    upload_index = extract_upload_index(text)
-    best: tuple[int | None, int, str] = (None, 0, "no_match")
-    for i, row in enumerate(rows):
-        score = 0
-        reasons = []
-        row_aliases = upload_manifest_aliases(row)
-        if aliases & row_aliases:
-            score += 400
-            reasons.append("alias")
-        ui = str(row.get("upload_index", "")).strip()
-        try:
-            row_ui = int(float(ui)) if ui else None
-        except Exception:
-            row_ui = None
-        if upload_index is not None and row_ui is not None and upload_index == row_ui:
-            score += 500
-            reasons.append("upload_index")
-        try:
-            a, b = int(float(row.get("pdf_start", ""))), int(float(row.get("pdf_end", "")))
-        except Exception:
-            a = b = -1
-        if page_range is not None and a == page_range[0] and b == page_range[1]:
-            score += 350
-            reasons.append("page_range_exact")
-        elif page_range is not None and a == page_range[0]:
-            score += 160
-            reasons.append("page_start")
-        # Prefix matching catches shortened normalized names.
-        expected = sanitize_name(row.get("expected_pdf_name", ""))
-        if expected and any(expected.startswith(alias[:20]) or alias.startswith(expected[:20]) for alias in aliases if len(alias) >= 20):
-            score += 120
-            reasons.append("prefix")
-        if score > best[1]:
-            best = (i, score, "+".join(reasons) if reasons else "score")
-    return best
+    return section3_identity_matching.best_upload_manifest_match(rows, chunk_name, md_path)
 
 
 def strip_known_return_wrappers(name: str) -> str:
-    """Strip MinerU/web/client wrappers while preserving our upload name.
-
-    These wrappers are not identity; they are transport noise around the upload
-    name created by make-upload-queue / make-page-upload-queue.
-    """
-    raw = Path(str(name or "")).name
-    stem = Path(raw).stem if Path(raw).suffix else raw
-    candidates = [raw, stem, strip_uuid_suffix(raw), strip_uuid_suffix(stem), strip_task_suffix(raw), strip_task_suffix(stem)]
-    out: list[str] = []
-    for c in candidates:
-        if not c:
-            continue
-        x = c
-        # Client folder form: 001__pages_p0001-p0200__pristine.pdf-<uuid>
-        m = re.search(r"(.+?)\.pdf(?:[-_].*)?$", x, flags=re.IGNORECASE)
-        if m:
-            x = m.group(1)
-        for prefix in ["web_MinerU_markdown_", "MinerU_markdown_", "web_mineru_markdown_", "mineru_markdown_"]:
-            if x.startswith(prefix):
-                x = x[len(prefix):]
-                break
-        # Batch export: MinerU_Batch_Export_0002_004_pages_p0301-p0400_pristine
-        m = re.match(r"MinerU_Batch_Export_\d{3,6}[_-](.+)$", x, flags=re.IGNORECASE)
-        if m:
-            x = m.group(1)
-        x = strip_task_suffix(strip_uuid_suffix(x))
-        if x:
-            out.append(x)
-    # Prefer longer/more informative strings first while preserving order.
-    seen = set()
-    cleaned = []
-    for x in sorted(out, key=len, reverse=True):
-        if x not in seen:
-            cleaned.append(x)
-            seen.add(x)
-    return cleaned[0] if cleaned else stem
+    """Strip MinerU/web/client wrappers while preserving our upload name."""
+    return section3_legacy_dialects.strip_known_return_wrappers(name)
 
 
 def upload_name_dialect_aliases(name: str) -> set[str]:
     """Generate upload-name dialect aliases seen in web/client returns."""
-    s = sanitize_name(name)
-    out = {s}
-    # Single-underscore return style -> canonical double-underscore style.
-    # 012_ch09_p0266-p0283_moderate -> 012__ch09_p0266-p0283__moderate
-    m = re.match(r"^(\d{1,6})_([A-Za-z][A-Za-z0-9._=-]*?_p\d{1,6}[-_]p?\d{1,6})_(noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
-    if m:
-        out.add(f"{int(m.group(1)):03d}__{m.group(2)}__{m.group(3).lower()}")
-    # 004_pages_p0301-p0400_pristine -> 004__pages_p0301-p0400__pristine
-    m = re.match(r"^(\d{1,6})_(pages?_p\d{1,6}[-_]p?\d{1,6})_(noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
-    if m:
-        out.add(f"{int(m.group(1)):03d}__{m.group(2)}__{m.group(3).lower()}")
-    # Canonical style -> simplified style, for matching web names.
-    m = re.match(r"^(\d{1,6})__(.+?)__(noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
-    if m:
-        out.add(f"{int(m.group(1)):03d}_{m.group(2)}_{m.group(3).lower()}")
-    return {x for x in out if x}
+    return section3_legacy_dialects.upload_name_dialect_aliases(name)
 
 
 def return_identity_candidate_names(*names: str) -> set[str]:
-    candidates: set[str] = set()
-    for name in names:
-        if not name:
-            continue
-        raw = Path(str(name)).name
-        stripped = strip_known_return_wrappers(raw)
-        for x in [raw, Path(raw).stem, stripped, Path(stripped).stem if Path(stripped).suffix else stripped]:
-            if not x:
-                continue
-            candidates.add(x)
-            candidates |= name_aliases(x)
-            for y in upload_name_dialect_aliases(x):
-                candidates.add(y)
-                candidates |= name_aliases(y)
-    return {sanitize_name(x) for x in candidates if x}
+    return section3_legacy_dialects.return_identity_candidate_names(*names)
 
 
 def extract_quality_from_text(text: str) -> str:
-    m = re.search(r"(?:^|[_-])(noisy|moderate|pristine)(?:$|[_-])", sanitize_name(text), flags=re.IGNORECASE)
-    return m.group(1).lower() if m else ""
+    return section3_legacy_dialects.extract_quality_from_text(text)
 
 
 def fallback_unit_id_from_upload_name(name: str) -> str:
-    s = sanitize_name(strip_known_return_wrappers(name))
-    m = re.match(r"^\d{1,6}__(.+?)__(?:noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
-    if m:
-        return m.group(1)
-    m = re.match(r"^\d{1,6}_(.+?)_(?:noisy|moderate|pristine)$", s, flags=re.IGNORECASE)
-    if m:
-        return m.group(1)
-    return s
+    return section3_legacy_dialects.fallback_unit_id_from_upload_name(name)
 
 
 def best_upload_manifest_match_from_names(project: Path, names: list[str]) -> tuple[int | None, int, str, set[str]]:
     rows = read_csv(project / "01_plan" / "upload_manifest.csv")
-    candidates = return_identity_candidate_names(*names)
-    text = " ".join(sorted(candidates))
-    page_range = extract_page_range(text)
-    upload_index = extract_upload_index(text)
-    quality = extract_quality_from_text(text)
-    best: tuple[int | None, int, str, set[str]] = (None, 0, "no_match", candidates)
-    for i, row in enumerate(rows):
-        score = 0
-        reasons = []
-        row_aliases = upload_manifest_aliases(row)
-        if candidates & row_aliases:
-            score += 700
-            reasons.append("alias")
-        ui = str(row.get("upload_index", "")).strip()
-        try:
-            row_ui = int(float(ui)) if ui else None
-        except Exception:
-            row_ui = None
-        if upload_index is not None and row_ui is not None and upload_index == row_ui:
-            score += 500
-            reasons.append("upload_index")
-        try:
-            a, b = int(float(row.get("pdf_start", ""))), int(float(row.get("pdf_end", "")))
-        except Exception:
-            a = b = -1
-        if page_range is not None and a == page_range[0] and b == page_range[1]:
-            score += 450
-            reasons.append("page_range_exact")
-        elif page_range is not None and a == page_range[0]:
-            score += 150
-            reasons.append("page_start")
-        row_quality = str(row.get("quality", "")).strip().lower()
-        if quality and row_quality and quality == row_quality:
-            score += 80
-            reasons.append("quality")
-        unit_id = sanitize_name(row.get("unit_id", ""))
-        if unit_id and any(unit_id in c for c in candidates):
-            score += 200
-            reasons.append("unit_id")
-        if score > best[1]:
-            best = (i, score, "+".join(reasons) if reasons else "score", candidates)
-    return best
+    return section3_identity_matching.best_upload_manifest_match_from_names(rows, names)
 
 
 def return_identity_manifest_path(project: Path) -> Path:
@@ -5832,95 +5609,35 @@ def upsert_return_identity_rows(project: Path, new_rows: list[dict]) -> None:
 
 
 def to_int_or_none(value) -> int | None:
-    try:
-        s = str(value).strip()
-        if not s:
-            return None
-        return int(float(s))
-    except Exception:
-        return None
+    return section3_identity_matching.to_int_or_none(value)
 
 
 def normalized_quality(value: str) -> str:
-    return str(value or "").strip().lower()
+    return section3_identity_matching.normalized_quality(value)
 
 
 def upload_row_primary_name(row: dict) -> str:
-    return sanitize_name(row.get("chunk_id", "") or row.get("expected_pdf_name", "") or row.get("unit_id", ""))
+    return section3_identity_matching.upload_row_primary_name(row)
 
 
 def upload_row_page_range(row: dict) -> tuple[int, int] | None:
-    a = to_int_or_none(row.get("pdf_start", ""))
-    b = to_int_or_none(row.get("pdf_end", ""))
-    if a is None or b is None or a > b:
-        return None
-    return a, b
+    return section3_identity_matching.upload_row_page_range(row)
 
 
 def identity_row_page_range(row: dict) -> tuple[int, int] | None:
-    a = to_int_or_none(row.get("page_start", ""))
-    b = to_int_or_none(row.get("page_end", ""))
-    if a is None or b is None or a > b:
-        return None
-    return a, b
+    return section3_identity_matching.identity_row_page_range(row)
 
 
 def upload_row_candidate_names(row: dict) -> list[str]:
-    return [
-        str(row.get("chunk_id", "")),
-        str(row.get("expected_pdf_name", "")),
-        str(row.get("unit_id", "")),
-        str(row.get("title", "")),
-        upload_row_primary_name(row),
-    ]
+    return section3_identity_matching.upload_row_candidate_names(row)
 
 
 def identity_row_candidate_names(row: dict) -> list[str]:
-    return [
-        str(row.get("upload_name", "")),
-        str(row.get("return_name", "")),
-        str(row.get("return_container", "")),
-        str(row.get("inner_name", "")),
-        str(row.get("source_path", "")),
-        str(row.get("working_name", "")),
-        str(row.get("normalized_name", "")),
-        str(row.get("return_id", "")),
-    ]
+    return section3_identity_matching.identity_row_candidate_names(row)
 
 
 def score_identity_against_upload(identity_row: dict, upload_row: dict) -> tuple[int, str]:
-    aliases = return_identity_candidate_names(*identity_row_candidate_names(identity_row))
-    upload_aliases = return_identity_candidate_names(*upload_row_candidate_names(upload_row))
-    score = 0
-    reasons: list[str] = []
-    if aliases & upload_aliases:
-        score += 800
-        reasons.append("alias")
-    rid_ui = to_int_or_none(identity_row.get("upload_index", ""))
-    up_ui = to_int_or_none(upload_row.get("upload_index", ""))
-    if rid_ui is not None and up_ui is not None and rid_ui == up_ui:
-        score += 500
-        reasons.append("upload_index")
-    rid_range = identity_row_page_range(identity_row)
-    up_range = upload_row_page_range(upload_row)
-    if rid_range is not None and up_range is not None:
-        if rid_range == up_range:
-            score += 450
-            reasons.append("page_range_exact")
-        elif rid_range[0] == up_range[0]:
-            score += 150
-            reasons.append("page_start")
-    rid_quality = normalized_quality(identity_row.get("quality", ""))
-    up_quality = normalized_quality(upload_row.get("quality", ""))
-    if rid_quality and up_quality and rid_quality == up_quality:
-        score += 80
-        reasons.append("quality")
-    rid_unit = sanitize_name(identity_row.get("unit_id", "")).lower()
-    up_unit = sanitize_name(upload_row.get("unit_id", "")).lower()
-    if rid_unit and up_unit and (rid_unit == up_unit or rid_unit in up_unit or up_unit in rid_unit):
-        score += 120
-        reasons.append("unit_id")
-    return score, "+".join(reasons) if reasons else "no_match"
+    return section3_identity_matching.score_identity_against_upload(identity_row, upload_row)
 
 
 def resolve_project_path(project: Path, value: str) -> Path | None:

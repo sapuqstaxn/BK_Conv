@@ -1,0 +1,71 @@
+---
+assistant_shelf:
+  shelf_kind: investigation_handle
+  file_kind: markdown
+  status: active
+  lifecycle: investigation_open
+  update_frequency: open_handle
+  stage: "3.4"
+  version: "3.4.8.9-architecture.4"
+  default_selected: true
+  review_status: current
+  physical_path: docs/investigations/3.4/section3_legacy_assumption_handles.md
+  logical_path: app_context/docs/investigations/3.4/section3_legacy_assumption_handles.md
+---
+
+# Section 3 Legacy Assumption Handles
+
+## Stem
+
+These handles record old assumptions we inherit but do not endorse. They should
+prevent silent legacy behavior from becoming invisible during extraction.
+
+## Branch
+
+### S3-LH-001 — `upload_manifest.csv` as old authority
+
+Current status: compatibility surface only.  
+Risk: still used by coverage and identity fallback.  
+Future action: replace with Section 3 partition plan authority after naming and
+models are stable.
+
+### S3-LH-002 — client folder suffix `.pdf-<task/random>`
+
+Current status: accepted legacy dialect.  
+Risk: hides true upload identity and makes return matching depend on ad hoc
+string stripping.  
+Future action: formalize planned manual/client return deposit contract.
+
+### S3-LH-003 — web/JSON partial return package
+
+Current status: accepted as partial return evidence.  
+Risk: may be mistaken for a full conversion result.  
+Future action: lane-specific acquisition and artifact validation model.
+
+### S3-LH-004 — `02_upload_queue/` as Section 2-looking path
+
+Current status: physically old path, conceptually Section 3-owned.  
+Risk: preserves the obsolete mental model that Section 2 owns physical chunks.  
+Future action: storage/nomenclature compatibility shim.
+
+### S3-LH-005 — normalized folder name as identity
+
+Current status: fallback only.  
+Risk: folder placement can lie, especially after manual/ad-hoc adoption.  
+Future action: identity parser plus evidence manifest authority.
+
+### S3-LH-006 — root/path-depth as identity substitute
+
+Current status: tolerated old behavior.  
+Risk: creates five-directory-deep distinctions and giant CSV path mediation.  
+Future action: prefer project-scoped/canonical names and compact grouped reports.
+
+## Return
+
+When extracting Section 3, add code comments only as short pointers:
+
+```python
+# Legacy handle: S3-LH-002.
+```
+
+Keep detailed explanation here and in the JSON handle ledger.

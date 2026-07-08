@@ -15,3 +15,21 @@ Not allowed:
 - Section 3 retry/refetch decisions
 - Section 5 assembly order decisions
 - manager install behavior
+
+
+## System-wide nomenclature
+
+Architecture.4 adds `shared/nomenclature.py` for project-scoped directory/file
+names. This module is allowed because it is generic and does not decide any
+section workflow.
+
+Rule:
+
+```text
+CSV may summarize, audit, or cache.
+CSV must not be the primary identity authority.
+```
+
+Shared nomenclature may detect wrong project/role/descriptor evidence from a
+filename. It must not perform storage migration or decide whether a Section 3
+artifact is valid.

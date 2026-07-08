@@ -1,0 +1,51 @@
+{
+  "schema_version": "section3.legacy_assumption_handles.v1",
+  "pipeline_version": "3.4.8.9-architecture.4",
+  "shelf_kind": "investigation_handle",
+  "stage": "3.4",
+  "status": "active",
+  "handles": [
+    {
+      "handle_id": "S3-LH-001",
+      "name": "upload_manifest.csv as old authority",
+      "current_status": "compatibility_surface_only",
+      "risk": "still_used_by_coverage_and_identity_fallback",
+      "future_action": "replace_with_section3_partition_plan_authority_after_naming_models_stabilize"
+    },
+    {
+      "handle_id": "S3-LH-002",
+      "name": "client folder suffix .pdf-<task/random>",
+      "current_status": "accepted_legacy_dialect",
+      "risk": "hides_true_upload_identity",
+      "future_action": "formalize_planned_manual_client_return_deposit_contract"
+    },
+    {
+      "handle_id": "S3-LH-003",
+      "name": "web/json partial return package",
+      "current_status": "accepted_partial_return_evidence",
+      "risk": "may_be_mistaken_for_full_conversion_result",
+      "future_action": "lane_specific_acquisition_and_artifact_validation_model"
+    },
+    {
+      "handle_id": "S3-LH-004",
+      "name": "02_upload_queue as Section 2-looking path",
+      "current_status": "physical_compatibility_path_conceptually_section3_owned",
+      "risk": "preserves_obsolete_section2_physical_chunk_model",
+      "future_action": "storage_nomenclature_compatibility_shim"
+    },
+    {
+      "handle_id": "S3-LH-005",
+      "name": "normalized folder name as identity",
+      "current_status": "fallback_only",
+      "risk": "folder_placement_can_lie",
+      "future_action": "identity_parser_plus_evidence_manifest_authority"
+    },
+    {
+      "handle_id": "S3-LH-006",
+      "name": "root/path-depth as identity substitute",
+      "current_status": "tolerated_old_behavior",
+      "risk": "creates_deep_path_distinctions_and_giant_csv_mediation",
+      "future_action": "prefer_project_scoped_canonical_names_and_compact_grouped_reports"
+    }
+  ]
+}

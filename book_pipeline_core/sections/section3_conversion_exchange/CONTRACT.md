@@ -161,3 +161,28 @@ Architecture.3 must not move:
 - legacy upload adoption behavior
 - Streamlit Section 3 UI behavior
 - Section 5 assembly behavior
+
+
+## Architecture.4 legacy handle discipline
+
+Legacy assumptions are tracked in:
+
+```text
+docs/investigations/3.4/section3_legacy_assumption_handles.md
+docs/investigations/3.4/section3_legacy_assumption_handles.json
+```
+
+Code comments should only point to the handle id, e.g.
+
+```python
+# Legacy handle: S3-LH-002.
+```
+
+Do not duplicate long explanations inside code.
+
+## Architecture.4 no-CSV-mediation extension
+
+Section 3 should not create giant CSVs just to remember what file names mean.
+Default reports should be compact and regenerable. Identity should be carried by
+project-scoped/canonical names, page-range handles, lane/revision fields, and
+explicit manifests when necessary.
