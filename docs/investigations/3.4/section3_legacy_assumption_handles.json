@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.5",
+  "pipeline_version": "3.4.8.9-architecture.6",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -53,6 +53,27 @@
       "current_status": "tolerated_old_reporting_behavior",
       "risk": "turns_csv_files_into_identity_authority",
       "future_action": "keep_reports_compact_regenerable_and_make_nomenclature_identity_parsers_authoritative"
+    },
+    {
+      "handle_id": "S3-LH-008",
+      "name": "current_return_status as mixed state bucket",
+      "current_status": "tolerated_legacy_report_field",
+      "risk": "combines_task_artifact_coverage_and_normalization_state",
+      "future_action": "replace_internal_decisions_with_explicit_state_tuple_while_keeping_old_report_output_compatible"
+    },
+    {
+      "handle_id": "S3-LH-009",
+      "name": "retry_reason_code as overloaded control signal",
+      "current_status": "tolerated_legacy_control_report_field",
+      "risk": "same_text_drives_ui_wording_command_choice_and_recovery_class",
+      "future_action": "replace_internal_policy_with_recovery_decision_while_mapping_back_to_legacy_fields"
+    },
+    {
+      "handle_id": "S3-LH-010",
+      "name": "manual/client/web returns bypass API state diagram",
+      "current_status": "tolerated_planned_manual_lane_behavior",
+      "risk": "system_may_wrongly_expect_api_like_submit_poll_fetch_states_from_manual_returns",
+      "future_action": "model_planned_manual_acquisition_as_expected_slot_plus_deposited_return_plus_validation"
     }
   ]
 }

@@ -215,3 +215,39 @@ These helpers must not:
 - create giant CSV mediation as identity authority
 
 Legacy handle: `S3-LH-007`.
+
+
+## Architecture.6 explicit state-classifier boundary
+
+Architecture.6 adds pure state classifiers:
+
+```text
+coverage_state.py
+recovery_policy.py
+```
+
+These helpers separate state axes that old reports often collapsed into one
+field:
+
+```text
+task/API state
+artifact/download state
+page coverage state
+normalization/evidence state
+recovery decision
+```
+
+The old report fields remain compatibility outputs. New code should prefer a
+state tuple plus `RecoveryDecision` internally, then map back to old columns when
+needed.
+
+Legacy handles:
+
+```text
+S3-LH-008 current_return_status as mixed state bucket
+S3-LH-009 retry_reason_code as overloaded control signal
+S3-LH-010 manual/client/web returns bypass API state diagram
+```
+
+Architecture.6 must not move API submit/poll/fetch, normalization, Streamlit UI,
+or legacy adoption behavior.

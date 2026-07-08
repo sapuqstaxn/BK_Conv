@@ -82,8 +82,10 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
 )
 
 from book_pipeline_core.sections.section3_conversion_exchange import (
+    coverage_state as section3_coverage_state,
     identity_matching as section3_identity_matching,
     legacy_dialects as section3_legacy_dialects,
+    recovery_policy as section3_recovery_policy,
     report_policy as section3_report_policy,
     report_rows as section3_report_rows,
 )
@@ -1113,6 +1115,93 @@ def section3_make_nomenclature_mismatch_row(
         expected_object_kind=expected_object_kind,
         observed_object_kind=observed_object_kind,
     )
+
+
+def section3_classify_task_state(api_state: str = "", has_result_url: bool = False) -> str:
+    return section3_coverage_state.classify_task_state(api_state, has_result_url=has_result_url).value
+
+
+def section3_classify_artifact_state(
+    *,
+    zip_status: str = "",
+    required_files_status: str = "",
+    full_md_found: bool = False,
+    artifact_mode: str = "",
+    has_result_url: bool = False,
+) -> str:
+    return section3_coverage_state.classify_artifact_state(
+        zip_status=zip_status,
+        required_files_status=required_files_status,
+        full_md_found=full_md_found,
+        artifact_mode=artifact_mode,
+        has_result_url=has_result_url,
+    ).value
+
+
+def section3_classify_page_coverage(
+    *,
+    expected_pages: int = 0,
+    observed_pages: int = 0,
+    api_state: str = "",
+    task_state: str | None = None,
+) -> str:
+    return section3_coverage_state.classify_page_coverage(
+        expected_pages=expected_pages,
+        observed_pages=observed_pages,
+        api_state=api_state,
+        task_state=task_state,
+    ).value
+
+
+def section3_classify_normalization_state(
+    *,
+    normalized_status: str = "",
+    normalized_path: str = "",
+    evidence_status: str = "",
+) -> str:
+    return section3_coverage_state.classify_normalization_state(
+        normalized_status=normalized_status,
+        normalized_path=normalized_path,
+        evidence_status=evidence_status,
+    ).value
+
+
+def section3_classify_manual_acquisition_state(
+    *,
+    deposited: bool = False,
+    artifact_state: str = "not_available",
+    manual_note: str = "",
+) -> str:
+    return section3_coverage_state.classify_manual_acquisition_state(
+        deposited=deposited,
+        artifact_state=artifact_state,
+        manual_note=manual_note,
+    ).value
+
+
+def section3_lane_tracks_api_middle_states(lane: str) -> bool:
+    return section3_coverage_state.lane_tracks_api_middle_states(lane)
+
+
+def section3_classify_recovery_decision(
+    *,
+    page_count: int = 0,
+    task_state: str = "unknown",
+    artifact_state: str = "not_available",
+    coverage_state: str = "unknown",
+    normalization_state: str = "not_started",
+    upload_pdf_available: bool = False,
+    lane: str = "api",
+) -> dict[str, str]:
+    return section3_recovery_policy.classify_recovery_class(
+        page_count=page_count,
+        task_state=task_state,
+        artifact_state=artifact_state,
+        coverage_state=coverage_state,
+        normalization_state=normalization_state,
+        upload_pdf_available=upload_pdf_available,
+        lane=lane,
+    ).as_report_values()
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:

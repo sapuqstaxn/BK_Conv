@@ -6,7 +6,7 @@ assistant_shelf:
   lifecycle: investigation_open
   update_frequency: open_handle
   stage: "3.4"
-  version: "3.4.8.9-architecture.5"
+  version: "3.4.8.9-architecture.6"
   default_selected: true
   review_status: current
   physical_path: docs/investigations/3.4/section3_legacy_assumption_handles.md
@@ -68,6 +68,25 @@ Risk: turns CSV files into the real identity authority, recreating heavy
 orientation and path-mediation problems.  
 Future action: keep reports compact/regenerable and make nomenclature/identity
 parsers the authority for file meaning.
+
+
+### S3-LH-008 — `current_return_status` as mixed state bucket
+
+Current status: tolerated legacy report field.  
+Risk: combines task, artifact, coverage, and normalization state into one label.  
+Future action: replace internal decisions with explicit state tuple while keeping old report output compatible.
+
+### S3-LH-009 — `retry_reason_code` as overloaded control signal
+
+Current status: tolerated legacy control/report field.  
+Risk: same text drives UI wording, command choice, and recovery class.  
+Future action: replace internal policy with `RecoveryDecision` while mapping back to legacy fields.
+
+### S3-LH-010 — manual/client/web returns bypass API state diagram
+
+Current status: tolerated planned-manual lane behavior.  
+Risk: system may wrongly expect API-like submit/poll/fetch states from manual returns.  
+Future action: model planned manual acquisition as expected slot plus deposited return plus validation.
 
 ## Return
 

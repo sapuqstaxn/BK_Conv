@@ -1,11 +1,20 @@
 """Section 3 conversion exchange contracts.
 
 Architecture.3 provides importable identity, nomenclature, lifecycle, lane, and
-report-schema contracts. Architecture.5 adds compact report-policy helpers while
-still avoiding command behavior movement.
+report-schema contracts. Architecture.5 adds compact report-policy helpers. Architecture.6 adds pure
+coverage/recovery state classifiers while still avoiding command behavior movement.
 """
 
 from .lanes import ConversionLane
+from .coverage_state import (
+    classify_artifact_state,
+    classify_manual_acquisition_state,
+    classify_normalization_state,
+    classify_page_coverage,
+    classify_task_state,
+    lane_tracks_api_middle_states,
+)
+from .recovery_policy import RecoveryDecision, classify_recovery_class
 from .models import ConversionObjectIdentity, FileNomenclature, NomenclatureCheck, PageRange, ProjectIdentity
 from .naming import (
     build_identity_aliases,
@@ -40,6 +49,14 @@ from .report_rows import (
 
 __all__ = [
     "ConversionLane",
+    "RecoveryDecision",
+    "classify_artifact_state",
+    "classify_manual_acquisition_state",
+    "classify_normalization_state",
+    "classify_page_coverage",
+    "classify_recovery_class",
+    "classify_task_state",
+    "lane_tracks_api_middle_states",
     "ConversionObjectIdentity",
     "FileNomenclature",
     "NomenclatureCheck",

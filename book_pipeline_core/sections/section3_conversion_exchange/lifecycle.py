@@ -16,6 +16,7 @@ class TaskState(StrEnum):
     WAITING = "waiting"
     RUNNING = "running"
     DONE = "done"
+    DONE_MISSING_RESULT_URL = "done_missing_result_url"
     FAILED = "failed"
     UNKNOWN = "unknown"
 
@@ -49,6 +50,7 @@ class NormalizationState(StrEnum):
 
 class RecoveryClass(StrEnum):
     NONE = "none"
+    NORMALIZE_PENDING = "normalize_pending"
     DOWNLOAD_REFETCH = "download_refetch"
     API_RETRY_REQUIRES_CONFIRMATION = "api_retry_requires_confirmation"
     REPARTITION_REQUIRED = "repartition_required"

@@ -1,58 +1,57 @@
 {
-  "version": "3.4.8.9-architecture.5",
-  "name": "section3_compact_report_helpers_patch",
-  "base_version": "3.4.8.9-architecture.4",
-  "created_at": "2026-07-08",
+  "version": "3.4.8.9-architecture.6",
+  "name": "section3_coverage_state_classifiers_patch",
+  "base_version": "3.4.8.9-architecture.5",
+  "created_at": "2026-07-09",
   "manager_min_version": "0.3.15",
-  "notes": "Adds Section 3 compact report-policy and row-builder helpers, compatibility wrappers, tests, legacy handle S3-LH-007, version notes, and preserves the narrowed Book Pipeline .gitignore token patterns. No API behavior, UI behavior, legacy adoption, file renaming, or report-builder behavior is moved.",
+  "notes": "Adds pure Section 3 coverage/recovery state classifiers and RecoveryDecision model, compatibility wrappers, tests, and legacy handles S3-LH-008 through S3-LH-010. No API submit/poll/fetch, report-builder, UI, normalization, legacy adoption, or file-renaming behavior is moved.",
   "install_roots": [
     "book_pipeline_core",
     "docs"
   ],
   "required_files": [
-    ".gitignore",
     "VERSION.json",
     "book_pipeline.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/report_policy.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/report_rows.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/coverage_state.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/recovery_policy.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/lifecycle.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "book_pipeline_core/shared/CONTRACT.md",
-    "tests/test_section3_report_policy.py",
-    "tests/test_book_pipeline_gitignore_policy.py",
-    "docs/version_notes/3.4.8.9-architecture.5/architecture_5_version_note.md",
-    "docs/architecture/architecture_5_compact_report_helpers_plan.md",
+    "tests/test_section3_coverage_state.py",
+    "tests/test_section3_recovery_policy.py",
+    "docs/version_notes/3.4.8.9-architecture.6/architecture_6_version_note.md",
+    "docs/architecture/architecture_6_coverage_state_classifiers_plan.md",
     "docs/investigations/3.4/section3_legacy_assumption_handles.md",
     "docs/investigations/3.4/section3_legacy_assumption_handles.json"
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.5/architecture_5_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.5/architecture_5_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.6/architecture_6_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.6/architecture_6_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.5",
+      "version": "3.4.8.9-architecture.6",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.5 version-scoped patch note."
+      "reason": "Architecture.6 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_5_compact_report_helpers_plan.md",
-      "target_path": "docs/architecture/architecture_5_compact_report_helpers_plan.md",
+      "source_path": "docs/architecture/architecture_6_coverage_state_classifiers_plan.md",
+      "target_path": "docs/architecture/architecture_6_coverage_state_classifiers_plan.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.5",
+      "version": "3.4.8.9-architecture.6",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.5 plan and scope."
+      "reason": "Architecture.6 plan and scope."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -63,10 +62,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.5",
+      "version": "3.4.8.9-architecture.6",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable Section 3 legacy assumption handle ledger updated with S3-LH-007."
+      "reason": "Human-readable Section 3 legacy assumption handle ledger updated with S3-LH-008 through S3-LH-010."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
@@ -77,10 +76,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.5",
+      "version": "3.4.8.9-architecture.6",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable Section 3 legacy assumption handle ledger updated with S3-LH-007."
+      "reason": "Script-parsable Section 3 legacy assumption handle ledger updated with S3-LH-008 through S3-LH-010."
     }
   ]
 }
