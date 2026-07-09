@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.7",
+  "pipeline_version": "3.4.8.9-architecture.8",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -109,6 +109,41 @@
       "current_status": "known_missing_api_lane_orchestration",
       "risk": "system_can_identify_missing_return_but_lacks_complete_reupload_poll_fetch_validate_loop",
       "future_action": "design_missing_item_state_machine_route_after_classifier_integration_stabilizes"
+    },
+    {
+      "handle_id": "S3-LH-021",
+      "name": "stable API operations vs unstable state judgement",
+      "current_status": "operation_handles_defined_without_execution",
+      "risk": "one_button_ui_may_hide_untested_state_recovery_assumptions",
+      "future_action": "keep_operation_descriptors_stable_and_let_state_machine_recommend_among_them"
+    },
+    {
+      "handle_id": "S3-LH-022",
+      "name": "chunk selection is project scoped",
+      "current_status": "explicit_selector_parsing_supports_project_local_ordinals_canonical_names_and_legacy_ids",
+      "risk": "numeric_chunk_selectors_are_ambiguous_outside_selected_project_context",
+      "future_action": "require_project_context_before_resolving_selector_tokens_against_project_files"
+    },
+    {
+      "handle_id": "S3-LH-023",
+      "name": "legacy individual buttons are compatibility operation surfaces",
+      "current_status": "old_cli_button_surfaces_remain_behavior_authority",
+      "risk": "removing_them_too_early_blocks_manual_recovery",
+      "future_action": "hide_under_advanced_panel_only_after_named_workflow_options_and_state_recommendations_are_explicit"
+    },
+    {
+      "handle_id": "S3-LH-024",
+      "name": "state derived bulk selectors are not stable yet",
+      "current_status": "all_failed_all_missing_all_refetchable_are_rejected_as_future_selectors",
+      "risk": "bulk_selectors_depend_on_incomplete_state_judgement",
+      "future_action": "add_state_derived_selectors_after_state_machine_preview_reports_are_tested"
+    },
+    {
+      "handle_id": "S3-LH-025",
+      "name": "one button API should mean a named workflow option",
+      "current_status": "manageable_non_executing_workflow_presets_defined",
+      "risk": "one_universal_button_can_silently_absorb_unrelated_cases",
+      "future_action": "expose_named_fixed_workflow_options_before_connecting_state_machine_recommendations"
     }
   ]
 }

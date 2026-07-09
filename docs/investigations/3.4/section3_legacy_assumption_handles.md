@@ -6,7 +6,7 @@ assistant_shelf:
   lifecycle: investigation_open
   update_frequency: open_handle
   stage: "3.4"
-  version: "3.4.8.9-architecture.7"
+  version: "3.4.8.9-architecture.8"
   default_selected: true
   review_status: current
   physical_path: docs/investigations/3.4/section3_legacy_assumption_handles.md
@@ -119,6 +119,50 @@ Future action: define timeout/termination policy before command automation chang
 Current status: known missing API lane orchestration.  
 Risk: system can identify a missing return but lacks a complete reupload, poll, fetch, validate loop for that item.  
 Future action: design missing-item state-machine route after classifier integration stabilizes.
+
+
+### S3-LH-021 — stable API operations vs unstable state judgement
+
+Current status: operation handles defined without command execution.  
+Risk: one-button UI may hide untested state/recovery assumptions if operations
+and judgement are fused too early.  
+Future action: keep operation descriptors stable and let the future
+state-machine recommend among them.
+
+### S3-LH-022 — chunk selection is project-scoped
+
+Current status: explicit selector parsing supports project-local ordinals,
+canonical chunk names, and legacy chunk IDs.  
+Risk: numeric chunk selectors such as `3` or `003` become ambiguous outside a
+selected project context.  
+Future action: require project context before resolving selector tokens against
+project files.
+
+### S3-LH-023 — legacy individual buttons are compatibility operation surfaces
+
+Current status: old CLI/button surfaces remain behavior authority.  
+Risk: removing them too early blocks manual recovery while one-button state
+logic is still incomplete.  
+Future action: hide under an advanced panel only after named workflow options and
+state recommendations are explicit.
+
+### S3-LH-024 — state-derived bulk selectors are not stable yet
+
+Current status: selectors like `all_failed`, `all_missing`, and
+`all_refetchable` are rejected as future state-machine selectors.  
+Risk: bulk selectors depend on incomplete state judgement and can spend tokens or
+skip recovery incorrectly.  
+Future action: add state-derived selectors after state-machine preview reports
+are tested.
+
+### S3-LH-025 — one-button API should mean a named workflow option
+
+Current status: architecture.8 defines manageable non-executing workflow presets.  
+Risk: one universal button can become too broad and silently absorb unrelated
+cases.  
+Future action: expose one-button UI as named fixed workflow options first, then
+connect each option to state-machine recommendations deliberately.
+
 
 ## Return
 

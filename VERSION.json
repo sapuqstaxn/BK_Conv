@@ -1,10 +1,10 @@
 {
-  "version": "3.4.8.9-architecture.7",
-  "name": "section3_classifier_integration_adapters_patch",
-  "base_version": "3.4.8.9-architecture.6",
+  "version": "3.4.8.9-architecture.8",
+  "name": "section3_api_workflow_operations_contract_patch",
+  "base_version": "3.4.8.9-architecture.7",
   "created_at": "2026-07-09",
   "manager_min_version": "0.3.15",
-  "notes": "Wires architecture.6 Section 3 classifiers into existing report builders through legacy-row adapters. Adds non-behavioral state-gap handles for incomplete API one-button/download cases. No API command extraction, UI change, normalization change, legacy adoption, or report schema change.",
+  "notes": "Adds pure Section 3 API workflow operation contracts, chunk-selection parsing, legacy command compatibility hints, and manageable one-button workflow preset contracts. No API command extraction, UI change, state-machine recommendation, timeout policy, automatic retry/reupload/refetch, or report schema change.",
   "install_roots": [
     "book_pipeline_core",
     "docs"
@@ -12,43 +12,46 @@
   "required_files": [
     "VERSION.json",
     "book_pipeline.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/legacy_row_adapters.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/api_workflow_operations.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/chunk_selection.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/legacy_api_operation_adapters.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "tests/test_section3_classifier_integration.py",
-    "docs/version_notes/3.4.8.9-architecture.7/architecture_7_version_note.md",
-    "docs/architecture/architecture_7_classifier_integration_plan.md",
+    "tests/test_section3_api_workflow_operations.py",
+    "tests/test_section3_chunk_selection.py",
+    "docs/version_notes/3.4.8.9-architecture.8/architecture_8_version_note.md",
+    "docs/architecture/architecture_8_api_workflow_operations_contract_plan.md",
     "docs/investigations/3.4/section3_legacy_assumption_handles.md",
     "docs/investigations/3.4/section3_legacy_assumption_handles.json"
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.7/architecture_7_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.7/architecture_7_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.8/architecture_8_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.8/architecture_8_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.7",
+      "version": "3.4.8.9-architecture.8",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.7 version-scoped patch note."
+      "reason": "Architecture.8 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_7_classifier_integration_plan.md",
-      "target_path": "docs/architecture/architecture_7_classifier_integration_plan.md",
+      "source_path": "docs/architecture/architecture_8_api_workflow_operations_contract_plan.md",
+      "target_path": "docs/architecture/architecture_8_api_workflow_operations_contract_plan.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.7",
+      "version": "3.4.8.9-architecture.8",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.7 plan and scope."
+      "reason": "Architecture.8 plan and operation/selection boundary."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -59,10 +62,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.7",
+      "version": "3.4.8.9-architecture.8",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable Section 3 legacy assumption handle ledger updated with S3-LH-011 through S3-LH-015."
+      "reason": "Human-readable Section 3 legacy assumption handle ledger updated with S3-LH-021 through S3-LH-025."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
@@ -73,10 +76,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.7",
+      "version": "3.4.8.9-architecture.8",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable Section 3 legacy assumption handle ledger updated with S3-LH-011 through S3-LH-015."
+      "reason": "Script-parsable Section 3 legacy assumption handle ledger updated with S3-LH-021 through S3-LH-025."
     }
   ]
 }

@@ -288,3 +288,47 @@ S3-LH-015 missing return lacks reupload-then-download orchestration plan
 The old API lane download logic is evidence, not authority. Architecture.7 records
 unsupported middle states as handles instead of silently inventing one-button
 behavior.
+
+## Architecture.8 API workflow-operation boundary
+
+Architecture.8 adds pure operation and selection contracts:
+
+```text
+api_workflow_operations.py
+chunk_selection.py
+legacy_api_operation_adapters.py
+```
+
+These helpers may:
+
+- name stable API/manual workflow operations
+- describe whether an operation mutates local files, remote API state, or token quota
+- map stable operations to old individual-button/CLI surfaces
+- parse explicit project-local chunk selectors such as `1,3,5-7`
+- accept canonical and legacy chunk identifiers as selector handles
+- define manageable future one-button workflow presets as non-executing contracts
+
+These helpers must not:
+
+- decide which recovery operation should run from current state
+- auto-terminate pending jobs
+- reupload or refetch files
+- spend token quota
+- alter existing command behavior
+- change report schemas
+- introduce state-derived selectors such as `all_failed` before state-machine policy exists
+
+Legacy handles:
+
+```text
+S3-LH-021 stable API operations vs unstable state judgement
+S3-LH-022 chunk selection is project-scoped
+S3-LH-023 legacy individual buttons are compatibility operation surfaces
+S3-LH-024 state-derived bulk selectors are not stable yet
+S3-LH-025 one-button API should mean a named workflow option, not every case at once
+```
+
+Architecture.8 preserves old buttons/commands as compatibility surfaces. Future UI
+work may hide them inside an advanced panel only after named workflow options and
+state recommendations are explicit.
+

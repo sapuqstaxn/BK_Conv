@@ -4,6 +4,8 @@ Architecture.3 provides importable identity, nomenclature, lifecycle, lane, and
 report-schema contracts. Architecture.5 adds compact report-policy helpers. Architecture.6 adds pure
 coverage/recovery state classifiers. Architecture.7 adds legacy row adapters to
 wire classifiers into report builders while still avoiding command extraction.
+Architecture.8 adds API workflow operation and chunk-selection contracts before
+state-machine command orchestration.
 """
 
 from .lanes import ConversionLane
@@ -40,6 +42,39 @@ from .legacy_row_adapters import (
     legacy_state_axes_from_rows,
     legacy_task_state_status,
 )
+from .api_workflow_operations import (
+    ApiMutationLevel,
+    ApiOperationDescriptor,
+    ApiWorkflowOperation,
+    ApiWorkflowPreset,
+    ApiWorkflowPresetDescriptor,
+    get_api_operation_descriptor,
+    get_api_workflow_preset_descriptor,
+    list_api_workflow_operations,
+    list_api_workflow_presets,
+    operation_contract_rows,
+    operation_is_mutating,
+    operation_is_token_spending,
+    operation_requires_confirmation,
+    operation_requires_selection,
+    workflow_preset_contract_rows,
+)
+from .chunk_selection import (
+    ChunkSelection,
+    ChunkSelectionToken,
+    ChunkSelectorTokenKind,
+    parse_chunk_selector,
+    selection_filter_values,
+    selection_has_unresolved_tokens,
+)
+from .legacy_api_operation_adapters import (
+    legacy_cli_hint_row,
+    legacy_commands_for_operation,
+    operation_confirmation_flag_hint,
+    operation_selection_flag_hint,
+    operations_for_legacy_command,
+    primary_legacy_command_for_operation,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -74,6 +109,33 @@ __all__ = [
     "legacy_recovery_report_values",
     "legacy_state_axes_from_rows",
     "legacy_task_state_status",
+    "ApiMutationLevel",
+    "ApiOperationDescriptor",
+    "ApiWorkflowOperation",
+    "ApiWorkflowPreset",
+    "ApiWorkflowPresetDescriptor",
+    "ChunkSelection",
+    "ChunkSelectionToken",
+    "ChunkSelectorTokenKind",
+    "get_api_operation_descriptor",
+    "get_api_workflow_preset_descriptor",
+    "legacy_cli_hint_row",
+    "legacy_commands_for_operation",
+    "list_api_workflow_operations",
+    "list_api_workflow_presets",
+    "operation_confirmation_flag_hint",
+    "operation_contract_rows",
+    "operation_is_mutating",
+    "operation_is_token_spending",
+    "operation_requires_confirmation",
+    "operation_requires_selection",
+    "operation_selection_flag_hint",
+    "operations_for_legacy_command",
+    "parse_chunk_selector",
+    "primary_legacy_command_for_operation",
+    "selection_filter_values",
+    "selection_has_unresolved_tokens",
+    "workflow_preset_contract_rows",
     "ConversionObjectIdentity",
     "FileNomenclature",
     "NomenclatureCheck",

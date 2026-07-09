@@ -82,8 +82,11 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
 )
 
 from book_pipeline_core.sections.section3_conversion_exchange import (
+    api_workflow_operations as section3_api_workflow_operations,
+    chunk_selection as section3_chunk_selection,
     coverage_state as section3_coverage_state,
     identity_matching as section3_identity_matching,
+    legacy_api_operation_adapters as section3_legacy_api_operation_adapters,
     legacy_dialects as section3_legacy_dialects,
     legacy_row_adapters as section3_legacy_row_adapters,
     recovery_policy as section3_recovery_policy,
@@ -1220,6 +1223,46 @@ def section3_legacy_recovery_report_values(
 ) -> dict:
     decision = section3_legacy_row_adapters.legacy_recovery_decision_from_rows(coverage_row, page_row, task_row)
     return section3_legacy_row_adapters.legacy_recovery_report_values(decision, coverage_row)
+
+
+def section3_api_workflow_operation_row(operation: str) -> dict[str, str]:
+    return section3_api_workflow_operations.get_api_operation_descriptor(operation).as_contract_row()
+
+
+def section3_api_workflow_preset_row(preset: str) -> dict[str, str]:
+    return section3_api_workflow_operations.get_api_workflow_preset_descriptor(preset).as_contract_row()
+
+
+def section3_api_workflow_operation_values() -> tuple[str, ...]:
+    return section3_api_workflow_operations.list_api_workflow_operations()
+
+
+def section3_api_workflow_preset_values() -> tuple[str, ...]:
+    return section3_api_workflow_operations.list_api_workflow_presets()
+
+
+def section3_api_operation_requires_confirmation(operation: str) -> bool:
+    return section3_api_workflow_operations.operation_requires_confirmation(operation)
+
+
+def section3_api_operation_is_token_spending(operation: str) -> bool:
+    return section3_api_workflow_operations.operation_is_token_spending(operation)
+
+
+def section3_parse_chunk_selector(raw_selector: str, project_id: str = "") -> dict:
+    return section3_chunk_selection.parse_chunk_selector(raw_selector, project_id=project_id).as_dict()
+
+
+def section3_chunk_selector_filter_values(raw_selector: str, project_id: str = "") -> tuple[str, ...]:
+    return section3_chunk_selection.selection_filter_values(raw_selector, project_id=project_id)
+
+
+def section3_api_legacy_cli_hint_row(operation: str) -> dict[str, str]:
+    return section3_legacy_api_operation_adapters.legacy_cli_hint_row(operation)
+
+
+def section3_api_operations_for_legacy_command(command_name: str) -> tuple[str, ...]:
+    return section3_legacy_api_operation_adapters.operations_for_legacy_command(command_name)
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:
