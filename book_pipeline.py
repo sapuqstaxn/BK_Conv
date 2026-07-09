@@ -64,6 +64,9 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_API_RECOVERY_CLASS_FIELDS,
     SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_FIELDS,
     SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_SUMMARY_FIELDS,
+    SECTION3_API_LANE_DEBUG_QUESTION_FIELDS,
+    SECTION3_API_LANE_PRACTICE_FIELDS,
+    SECTION3_API_LANE_PRACTICE_SUMMARY_FIELDS,
     SECTION3_LANE_MEDIATION_MAP_FIELDS,
     SECTION3_LANE_SERVICE_FIELDS,
     SECTION3_MEDIATING_FORM_FIELDS,
@@ -90,6 +93,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     api_recovery_preview as section3_api_recovery_preview,
     api_recovery_preview_profiles as section3_api_recovery_preview_profiles,
     api_recovery_workflow as section3_api_recovery_workflow,
+    api_lane_practice as section3_api_lane_practice,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
@@ -1544,6 +1548,55 @@ def section3_api_recovery_preview_summary_path(project: Path) -> Path:
     return section3_reports_dir(project) / "section3_api_recovery_workflow_preview_summary.csv"
 
 
+def section3_api_lane_practice_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_lane_practice.csv"
+
+
+def section3_api_lane_practice_summary_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_lane_practice_summary.csv"
+
+
+def section3_api_lane_debug_questions_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_lane_debug_questions.csv"
+
+
+def section3_build_api_lane_practice_rows(
+    preview_rows: list[dict],
+    *,
+    state_source: str = "section3_api_recovery_workflow_preview.csv",
+    project_id: str = "",
+) -> list[dict[str, str]]:
+    meta = section3_report_meta()
+    rows = section3_api_lane_practice.build_api_lane_practice_rows(
+        preview_rows,
+        state_source=state_source,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+    if project_id:
+        for row in rows:
+            row["project_id"] = row.get("project_id") or project_id
+    return rows
+
+
+def section3_api_lane_practice_summary_rows(rows: list[dict]) -> list[dict[str, str]]:
+    meta = section3_report_meta()
+    return section3_api_lane_practice.summarize_api_lane_practice_rows(
+        rows,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_api_lane_debug_question_rows(rows: list[dict]) -> list[dict[str, str]]:
+    meta = section3_report_meta()
+    return section3_api_lane_practice.build_api_lane_debug_question_rows(
+        rows,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
 def section3_lane_mediation_map_path(project: Path) -> Path:
     return section3_reports_dir(project) / "section3_lane_mediation_map.csv"
 
@@ -1671,6 +1724,65 @@ def section3_write_api_recovery_workflow_preview(
         "page_path": page_path,
         "task_path": task_path,
     }
+
+
+def section3_write_api_lane_practice(
+    project: Path,
+    *,
+    profile: str = "prototype_safe",
+    profile_json: str = "",
+    lane: str = "api",
+    refresh_preview: bool = False,
+    refresh_status: bool = False,
+) -> dict:
+    project = Path(project)
+    reports_dir = section3_reports_dir(project)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    preview_path = section3_api_recovery_preview_path(project)
+    refreshed_preview = False
+    if refresh_preview:
+        section3_write_api_recovery_workflow_preview(
+            project,
+            profile=profile,
+            profile_json=profile_json,
+            lane=lane,
+            refresh_status=refresh_status,
+        )
+        refreshed_preview = True
+
+    preview_rows = read_csv(preview_path)
+    practice_rows = section3_build_api_lane_practice_rows(
+        preview_rows,
+        state_source=preview_path.name,
+        project_id=project.name,
+    )
+    summary_rows = section3_api_lane_practice_summary_rows(practice_rows)
+    debug_rows = section3_api_lane_debug_question_rows(practice_rows)
+
+    practice_path = section3_api_lane_practice_path(project)
+    summary_path = section3_api_lane_practice_summary_path(project)
+    debug_path = section3_api_lane_debug_questions_path(project)
+
+    write_csv(practice_path, practice_rows, SECTION3_API_LANE_PRACTICE_FIELDS)
+    write_csv(summary_path, summary_rows, SECTION3_API_LANE_PRACTICE_SUMMARY_FIELDS)
+    write_csv(debug_path, debug_rows, SECTION3_API_LANE_DEBUG_QUESTION_FIELDS)
+    section3_write_report_registry(project, [practice_path, summary_path, debug_path], "section3-api-lane-practice")
+
+    rehearsal_count = sum(1 for row in practice_rows if row.get("practice_mode") == "rehearsal")
+    debugging_count = sum(1 for row in practice_rows if row.get("practice_mode") == "debugging")
+    return {
+        "practice_path": practice_path,
+        "summary_path": summary_path,
+        "debug_path": debug_path,
+        "preview_path": preview_path,
+        "row_count": len(practice_rows),
+        "rehearsal_count": rehearsal_count,
+        "debugging_count": debugging_count,
+        "debug_question_count": len(debug_rows),
+        "refreshed_preview": refreshed_preview,
+    }
+
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:
@@ -3194,6 +3306,33 @@ def command_section3_api_recovery_preview(args) -> None:
     print(f"Summary: {summary['summary_path']}")
     if not summary["row_count"]:
         print("No coverage rows were found. Run section3-return-status first, or use --refresh-status.")
+
+
+def command_section3_api_lane_practice(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_api_lane_practice(
+        project,
+        profile=getattr(args, "profile", "prototype_safe"),
+        profile_json=getattr(args, "profile_json", ""),
+        lane=getattr(args, "lane", "api"),
+        refresh_preview=bool(getattr(args, "refresh_preview", False)),
+        refresh_status=bool(getattr(args, "refresh_status", False)),
+    )
+    print(
+        "Section 3 API lane practice wrote "
+        f"{summary['row_count']} row(s): "
+        f"{summary['rehearsal_count']} rehearsal, "
+        f"{summary['debugging_count']} debugging."
+    )
+    if summary["refreshed_preview"]:
+        print(f"Preview refreshed: {summary['preview_path']}")
+    else:
+        print(f"Preview source: {summary['preview_path']}")
+    print(f"Practice: {summary['practice_path']}")
+    print(f"Summary: {summary['summary_path']}")
+    print(f"Debug questions: {summary['debug_path']}")
+    if not summary["row_count"]:
+        print("No preview rows were found. Run section3-api-recovery-preview first, or use --refresh-preview.")
 
 
 
@@ -16045,6 +16184,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lane", choices=["api", "manual", "external"], default="api")
     p.add_argument("--refresh-status", action="store_true", help="Regenerate Section 3 return-status reports before previewing.")
     p.set_defaults(func=command_section3_api_recovery_preview)
+
+    p = sub.add_parser("section3-api-lane-practice", help="Write report-only API lane rehearsal/debugging practice reports.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--profile", default="prototype_safe", help="Preview profile used if --refresh-preview is supplied.")
+    p.add_argument("--profile-json", default="", help="Optional JSON profile file used if --refresh-preview is supplied.")
+    p.add_argument("--lane", choices=["api", "manual", "external"], default="api")
+    p.add_argument("--refresh-preview", action="store_true", help="Regenerate recovery preview before building practice rows.")
+    p.add_argument("--refresh-status", action="store_true", help="Regenerate return-status reports before refreshing preview.")
+    p.set_defaults(func=command_section3_api_lane_practice)
 
 
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")

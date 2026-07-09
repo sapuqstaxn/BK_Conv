@@ -12,7 +12,9 @@ without command execution, file renaming, timeout policy, or automatic retry.
 Architecture.11 adds dry-run recovery preview rows with switchable prototype
 profiles so state-decision presentation remains patchable. Architecture.12 adds
 lane movement mediation contracts so repeatable code surfaces, not labels alone,
-carry API/manual/adoption workflow movement under legacy overlap.
+carry API/manual/adoption workflow movement under legacy overlap. Architecture.13
+adds API lane practice rows with rehearsal and debugging modes so fixed patterns
+can be recorded without trapping manual investigation.
 """
 
 from .lanes import ConversionLane
@@ -157,6 +159,16 @@ from .lane_mediation import (
     movement_ids_for_operations,
     movements_for_operation,
 )
+from .api_lane_practice import (
+    API_LANE_PRACTICE_SCHEMA_VERSION,
+    ApiLanePracticeClassification,
+    ApiLanePracticeConfidence,
+    ApiLanePracticeMode,
+    build_api_lane_debug_question_rows,
+    build_api_lane_practice_row,
+    build_api_lane_practice_rows,
+    summarize_api_lane_practice_rows,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -272,6 +284,14 @@ __all__ = [
     "mediating_form_contract_rows",
     "movement_ids_for_operations",
     "movements_for_operation",
+    "API_LANE_PRACTICE_SCHEMA_VERSION",
+    "ApiLanePracticeClassification",
+    "ApiLanePracticeConfidence",
+    "ApiLanePracticeMode",
+    "build_api_lane_debug_question_rows",
+    "build_api_lane_practice_row",
+    "build_api_lane_practice_rows",
+    "summarize_api_lane_practice_rows",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",

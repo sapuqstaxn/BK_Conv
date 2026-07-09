@@ -272,6 +272,38 @@
       "risk": "changing_human_descriptions_may_destabilize_routes_unless_the_mediating_form_remains_visible_under_old_practice_overlap",
       "future_action": "evolve_labour_descriptions_freely_but_keep_migration_under_explicit_mediating_forms_and_mutation_boundaries",
       "provenance": "user_architecture12_mediation_instruction"
+    },
+    {
+      "handle_id": "S3-LH-042",
+      "name": "movement rehearsal binds project state before apply exists",
+      "current_status": "architecture13_maps_recovery_preview_rows_to_mediating_forms_and_operation_handles_without_apply",
+      "risk": "practice_rows_may_be_mistaken_for_executable_commands_or_final_state_policy",
+      "future_action": "require_explicit_apply_patch_and_confirmation_before_any_operation_execution",
+      "provenance": "user_architecture13_rehearsal_debugging_instruction"
+    },
+    {
+      "handle_id": "S3-LH-043",
+      "name": "debugging mode protects situated investigation from premature route fixation",
+      "current_status": "architecture13_adds_debugging_practice_rows_with_required_next_debugging_question",
+      "risk": "manual_debugging_movement_may_be_flattened_into_failed_automation_or_false_rehearsal",
+      "future_action": "promote_debug_rows_to_rehearsal_only_after_observed_state_fits_fixed_mediating_forms",
+      "provenance": "user_architecture13_rehearsal_debugging_instruction"
+    },
+    {
+      "handle_id": "S3-LH-044",
+      "name": "debug rows may graduate but must not be forced into fixed automation",
+      "current_status": "architecture13_separates_rehearsal_and_debugging_confidence_modes",
+      "risk": "fixed_pattern_recording_can_overfit_old_states_and_block_real_manual_debugging",
+      "future_action": "keep_debug_questions_and_practice_mode_visible_until_route_stability_is_evidenced",
+      "provenance": "user_architecture13_rehearsal_debugging_instruction"
+    },
+    {
+      "handle_id": "S3-LH-045",
+      "name": "successful smoke test is not installation proof unless files were staged",
+      "current_status": "architecture13_package_policy_keeps_root_version_json_overlay_shape_after_arch12_manager_dock_issue",
+      "risk": "manager_may_smoke_test_unchanged_repo_if_package_shape_plans_or_stages_zero_files",
+      "future_action": "install_managers_must_validate_root_version_json_and_nonzero_staged_file_plan_before_smoke_or_commit",
+      "provenance": "arch12_manager_dock_handoff_note"
     }
   ]
 }

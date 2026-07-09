@@ -1,25 +1,26 @@
 {
-  "version": "3.4.8.9-architecture.12",
-  "name": "section3_lane_mediation_map_patch",
-  "base_version": "3.4.8.9-architecture.11",
+  "version": "3.4.8.9-architecture.13",
+  "name": "section3_api_lane_practice_patch",
+  "base_version": "3.4.8.9-architecture.12",
   "created_at": "2026-07-09",
   "manager_min_version": "0.3.15",
-  "notes": "Adds a pure Section 3 lane movement mediation map. The patch records API-lane initial upload, recovery, and shared background movement as stable mediating forms with repeatable code/report surfaces, plus manual-lane reuse and postponed orphan/adoption boundaries. No command queue, execution, retry/refetch/reupload apply, normalization apply, evidence movement, duplicate cleanup, report update/delete apply, timeout enforcement, or token spend is added.",
+  "notes": "Adds a pure Section 3 API lane practice surface. The patch turns dry-run recovery preview rows into report-only practice rows with separate rehearsal and debugging modes. Rehearsal records known repeatable movement through mediating forms; debugging protects situated/manual investigation from premature route fixation. No apply command, submit/poll/fetch/refetch/retry/reupload/normalize execution, evidence movement, duplicate cleanup, orphan adoption, destructive report update/delete, timeout enforcement, or token spend is added. Package uses safe overlay shape with VERSION.json at archive root.",
   "install_roots": [
     "book_pipeline_core",
-    "docs"
+    "docs",
+    "tests"
   ],
   "required_files": [
     "VERSION.json",
     "book_pipeline.py",
-    "README_SECTION3_LANE_MEDIATION_MAP_PATCH.md",
-    "book_pipeline_core/sections/section3_conversion_exchange/lane_mediation.py",
+    "README_SECTION3_API_LANE_PRACTICE_PATCH.md",
+    "book_pipeline_core/sections/section3_conversion_exchange/api_lane_practice.py",
     "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "tests/test_section3_lane_mediation.py",
-    "docs/version_notes/3.4.8.9-architecture.12/architecture_12_version_note.md",
-    "docs/architecture/architecture_12_lane_mediation_map.md",
+    "tests/test_section3_api_lane_practice.py",
+    "docs/version_notes/3.4.8.9-architecture.13/architecture_13_version_note.md",
+    "docs/architecture/architecture_13_api_lane_practice.md",
     "docs/investigations/3.4/section3_api_workflow_handles.md",
     "docs/investigations/3.4/section3_api_workflow_handles.json",
     "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -27,32 +28,32 @@
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.12/architecture_12_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.12/architecture_12_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.13/architecture_13_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.13/architecture_13_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.12",
+      "version": "3.4.8.9-architecture.13",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.12 version-scoped patch note."
+      "reason": "Architecture.13 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_12_lane_mediation_map.md",
-      "target_path": "docs/architecture/architecture_12_lane_mediation_map.md",
+      "source_path": "docs/architecture/architecture_13_api_lane_practice.md",
+      "target_path": "docs/architecture/architecture_13_api_lane_practice.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.12",
+      "version": "3.4.8.9-architecture.13",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.12 lane movement mediation map and boundary."
+      "reason": "Architecture.13 API lane rehearsal/debugging practice boundary."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.md",
@@ -63,10 +64,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.12",
+      "version": "3.4.8.9-architecture.13",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Dedicated API workflow handle file updated with S3-LH-040 and S3-LH-041."
+      "reason": "Human-readable API workflow handle file updated with S3-LH-042 through S3-LH-045."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.json",
@@ -77,10 +78,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.12",
+      "version": "3.4.8.9-architecture.13",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable API workflow handles updated with S3-LH-040 and S3-LH-041."
+      "reason": "Script-parsable API workflow handles updated with S3-LH-042 through S3-LH-045."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -91,10 +92,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.12",
+      "version": "3.4.8.9-architecture.13",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable legacy assumption ledger updated with Architecture.12 movement mediation handles."
+      "reason": "Human-readable legacy assumption ledger updated with Architecture.13 practice/debugging and package-shape handles."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
@@ -105,10 +106,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.12",
+      "version": "3.4.8.9-architecture.13",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable legacy assumption ledger updated with Architecture.12 movement mediation handles."
+      "reason": "Script-parsable legacy assumption ledger updated with Architecture.13 practice/debugging and package-shape handles."
     }
   ]
 }

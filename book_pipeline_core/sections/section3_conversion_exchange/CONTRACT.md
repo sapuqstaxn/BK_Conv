@@ -507,3 +507,64 @@ registry contracts.
 Architecture.12 does not execute, retry, reupload, refetch, normalize, move
 evidence, clean duplicates, delete reports, enforce timeout policy, or spend
 tokens.
+
+## Architecture.13 API lane practice boundary
+
+Architecture.13 adds a report-only API lane practice surface:
+
+```text
+api_lane_practice.py
+section3-api-lane-practice
+```
+
+It converts Architecture.11 recovery preview rows into Architecture.13 practice
+rows by binding actual preview state to Architecture.12 mediating forms.
+
+The practice surface has two modes:
+
+```text
+rehearsal:
+  known route, fixed operation handles, stable gates, report-only repetition
+
+debugging:
+  unclear, blocked, contradictory, manual, or situated investigation that must
+  not be forced into fixed automation too early
+```
+
+The practice layer may:
+
+- read existing recovery preview rows
+- optionally refresh the dry-run preview
+- map operations to API-lane movement ids
+- report mediating forms present and missing
+- emit success/failure pattern codes
+- emit debug questions for manual investigation
+- write practice, summary, and debug-question reports
+
+The practice layer must not:
+
+- execute preview rows as commands
+- submit, poll, fetch, refetch, retry, reupload, or normalize
+- move or delete evidence
+- adopt orphan returns
+- clean duplicates
+- update/delete reports destructively
+- enforce timeout policy
+- spend tokens
+
+All Architecture.13 practice rows must keep:
+
+```text
+mutation_allowed = no
+token_spend_allowed = no
+```
+
+Legacy handles:
+
+```text
+S3-LH-042 movement rehearsal binds actual project state to repeatable mediating forms before apply exists
+S3-LH-043 debugging mode protects situated investigation from premature route fixation
+S3-LH-044 debug rows may graduate into rehearsal but must not be forced into fixed automation
+S3-LH-045 successful smoke test is not installation proof unless package staged real file changes
+```
+

@@ -166,6 +166,35 @@ SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_SUMMARY_FIELDS = [
     "profile_name", "summary_key", "summary_value", "row_count", "notes",
 ]
 
+SECTION3_API_LANE_PRACTICE_SCHEMA_VERSION = "section3.api_lane_practice.v1"
+
+SECTION3_API_LANE_PRACTICE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "practice_row_id", "preview_row_id", "profile_name",
+    "project_id", "chunk_id", "upload_index", "selector_hint", "lane",
+    "practice_mode", "confidence",
+    "workflow_option", "operations", "primary_operation",
+    "movement_ids", "mediating_forms_present", "mediating_forms_missing",
+    "state_source", "observed_state",
+    "failure_pattern_code", "success_pattern_code", "obstruction_context",
+    "next_safe_action", "next_debugging_question",
+    "automation_gate", "preview_action_status", "nomenclature_gate",
+    "mutation_allowed", "token_spend_allowed", "manual_review_required",
+    "handles", "notes_code",
+]
+
+SECTION3_API_LANE_PRACTICE_SUMMARY_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "summary_key", "summary_value", "row_count", "notes",
+]
+
+SECTION3_API_LANE_DEBUG_QUESTION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "practice_row_id", "preview_row_id", "project_id", "chunk_id",
+    "question_code", "question", "blocking_field",
+    "suggested_observation_surface", "handles",
+]
+
 SECTION3_API_RUN_PREVIEW_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "preview_id", "run_scope", "run_mode", "token_alias", "candidate_chunk_count",

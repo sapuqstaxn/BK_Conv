@@ -134,3 +134,31 @@ Risk: changing human descriptions may destabilize routes unless the mediating fo
 Future action: evolve labour descriptions freely but keep migration under explicit mediating forms and mutation boundaries.  
 Provenance: `user_architecture12_mediation_instruction`.
 
+### S3-LH-042 — movement rehearsal binds project state before apply exists
+
+Current status: architecture13 maps recovery preview rows to mediating forms and operation handles without apply.  
+Risk: practice rows may be mistaken for executable commands or final state policy.  
+Future action: require explicit apply patch and confirmation before any operation execution.  
+Provenance: `user_architecture13_rehearsal_debugging_instruction`.
+
+### S3-LH-043 — debugging mode protects situated investigation from premature route fixation
+
+Current status: architecture13 adds debugging practice rows with required next debugging question.  
+Risk: manual debugging movement may be flattened into failed automation or false rehearsal.  
+Future action: promote debug rows to rehearsal only after observed state fits fixed mediating forms.  
+Provenance: `user_architecture13_rehearsal_debugging_instruction`.
+
+### S3-LH-044 — debug rows may graduate but must not be forced into fixed automation
+
+Current status: architecture13 separates rehearsal and debugging confidence modes.  
+Risk: fixed pattern recording can overfit old states and block real manual debugging.  
+Future action: keep debug questions and practice mode visible until route stability is evidenced.  
+Provenance: `user_architecture13_rehearsal_debugging_instruction`.
+
+### S3-LH-045 — successful smoke test is not installation proof unless files were staged
+
+Current status: architecture13 package policy keeps root version json overlay shape after arch12 manager dock issue.  
+Risk: manager may smoke test unchanged repo if package shape plans or stages zero files.  
+Future action: install managers must validate root version json and nonzero staged file plan before smoke or commit.  
+Provenance: `arch12_manager_dock_handoff_note`.
+
