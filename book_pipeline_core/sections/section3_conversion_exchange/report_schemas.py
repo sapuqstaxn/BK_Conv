@@ -175,3 +175,24 @@ SECTION3_API_RUN_PREVIEW_FIELDS = [
     "blocked_count", "will_submit_count", "will_refetch_count", "will_normalize_count",
     "requires_manual_review_count", "status",
 ]
+
+SECTION3_LANE_MEDIATION_MAP_SCHEMA_VERSION = "section3.lane_mediation_map.v1"
+
+SECTION3_LANE_MEDIATION_MAP_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "lane", "sequence_order", "movement_id", "movement_group", "practice_label",
+    "stable_mediating_form", "obstruction_context", "repeatable_code_surface",
+    "operation_handles", "shared_service", "mutation_boundary", "current_status",
+    "old_practice_overlap", "variable_practice_note", "reused_by_lanes",
+    "handle_ids", "notes_code",
+]
+
+SECTION3_MEDIATING_FORM_FIELDS = [
+    "schema_version", "form_id", "label", "carries_movement_by",
+    "stable_under_obstruction", "variable_practice_note", "handle_ids",
+]
+
+SECTION3_LANE_SERVICE_FIELDS = [
+    "schema_version", "shared_service", "lanes", "movement_ids",
+    "mediating_forms", "handle_ids", "notes_code",
+]

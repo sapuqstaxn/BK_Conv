@@ -64,6 +64,9 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_API_RECOVERY_CLASS_FIELDS,
     SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_FIELDS,
     SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_SUMMARY_FIELDS,
+    SECTION3_LANE_MEDIATION_MAP_FIELDS,
+    SECTION3_LANE_SERVICE_FIELDS,
+    SECTION3_MEDIATING_FORM_FIELDS,
     SECTION3_API_REQUEST_BATCH_CHUNK_FIELDS,
     SECTION3_API_REQUEST_BATCH_PLAN_FIELDS,
     SECTION3_API_RUN_PREVIEW_FIELDS,
@@ -90,6 +93,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
+    lane_mediation as section3_lane_mediation,
     chunk_selection as section3_chunk_selection,
     return_nomenclature_gate as section3_return_nomenclature_gate,
     coverage_state as section3_coverage_state,
@@ -1538,6 +1542,76 @@ def section3_api_recovery_preview_path(project: Path) -> Path:
 
 def section3_api_recovery_preview_summary_path(project: Path) -> Path:
     return section3_reports_dir(project) / "section3_api_recovery_workflow_preview_summary.csv"
+
+
+def section3_lane_mediation_map_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_lane_mediation_map.csv"
+
+
+def section3_mediating_forms_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_mediating_forms.csv"
+
+
+def section3_lane_services_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_lane_services.csv"
+
+
+def section3_lane_mediation_map_rows(
+    *,
+    lane: str = "",
+    include_postponed: bool = True,
+) -> list[dict[str, str]]:
+    meta = section3_report_meta()
+    return section3_lane_mediation.lane_movement_contract_rows(
+        lane or None,
+        include_postponed=include_postponed,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_mediating_form_rows() -> list[dict[str, str]]:
+    return section3_lane_mediation.mediating_form_contract_rows()
+
+
+def section3_lane_service_rows() -> list[dict[str, str]]:
+    return section3_lane_mediation.lane_service_rows()
+
+
+def section3_movement_ids_for_operations(operations) -> tuple[str, ...]:
+    return section3_lane_mediation.movement_ids_for_operations(operations)
+
+
+def section3_write_lane_mediation_map(
+    project: Path,
+    *,
+    lane: str = "",
+    include_postponed: bool = True,
+) -> dict:
+    project = Path(project)
+    reports_dir = section3_reports_dir(project)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    movement_rows = section3_lane_mediation_map_rows(lane=lane, include_postponed=include_postponed)
+    form_rows = section3_mediating_form_rows()
+    service_rows = section3_lane_service_rows()
+
+    movement_path = section3_lane_mediation_map_path(project)
+    forms_path = section3_mediating_forms_path(project)
+    services_path = section3_lane_services_path(project)
+
+    write_csv(movement_path, movement_rows, SECTION3_LANE_MEDIATION_MAP_FIELDS)
+    write_csv(forms_path, form_rows, SECTION3_MEDIATING_FORM_FIELDS)
+    write_csv(services_path, service_rows, SECTION3_LANE_SERVICE_FIELDS)
+    section3_write_report_registry(project, [movement_path, forms_path, services_path], "section3-lane-mediation-map")
+    return {
+        "movement_path": movement_path,
+        "forms_path": forms_path,
+        "services_path": services_path,
+        "movement_row_count": len(movement_rows),
+        "form_row_count": len(form_rows),
+        "service_row_count": len(service_rows),
+        "lane": lane or "all",
+    }
 
 
 def section3_load_api_recovery_preview_profile(profile_name: str = "prototype_safe", profile_json: str = ""):
@@ -3083,6 +3157,24 @@ def command_section3_reupload_queue(args) -> None:
         if len(rows) > 20:
             print(f"... {len(rows) - 20} more. Open the CSV for full details.")
 
+
+
+def command_section3_lane_mediation_map(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_lane_mediation_map(
+        project,
+        lane=getattr(args, "lane", ""),
+        include_postponed=not bool(getattr(args, "active_only", False)),
+    )
+    print(
+        "Section 3 lane mediation map wrote "
+        f"{summary['movement_row_count']} movement row(s), "
+        f"{summary['form_row_count']} form row(s), and "
+        f"{summary['service_row_count']} service row(s)."
+    )
+    print(f"Movements: {summary['movement_path']}")
+    print(f"Forms: {summary['forms_path']}")
+    print(f"Services: {summary['services_path']}")
 
 
 def command_section3_api_recovery_preview(args) -> None:
@@ -15939,6 +16031,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("section3-reupload-queue", help="Build/show compact Section 3 reupload/retry queue.")
     p.add_argument("--project", default=".")
     p.set_defaults(func=command_section3_reupload_queue)
+
+    p = sub.add_parser("section3-lane-mediation-map", help="Write the Section 3 lane movement mediation map reports.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--lane", default="", help="Optional lane filter: api, manual, external_adoption, orphan, adoption.")
+    p.add_argument("--active-only", action="store_true", help="Omit postponed/adoption-reserved rows.")
+    p.set_defaults(func=command_section3_lane_mediation_map)
 
     p = sub.add_parser("section3-api-recovery-preview", help="Write a dry-run Section 3 API recovery workflow preview report.")
     p.add_argument("--project", default=".")

@@ -116,6 +116,22 @@
       "risk": "prototype_route_labels_may_be_mistaken_for_final_automation_policy",
       "future_action": "promote_only_tested_profiles_and_deprecate_experimental_profiles_with_patch_notes",
       "provenance": "architecture11_api_recovery_preview"
+    },
+    {
+      "handle_id": "S3-LH-040",
+      "name": "labour labels are insufficient unless movement is repeatable in code",
+      "current_status": "architecture12_records_lane_movement_contracts_with_stable_mediating_forms_and_repeatable_code_surfaces",
+      "risk": "checklist_words_such_as_labour_workflow_or_stewardship_may_appear_to_solve_the_obstruction_without_producing_repeatable_app_movement",
+      "future_action": "require_each_future_workflow_row_to_name_the_code_or_report_surface_that_can_reproduce_the_movement",
+      "provenance": "user_architecture12_mediation_instruction"
+    },
+    {
+      "handle_id": "S3-LH-041",
+      "name": "mediating forms are more stable than changing labour descriptions",
+      "current_status": "architecture12_separates_practice_labels_from_mediating_forms_such_as_partition_plans_token_records_operation_handles_nomenclature_gates_coverage_reports_and_evidence_packages",
+      "risk": "changing_human_descriptions_may_destabilize_routes_unless_the_mediating_form_remains_visible_under_old_practice_overlap",
+      "future_action": "evolve_labour_descriptions_freely_but_keep_migration_under_explicit_mediating_forms_and_mutation_boundaries",
+      "provenance": "user_architecture12_mediation_instruction"
     }
   ]
 }

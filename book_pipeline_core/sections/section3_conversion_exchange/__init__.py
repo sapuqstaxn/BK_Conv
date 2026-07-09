@@ -10,7 +10,9 @@ planning contracts and lane-collaboration handles before state recommendations.
 Architecture.10 adds API recovery workflow routing and return nomenclature gates
 without command execution, file renaming, timeout policy, or automatic retry.
 Architecture.11 adds dry-run recovery preview rows with switchable prototype
-profiles so state-decision presentation remains patchable.
+profiles so state-decision presentation remains patchable. Architecture.12 adds
+lane movement mediation contracts so repeatable code surfaces, not labels alone,
+carry API/manual/adoption workflow movement under legacy overlap.
 """
 
 from .lanes import ConversionLane
@@ -142,6 +144,19 @@ from .api_recovery_preview import (
     build_api_recovery_preview_rows,
     summarize_api_recovery_preview_rows,
 )
+from .lane_mediation import (
+    LaneMovementContract,
+    MediatingFormContract,
+    Section3MediatingForm,
+    Section3MovementGroup,
+    Section3MovementStatus,
+    lane_movement_contract_rows,
+    lane_movement_contracts,
+    lane_service_rows,
+    mediating_form_contract_rows,
+    movement_ids_for_operations,
+    movements_for_operation,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -246,6 +261,17 @@ __all__ = [
     "list_api_recovery_preview_profiles",
     "preview_profile_from_mapping",
     "summarize_api_recovery_preview_rows",
+    "LaneMovementContract",
+    "MediatingFormContract",
+    "Section3MediatingForm",
+    "Section3MovementGroup",
+    "Section3MovementStatus",
+    "lane_movement_contract_rows",
+    "lane_movement_contracts",
+    "lane_service_rows",
+    "mediating_form_contract_rows",
+    "movement_ids_for_operations",
+    "movements_for_operation",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",

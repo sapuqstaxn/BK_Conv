@@ -1,10 +1,10 @@
 {
-  "version": "3.4.8.9-architecture.11",
-  "name": "section3_api_recovery_workflow_preview_patch",
-  "base_version": "3.4.8.9-architecture.10",
+  "version": "3.4.8.9-architecture.12",
+  "name": "section3_lane_mediation_map_patch",
+  "base_version": "3.4.8.9-architecture.11",
   "created_at": "2026-07-09",
   "manager_min_version": "0.3.15",
-  "notes": "Adds dry-run Section 3 API recovery workflow preview rows and switchable prototype preview profiles. The preview consumes existing Section 3 reports and architecture.10 recommendations, writes advisory preview/summary CSVs, and deposits profile/handle notes. No command queue, recovery execution, timeout enforcement, retry/refetch/reupload automation, normalization, rename, evidence movement, or token-spending behavior is added.",
+  "notes": "Adds a pure Section 3 lane movement mediation map. The patch records API-lane initial upload, recovery, and shared background movement as stable mediating forms with repeatable code/report surfaces, plus manual-lane reuse and postponed orphan/adoption boundaries. No command queue, execution, retry/refetch/reupload apply, normalization apply, evidence movement, duplicate cleanup, report update/delete apply, timeout enforcement, or token spend is added.",
   "install_roots": [
     "book_pipeline_core",
     "docs"
@@ -12,78 +12,47 @@
   "required_files": [
     "VERSION.json",
     "book_pipeline.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/api_recovery_preview_profiles.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/api_recovery_preview.py",
+    "README_SECTION3_LANE_MEDIATION_MAP_PATCH.md",
+    "book_pipeline_core/sections/section3_conversion_exchange/lane_mediation.py",
     "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "tests/test_section3_api_recovery_preview_profiles.py",
-    "tests/test_section3_api_recovery_preview.py",
-    "docs/version_notes/3.4.8.9-architecture.11/architecture_11_version_note.md",
-    "docs/architecture/architecture_11_api_recovery_workflow_preview.md",
-    "docs/investigations/3.4/section3_legacy_assumption_handles.md",
-    "docs/investigations/3.4/section3_legacy_assumption_handles.json",
+    "tests/test_section3_lane_mediation.py",
+    "docs/version_notes/3.4.8.9-architecture.12/architecture_12_version_note.md",
+    "docs/architecture/architecture_12_lane_mediation_map.md",
     "docs/investigations/3.4/section3_api_workflow_handles.md",
     "docs/investigations/3.4/section3_api_workflow_handles.json",
-    "docs/investigations/3.4/section3_recovery_preview_profiles.md",
-    "docs/investigations/3.4/section3_recovery_preview_profiles.json"
+    "docs/investigations/3.4/section3_legacy_assumption_handles.md",
+    "docs/investigations/3.4/section3_legacy_assumption_handles.json"
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.11/architecture_11_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.11/architecture_11_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.12/architecture_12_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.12/architecture_12_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
+      "version": "3.4.8.9-architecture.12",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.11 version-scoped patch note."
+      "reason": "Architecture.12 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_11_api_recovery_workflow_preview.md",
-      "target_path": "docs/architecture/architecture_11_api_recovery_workflow_preview.md",
+      "source_path": "docs/architecture/architecture_12_lane_mediation_map.md",
+      "target_path": "docs/architecture/architecture_12_lane_mediation_map.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
+      "version": "3.4.8.9-architecture.12",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.11 dry-run API recovery workflow preview contract."
-    },
-    {
-      "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
-      "target_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
-      "shelf_kind": "investigation_handle",
-      "file_kind": "markdown",
-      "status": "active",
-      "lifecycle": "investigation_open",
-      "update_frequency": "open_handle",
-      "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
-      "default_selected": true,
-      "review_status": "current",
-      "reason": "Human-readable Section 3 legacy handle ledger updated with S3-LH-037 through S3-LH-039."
-    },
-    {
-      "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
-      "target_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
-      "shelf_kind": "investigation_handle",
-      "file_kind": "json",
-      "status": "active",
-      "lifecycle": "investigation_open",
-      "update_frequency": "open_handle",
-      "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
-      "default_selected": true,
-      "review_status": "current",
-      "reason": "Script-parsable Section 3 legacy handle ledger updated with S3-LH-037 through S3-LH-039."
+      "reason": "Architecture.12 lane movement mediation map and boundary."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.md",
@@ -94,10 +63,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
+      "version": "3.4.8.9-architecture.12",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Dedicated API workflow handle file updated with preview/profile handles."
+      "reason": "Dedicated API workflow handle file updated with S3-LH-040 and S3-LH-041."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.json",
@@ -108,38 +77,38 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
+      "version": "3.4.8.9-architecture.12",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Dedicated script-parsable API workflow handle file updated with preview/profile handles."
+      "reason": "Script-parsable API workflow handles updated with S3-LH-040 and S3-LH-041."
     },
     {
-      "source_path": "docs/investigations/3.4/section3_recovery_preview_profiles.md",
-      "target_path": "docs/investigations/3.4/section3_recovery_preview_profiles.md",
+      "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
+      "target_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
       "shelf_kind": "investigation_handle",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
+      "version": "3.4.8.9-architecture.12",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable switchable recovery preview profile proposal."
+      "reason": "Human-readable legacy assumption ledger updated with Architecture.12 movement mediation handles."
     },
     {
-      "source_path": "docs/investigations/3.4/section3_recovery_preview_profiles.json",
-      "target_path": "docs/investigations/3.4/section3_recovery_preview_profiles.json",
+      "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
+      "target_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
       "shelf_kind": "investigation_handle",
       "file_kind": "json",
       "status": "active",
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.11",
+      "version": "3.4.8.9-architecture.12",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable switchable recovery preview profile proposal."
+      "reason": "Script-parsable legacy assumption ledger updated with Architecture.12 movement mediation handles."
     }
   ]
 }

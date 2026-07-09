@@ -120,3 +120,17 @@ Risk: prototype route labels may be mistaken for final automation policy.
 Future action: promote only tested profiles and deprecate experimental profiles with patch notes.  
 Provenance: `architecture11_api_recovery_preview`.
 
+### S3-LH-040 — labour labels are insufficient unless movement is repeatable in code
+
+Current status: architecture12 records lane movement contracts with stable mediating forms and repeatable code surfaces.  
+Risk: checklist words such as labour workflow or stewardship may appear to solve the obstruction without producing repeatable app movement.  
+Future action: require each future workflow row to name the code/report surface that can reproduce the movement.  
+Provenance: `user_architecture12_mediation_instruction`.
+
+### S3-LH-041 — mediating forms are more stable than changing labour descriptions
+
+Current status: architecture12 separates practice labels from mediating forms such as partition plans token records operation handles nomenclature gates coverage reports and evidence packages.  
+Risk: changing human descriptions may destabilize routes unless the mediating form remains visible under old practice overlap.  
+Future action: evolve labour descriptions freely but keep migration under explicit mediating forms and mutation boundaries.  
+Provenance: `user_architecture12_mediation_instruction`.
+

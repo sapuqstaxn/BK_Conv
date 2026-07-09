@@ -480,3 +480,30 @@ S3-LH-037 dry-run recovery preview is advisory, not a command queue
 S3-LH-038 state-decision presentation must remain switchable and patchable
 S3-LH-039 recovery workflow routing profiles are prototype surfaces
 ```
+
+## Architecture.12 movement mediation
+
+Architecture.12 adds a report-only lane mediation map. It records repeatable
+movement under old/new practice overlap by separating:
+
+```text
+practice_label:
+  the changeable human description of the work
+
+stable_mediating_form:
+  the more durable form that carries the movement under obstruction
+
+repeatable_code_surface:
+  the module/function/schema/operation handle that can reproduce the movement
+```
+
+This prevents checklist words from becoming fake automation. API upload and
+recovery movement must remain traceable through forms such as page-range
+partitions, token budget records, request batch plans, operation handle
+sequences, API task-state reports, return nomenclature gates, normalization
+contracts, coverage proof reports, evidence package contracts, and report
+registry contracts.
+
+Architecture.12 does not execute, retry, reupload, refetch, normalize, move
+evidence, clean duplicates, delete reports, enforce timeout policy, or spend
+tokens.
