@@ -1,0 +1,46 @@
+{
+  "schema_version": "section3.recovery_preview_profiles.v1",
+  "pipeline_version": "3.4.8.9-architecture.11",
+  "shelf_kind": "investigation_handle",
+  "stage": "3.4",
+  "status": "active",
+  "profiles": [
+    {
+      "name": "prototype_safe",
+      "status": "active_prototype",
+      "mode": "recommend_dry_run",
+      "emits_command_queue": false,
+      "permits_mutation": false,
+      "permits_token_spend": false,
+      "handles": [
+        "S3-LH-037",
+        "S3-LH-038"
+      ]
+    },
+    {
+      "name": "observe_only",
+      "status": "active_prototype",
+      "mode": "observe_only",
+      "emits_command_queue": false,
+      "permits_mutation": false,
+      "permits_token_spend": false,
+      "handles": [
+        "S3-LH-037",
+        "S3-LH-038"
+      ]
+    },
+    {
+      "name": "routing_experiment",
+      "status": "provisional",
+      "mode": "routing_experiment",
+      "emits_command_queue": false,
+      "permits_mutation": false,
+      "permits_token_spend": false,
+      "handles": [
+        "S3-LH-037",
+        "S3-LH-038",
+        "S3-LH-039"
+      ]
+    }
+  ]
+}

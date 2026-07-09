@@ -6,7 +6,7 @@ assistant_shelf:
   lifecycle: investigation_open
   update_frequency: open_handle
   stage: "3.4"
-  version: "3.4.8.9-architecture.10"
+  version: "3.4.8.9-architecture.11"
   default_selected: true
   review_status: current
   physical_path: docs/investigations/3.4/section3_legacy_assumption_handles.md
@@ -253,3 +253,28 @@ When extracting Section 3, add code comments only as short pointers:
 ```
 
 Keep detailed explanation here and in the JSON handle ledger.
+
+
+### S3-LH-037 — dry-run recovery preview is advisory, not a command queue
+
+Current status: architecture11 writes preview rows only.  
+Risk: future ui or cli may treat preview rows as executable recovery steps.  
+Future action: separate preview report from explicit apply or workflow driver patch.  
+Provenance: `user_architecture11_preview_instruction`.
+
+
+### S3-LH-038 — state-decision presentation must remain switchable and patchable
+
+Current status: architecture11 adds preview profiles with mapping loader.  
+Risk: changeable recovery judgement may harden into a giant fixed state object.  
+Future action: keep profiles small and replaceable until real project states are exercised.  
+Provenance: `user_architecture11_preview_instruction`.
+
+
+### S3-LH-039 — recovery workflow routing profiles are prototype surfaces
+
+Current status: architecture11 builtin profiles are observe only prototype safe and routing experiment.  
+Risk: prototype route labels may be mistaken for final automation policy.  
+Future action: promote only tested profiles and deprecate experimental profiles with patch notes.  
+Provenance: `architecture11_api_recovery_preview`.
+

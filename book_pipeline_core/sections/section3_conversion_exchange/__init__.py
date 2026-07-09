@@ -9,6 +9,8 @@ state-machine command orchestration. Architecture.9 adds API upload workflow
 planning contracts and lane-collaboration handles before state recommendations.
 Architecture.10 adds API recovery workflow routing and return nomenclature gates
 without command execution, file renaming, timeout policy, or automatic retry.
+Architecture.11 adds dry-run recovery preview rows with switchable prototype
+profiles so state-decision presentation remains patchable.
 """
 
 from .lanes import ConversionLane
@@ -124,6 +126,22 @@ from .api_recovery_workflow import (
     recommend_api_recovery_workflow,
     recommend_api_recovery_workflow_from_legacy_rows,
 )
+from .api_recovery_preview_profiles import (
+    ApiRecoveryPreviewMode,
+    ApiRecoveryPreviewProfile,
+    api_recovery_preview_profile_rows,
+    get_api_recovery_preview_profile,
+    list_api_recovery_preview_profiles,
+    preview_profile_from_mapping,
+)
+from .api_recovery_preview import (
+    API_RECOVERY_PREVIEW_SCHEMA_VERSION,
+    ApiRecoveryPreviewRow,
+    api_recovery_preview_schema_rows,
+    build_api_recovery_preview_row,
+    build_api_recovery_preview_rows,
+    summarize_api_recovery_preview_rows,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -216,6 +234,18 @@ __all__ = [
     "api_recovery_workflow_option_rows",
     "recommend_api_recovery_workflow",
     "recommend_api_recovery_workflow_from_legacy_rows",
+    "ApiRecoveryPreviewMode",
+    "ApiRecoveryPreviewProfile",
+    "ApiRecoveryPreviewRow",
+    "API_RECOVERY_PREVIEW_SCHEMA_VERSION",
+    "api_recovery_preview_profile_rows",
+    "api_recovery_preview_schema_rows",
+    "build_api_recovery_preview_row",
+    "build_api_recovery_preview_rows",
+    "get_api_recovery_preview_profile",
+    "list_api_recovery_preview_profiles",
+    "preview_profile_from_mapping",
+    "summarize_api_recovery_preview_rows",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",

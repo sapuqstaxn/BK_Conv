@@ -1,10 +1,10 @@
 {
-  "version": "3.4.8.9-architecture.10",
-  "name": "section3_api_recovery_workflow_routing_contract_patch",
-  "base_version": "3.4.8.9-architecture.9",
+  "version": "3.4.8.9-architecture.11",
+  "name": "section3_api_recovery_workflow_preview_patch",
+  "base_version": "3.4.8.9-architecture.10",
   "created_at": "2026-07-09",
   "manager_min_version": "0.3.15",
-  "notes": "Adds pure Section 3 API recovery workflow routing and return nomenclature gates. Recommendations map explicit state axes to fixed architecture.8/9 operation handles with automation and naming gates. Deposits S3-LH-032 through S3-LH-036 and a return/download/evidence nomenclature proposal. No command execution, API behavior movement, timeout enforcement, automatic retry/refetch/reupload, report schema replacement, rename, or file movement.",
+  "notes": "Adds dry-run Section 3 API recovery workflow preview rows and switchable prototype preview profiles. The preview consumes existing Section 3 reports and architecture.10 recommendations, writes advisory preview/summary CSVs, and deposits profile/handle notes. No command queue, recovery execution, timeout enforcement, retry/refetch/reupload automation, normalization, rename, evidence movement, or token-spending behavior is added.",
   "install_roots": [
     "book_pipeline_core",
     "docs"
@@ -12,49 +12,50 @@
   "required_files": [
     "VERSION.json",
     "book_pipeline.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/api_recovery_workflow.py",
-    "book_pipeline_core/sections/section3_conversion_exchange/return_nomenclature_gate.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/api_recovery_preview_profiles.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/api_recovery_preview.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "tests/test_section3_api_recovery_workflow.py",
-    "tests/test_section3_return_nomenclature_gate.py",
-    "docs/version_notes/3.4.8.9-architecture.10/architecture_10_version_note.md",
-    "docs/architecture/architecture_10_api_recovery_workflow_routing_contract.md",
+    "tests/test_section3_api_recovery_preview_profiles.py",
+    "tests/test_section3_api_recovery_preview.py",
+    "docs/version_notes/3.4.8.9-architecture.11/architecture_11_version_note.md",
+    "docs/architecture/architecture_11_api_recovery_workflow_preview.md",
     "docs/investigations/3.4/section3_legacy_assumption_handles.md",
     "docs/investigations/3.4/section3_legacy_assumption_handles.json",
     "docs/investigations/3.4/section3_api_workflow_handles.md",
     "docs/investigations/3.4/section3_api_workflow_handles.json",
-    "docs/investigations/3.4/section3_return_nomenclature_proposal.md",
-    "docs/investigations/3.4/section3_return_nomenclature_proposal.json"
+    "docs/investigations/3.4/section3_recovery_preview_profiles.md",
+    "docs/investigations/3.4/section3_recovery_preview_profiles.json"
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.10/architecture_10_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.10/architecture_10_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.11/architecture_11_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.11/architecture_11_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.10 version-scoped patch note."
+      "reason": "Architecture.11 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_10_api_recovery_workflow_routing_contract.md",
-      "target_path": "docs/architecture/architecture_10_api_recovery_workflow_routing_contract.md",
+      "source_path": "docs/architecture/architecture_11_api_recovery_workflow_preview.md",
+      "target_path": "docs/architecture/architecture_11_api_recovery_workflow_preview.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.10 API recovery workflow routing and nomenclature gate contract."
+      "reason": "Architecture.11 dry-run API recovery workflow preview contract."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -65,10 +66,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable Section 3 legacy handle ledger updated with S3-LH-032 through S3-LH-036."
+      "reason": "Human-readable Section 3 legacy handle ledger updated with S3-LH-037 through S3-LH-039."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
@@ -79,10 +80,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable Section 3 legacy handle ledger updated with S3-LH-032 through S3-LH-036."
+      "reason": "Script-parsable Section 3 legacy handle ledger updated with S3-LH-037 through S3-LH-039."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.md",
@@ -93,10 +94,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Dedicated API workflow handle file updated with return nomenclature and retry revision handles."
+      "reason": "Dedicated API workflow handle file updated with preview/profile handles."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.json",
@@ -107,38 +108,38 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Dedicated script-parsable API workflow handle file updated with return nomenclature and retry revision handles."
+      "reason": "Dedicated script-parsable API workflow handle file updated with preview/profile handles."
     },
     {
-      "source_path": "docs/investigations/3.4/section3_return_nomenclature_proposal.md",
-      "target_path": "docs/investigations/3.4/section3_return_nomenclature_proposal.md",
+      "source_path": "docs/investigations/3.4/section3_recovery_preview_profiles.md",
+      "target_path": "docs/investigations/3.4/section3_recovery_preview_profiles.md",
       "shelf_kind": "investigation_handle",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable Section 3 return/download/evidence nomenclature proposal."
+      "reason": "Human-readable switchable recovery preview profile proposal."
     },
     {
-      "source_path": "docs/investigations/3.4/section3_return_nomenclature_proposal.json",
-      "target_path": "docs/investigations/3.4/section3_return_nomenclature_proposal.json",
+      "source_path": "docs/investigations/3.4/section3_recovery_preview_profiles.json",
+      "target_path": "docs/investigations/3.4/section3_recovery_preview_profiles.json",
       "shelf_kind": "investigation_handle",
       "file_kind": "json",
       "status": "active",
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.10",
+      "version": "3.4.8.9-architecture.11",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable Section 3 return/download/evidence nomenclature proposal."
+      "reason": "Script-parsable switchable recovery preview profile proposal."
     }
   ]
 }

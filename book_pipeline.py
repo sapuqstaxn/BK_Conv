@@ -62,6 +62,8 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_API_CAMPAIGN_SCHEMA_VERSION,
     SECTION3_API_PAGE_COVERAGE_FIELDS,
     SECTION3_API_RECOVERY_CLASS_FIELDS,
+    SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_FIELDS,
+    SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_SUMMARY_FIELDS,
     SECTION3_API_REQUEST_BATCH_CHUNK_FIELDS,
     SECTION3_API_REQUEST_BATCH_PLAN_FIELDS,
     SECTION3_API_RUN_PREVIEW_FIELDS,
@@ -82,6 +84,8 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
 )
 
 from book_pipeline_core.sections.section3_conversion_exchange import (
+    api_recovery_preview as section3_api_recovery_preview,
+    api_recovery_preview_profiles as section3_api_recovery_preview_profiles,
     api_recovery_workflow as section3_api_recovery_workflow,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
@@ -1486,6 +1490,113 @@ def section3_recommend_api_recovery_workflow_from_legacy_rows(
         revision=revision,
         retry_or_repartition=retry_or_repartition,
     ).as_report_row()
+
+
+def section3_api_recovery_preview_profile_rows() -> list[dict[str, str]]:
+    return section3_api_recovery_preview_profiles.api_recovery_preview_profile_rows()
+
+
+def section3_build_api_recovery_preview_rows(
+    coverage_rows: list[dict],
+    page_coverage_rows: list[dict] | None = None,
+    task_state_rows: list[dict] | None = None,
+    *,
+    profile: str | dict | None = "prototype_safe",
+    project_id: str = "",
+    lane: str = "api",
+) -> list[dict[str, str]]:
+    meta = section3_report_meta()
+    return section3_api_recovery_preview.build_api_recovery_preview_rows(
+        coverage_rows,
+        page_coverage_rows or [],
+        task_state_rows or [],
+        profile=profile,
+        project_id=project_id,
+        lane=lane,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_api_recovery_preview_summary_rows(
+    rows: list[dict],
+    *,
+    profile_name: str = "prototype_safe",
+) -> list[dict[str, str]]:
+    meta = section3_report_meta()
+    return section3_api_recovery_preview.summarize_api_recovery_preview_rows(
+        rows,
+        profile_name=profile_name,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_api_recovery_preview_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_recovery_workflow_preview.csv"
+
+
+def section3_api_recovery_preview_summary_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_api_recovery_workflow_preview_summary.csv"
+
+
+def section3_load_api_recovery_preview_profile(profile_name: str = "prototype_safe", profile_json: str = ""):
+    if str(profile_json or "").strip():
+        data = read_json_safely(Path(profile_json), default={})
+        if isinstance(data, dict):
+            if "name" not in data and profile_name:
+                data = {**data, "name": profile_name}
+            return section3_api_recovery_preview_profiles.preview_profile_from_mapping(data)
+    return section3_api_recovery_preview_profiles.get_api_recovery_preview_profile(profile_name)
+
+
+def section3_write_api_recovery_workflow_preview(
+    project: Path,
+    *,
+    profile: str = "prototype_safe",
+    profile_json: str = "",
+    lane: str = "api",
+    refresh_status: bool = False,
+) -> dict:
+    project = Path(project)
+    reports_dir = section3_reports_dir(project)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    if refresh_status:
+        section3_write_return_status_reports(project, source_command="section3-api-recovery-preview")
+
+    coverage_path = reports_dir / "section3_upload_coverage.csv"
+    page_path = section3_api_page_coverage_path(project)
+    task_path = section3_api_task_state_path(project)
+    profile_obj = section3_load_api_recovery_preview_profile(profile, profile_json)
+    coverage_rows = read_csv(coverage_path)
+    page_rows = read_csv(page_path)
+    task_rows = read_csv(task_path)
+    preview_rows = section3_build_api_recovery_preview_rows(
+        coverage_rows,
+        page_rows,
+        task_rows,
+        profile=profile_obj,
+        project_id=project.name,
+        lane=lane,
+    )
+    summary_rows = section3_api_recovery_preview_summary_rows(
+        preview_rows,
+        profile_name=profile_obj.name,
+    )
+    preview_path = section3_api_recovery_preview_path(project)
+    summary_path = section3_api_recovery_preview_summary_path(project)
+    write_csv(preview_path, preview_rows, SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_FIELDS)
+    write_csv(summary_path, summary_rows, SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_SUMMARY_FIELDS)
+    section3_write_report_registry(project, [preview_path, summary_path], "section3-api-recovery-preview")
+    return {
+        "profile": profile_obj.name,
+        "preview_path": preview_path,
+        "summary_path": summary_path,
+        "row_count": len(preview_rows),
+        "coverage_path": coverage_path,
+        "page_path": page_path,
+        "task_path": task_path,
+    }
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:
@@ -2971,6 +3082,26 @@ def command_section3_reupload_queue(args) -> None:
             print(f"- {row.get('chunk_id')}: {row.get('notes_code')} ({row.get('reason_code')})")
         if len(rows) > 20:
             print(f"... {len(rows) - 20} more. Open the CSV for full details.")
+
+
+
+def command_section3_api_recovery_preview(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_api_recovery_workflow_preview(
+        project,
+        profile=getattr(args, "profile", "prototype_safe"),
+        profile_json=getattr(args, "profile_json", ""),
+        lane=getattr(args, "lane", "api"),
+        refresh_status=bool(getattr(args, "refresh_status", False)),
+    )
+    print(
+        "Section 3 API recovery workflow preview wrote "
+        f"{summary['row_count']} dry-run row(s) with profile {summary['profile']}."
+    )
+    print(f"Preview: {summary['preview_path']}")
+    print(f"Summary: {summary['summary_path']}")
+    if not summary["row_count"]:
+        print("No coverage rows were found. Run section3-return-status first, or use --refresh-status.")
 
 
 
@@ -15808,6 +15939,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("section3-reupload-queue", help="Build/show compact Section 3 reupload/retry queue.")
     p.add_argument("--project", default=".")
     p.set_defaults(func=command_section3_reupload_queue)
+
+    p = sub.add_parser("section3-api-recovery-preview", help="Write a dry-run Section 3 API recovery workflow preview report.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--profile", default="prototype_safe", help="Preview profile name, e.g. prototype_safe or observe_only.")
+    p.add_argument("--profile-json", default="", help="Optional JSON profile file for patchable preview policy experiments.")
+    p.add_argument("--lane", choices=["api", "manual", "external"], default="api")
+    p.add_argument("--refresh-status", action="store_true", help="Regenerate Section 3 return-status reports before previewing.")
+    p.set_defaults(func=command_section3_api_recovery_preview)
+
 
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")
     p.add_argument("--project", default=".")

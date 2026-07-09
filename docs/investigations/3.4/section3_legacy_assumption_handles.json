@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.10",
+  "pipeline_version": "3.4.8.9-architecture.11",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -232,6 +232,30 @@
       "risk": "silent_rename_could_break_legacy_reports_or_section4_section5_paths",
       "future_action": "dry_run_nomenclature_migration_report_before_apply",
       "provenance": "user_architecture10_naming_instruction"
+    },
+    {
+      "handle_id": "S3-LH-037",
+      "name": "dry-run recovery preview is advisory, not a command queue",
+      "current_status": "architecture11_writes_preview_rows_only",
+      "risk": "future_ui_or_cli_may_treat_preview_rows_as_executable_recovery_steps",
+      "future_action": "separate_preview_report_from_explicit_apply_or_workflow_driver_patch",
+      "provenance": "user_architecture11_preview_instruction"
+    },
+    {
+      "handle_id": "S3-LH-038",
+      "name": "state-decision presentation must remain switchable and patchable",
+      "current_status": "architecture11_adds_preview_profiles_with_mapping_loader",
+      "risk": "changeable_recovery_judgement_may_harden_into_a_giant_fixed_state_object",
+      "future_action": "keep_profiles_small_and_replaceable_until_real_project_states_are_exercised",
+      "provenance": "user_architecture11_preview_instruction"
+    },
+    {
+      "handle_id": "S3-LH-039",
+      "name": "recovery workflow routing profiles are prototype surfaces",
+      "current_status": "architecture11_builtin_profiles_are_observe_only_prototype_safe_and_routing_experiment",
+      "risk": "prototype_route_labels_may_be_mistaken_for_final_automation_policy",
+      "future_action": "promote_only_tested_profiles_and_deprecate_experimental_profiles_with_patch_notes",
+      "provenance": "architecture11_api_recovery_preview"
     }
   ]
 }

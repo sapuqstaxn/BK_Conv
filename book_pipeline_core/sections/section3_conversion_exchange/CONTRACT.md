@@ -435,3 +435,48 @@ S3-LH-034 retry/repartition returns need revision identity
 S3-LH-035 return item image IDs may not be project/chunk scoped
 S3-LH-036 canonical target derivation should be observable before rename
 ```
+
+
+## Architecture.11 recovery-preview boundary
+
+Architecture.11 adds dry-run API recovery workflow preview helpers:
+
+```text
+api_recovery_preview_profiles.py
+api_recovery_preview.py
+```
+
+The preview layer may:
+
+- read existing Section 3 coverage/page/task rows
+- call architecture.10 recommendation helpers
+- write advisory preview and summary reports
+- expose switchable preview profiles
+- hide or show operation handles depending on a profile
+- keep profile/handle provenance visible for future re-entry
+
+The preview layer must not:
+
+- execute recommended operations
+- emit a command queue
+- retry, refetch, reupload, poll, submit, fetch, or normalize
+- rename downloads or evidence folders
+- enforce timeout policy
+- spend tokens
+- become the source-of-truth state-machine policy
+
+Default profile rule:
+
+```text
+prototype_safe = advisory dry-run rows only
+observe_only = state/gate observation without actionable operations
+routing_experiment = provisional matrix exposure for tests only
+```
+
+Legacy handles:
+
+```text
+S3-LH-037 dry-run recovery preview is advisory, not a command queue
+S3-LH-038 state-decision presentation must remain switchable and patchable
+S3-LH-039 recovery workflow routing profiles are prototype surfaces
+```

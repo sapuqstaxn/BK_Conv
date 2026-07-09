@@ -95,3 +95,28 @@ Provenance: `user_architecture10_naming_instruction`.
 Use these handles as warning labels when connecting workflow operations to future
 state-machine recommendations. Do not silently remove a handle; supersede it with
 a newer handle or mark it resolved in JSON.
+
+
+### S3-LH-037 — dry-run recovery preview is advisory, not a command queue
+
+Current status: architecture11 writes preview rows only.  
+Risk: future ui or cli may treat preview rows as executable recovery steps.  
+Future action: separate preview report from explicit apply or workflow driver patch.  
+Provenance: `user_architecture11_preview_instruction`.
+
+
+### S3-LH-038 — state-decision presentation must remain switchable and patchable
+
+Current status: architecture11 adds preview profiles with mapping loader.  
+Risk: changeable recovery judgement may harden into a giant fixed state object.  
+Future action: keep profiles small and replaceable until real project states are exercised.  
+Provenance: `user_architecture11_preview_instruction`.
+
+
+### S3-LH-039 — recovery workflow routing profiles are prototype surfaces
+
+Current status: architecture11 builtin profiles are observe only prototype safe and routing experiment.  
+Risk: prototype route labels may be mistaken for final automation policy.  
+Future action: promote only tested profiles and deprecate experimental profiles with patch notes.  
+Provenance: `architecture11_api_recovery_preview`.
+

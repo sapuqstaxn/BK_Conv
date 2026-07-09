@@ -145,6 +145,27 @@ SECTION3_API_RECOVERY_CLASS_FIELDS = [
     "auto_action_allowed", "reason_code",
 ]
 
+
+SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "preview_row_id", "profile_name", "profile_version", "profile_status",
+    "profile_mode", "state_decision_authority",
+    "project_id", "chunk_id", "upload_index", "selector_hint", "lane",
+    "source_page_start", "source_page_end",
+    "current_return_status", "api_state", "artifact_state", "coverage_state",
+    "normalization_state",
+    "workflow_option", "operations", "primary_operation", "automation_gate",
+    "automation_allowed_by_contract", "preview_action_status",
+    "preview_mutation_allowed", "preview_token_spend_allowed",
+    "nomenclature_state", "nomenclature_gate", "expected_canonical_stem",
+    "reason_code", "legacy_reason_code", "handles", "profile_handles", "notes",
+]
+
+SECTION3_API_RECOVERY_WORKFLOW_PREVIEW_SUMMARY_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "profile_name", "summary_key", "summary_value", "row_count", "notes",
+]
+
 SECTION3_API_RUN_PREVIEW_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "preview_id", "run_scope", "run_mode", "token_alias", "candidate_chunk_count",
