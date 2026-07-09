@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.api_workflow_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.9",
+  "pipeline_version": "3.4.8.9-architecture.10",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -52,6 +52,46 @@
       "risk": "patch_may_fill_low_level_budget_details_before_workflow_and_lane_collaboration_are_clear",
       "future_action": "treat_token_allocation_as_one_branch_of_upload_workflow_not_the_whole_workflow",
       "provenance": "user_architecture9_instruction"
+    },
+    {
+      "handle_id": "S3-LH-032",
+      "name": "downloaded API return naming is not yet canonicalized",
+      "current_status": "architecture10_classifies_return_nomenclature_without_renaming",
+      "risk": "task_ids_or_temporary_filenames_may_become_hidden_identity_authority",
+      "future_action": "default_downloaded_returns_to_canonical_return_nomenclature_after_preview",
+      "provenance": "user_architecture10_naming_instruction"
+    },
+    {
+      "handle_id": "S3-LH-033",
+      "name": "normalized evidence folder naming may inherit legacy chunk names",
+      "current_status": "architecture10_accepts_legacy_aliases_and_derives_canonical_targets",
+      "risk": "section4_and_section5_may_depend_on_old_folder_names_without_explicit_alias_map",
+      "future_action": "canonical_evidence_folder_name_with_legacy_alias_compatibility",
+      "provenance": "user_architecture10_naming_instruction"
+    },
+    {
+      "handle_id": "S3-LH-034",
+      "name": "retry/repartition returns need revision identity",
+      "current_status": "architecture10_marks_retry_revision_ambiguous_as_review_required",
+      "risk": "same_page_range_may_produce_multiple_returns_with_unclear_winner",
+      "future_action": "explicit_revision_attempt_policy_before_automatic_adoption",
+      "provenance": "user_architecture10_naming_instruction"
+    },
+    {
+      "handle_id": "S3-LH-035",
+      "name": "return item image IDs may not be project/chunk scoped",
+      "current_status": "architecture10_records_image_nomenclature_as_future_proposal_only",
+      "risk": "image_and_evidence_files_may_collide_or_lose_provenance_after_normalization",
+      "future_action": "image_evidence_nomenclature_contract_under_section3_evidence_package",
+      "provenance": "user_architecture10_naming_instruction"
+    },
+    {
+      "handle_id": "S3-LH-036",
+      "name": "canonical target derivation should be observable before rename",
+      "current_status": "architecture10_derives_expected_targets_but_does_not_rename_or_move_files",
+      "risk": "silent_rename_could_break_legacy_reports_or_section4_section5_paths",
+      "future_action": "dry_run_nomenclature_migration_report_before_apply",
+      "provenance": "user_architecture10_naming_instruction"
     }
   ]
 }

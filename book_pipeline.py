@@ -82,10 +82,12 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
 )
 
 from book_pipeline_core.sections.section3_conversion_exchange import (
+    api_recovery_workflow as section3_api_recovery_workflow,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
     chunk_selection as section3_chunk_selection,
+    return_nomenclature_gate as section3_return_nomenclature_gate,
     coverage_state as section3_coverage_state,
     identity_matching as section3_identity_matching,
     legacy_api_operation_adapters as section3_legacy_api_operation_adapters,
@@ -1366,6 +1368,124 @@ def section3_api_group_assigned_chunks_by_token_into_requests(
         target_pages=target_pages,
         max_pages=max_pages,
     )
+
+
+def section3_classify_return_nomenclature(
+    observed_name: str = "",
+    *,
+    project_id: str = "",
+    expected_object_kind: str = "return",
+    ordinal: str = "",
+    page_range=None,
+    lane: str = "api",
+    revision: str = "r01",
+    retry_or_repartition: bool = False,
+) -> dict[str, str]:
+    return section3_return_nomenclature_gate.classify_return_nomenclature(
+        observed_name,
+        project_id=project_id,
+        expected_object_kind=expected_object_kind,
+        ordinal=ordinal,
+        page_range=page_range,
+        lane=lane,
+        revision=revision,
+        retry_or_repartition=retry_or_repartition,
+    ).as_report_row()
+
+
+def section3_return_nomenclature_target_row(
+    *,
+    project_id: str,
+    ordinal: str,
+    page_range,
+    lane: str = "api",
+    revision: str = "r01",
+) -> dict[str, str]:
+    return section3_return_nomenclature_gate.return_nomenclature_target_row(
+        project_id=project_id,
+        ordinal=ordinal,
+        page_range=page_range,
+        lane=lane,
+        revision=revision,
+    )
+
+
+def section3_return_nomenclature_state_rows() -> list[dict[str, str]]:
+    return section3_return_nomenclature_gate.return_nomenclature_state_rows()
+
+
+def section3_return_nomenclature_gate_rows() -> list[dict[str, str]]:
+    return section3_return_nomenclature_gate.return_nomenclature_gate_rows()
+
+
+def section3_api_recovery_workflow_option_rows() -> list[dict[str, str]]:
+    return section3_api_recovery_workflow.api_recovery_workflow_option_rows()
+
+
+def section3_api_recovery_automation_gate_rows() -> list[dict[str, str]]:
+    return section3_api_recovery_workflow.api_recovery_automation_gate_rows()
+
+
+def section3_recommend_api_recovery_workflow(
+    *,
+    task_state: str = "unknown",
+    artifact_state: str = "not_available",
+    coverage_state: str = "unknown",
+    normalization_state: str = "not_started",
+    upload_pdf_available: bool = False,
+    lane: str = "api",
+    observed_return_name: str = "",
+    project_id: str = "",
+    ordinal: str = "",
+    page_range=None,
+    revision: str = "r01",
+    retry_or_repartition: bool = False,
+    active_task_age_hours: float | None = None,
+    timeout_policy_defined: bool = False,
+) -> dict[str, str]:
+    return section3_api_recovery_workflow.recommend_api_recovery_workflow(
+        task_state=task_state,
+        artifact_state=artifact_state,
+        coverage_state=coverage_state,
+        normalization_state=normalization_state,
+        upload_pdf_available=upload_pdf_available,
+        lane=lane,
+        observed_return_name=observed_return_name,
+        project_id=project_id,
+        ordinal=ordinal,
+        page_range=page_range,
+        revision=revision,
+        retry_or_repartition=retry_or_repartition,
+        active_task_age_hours=active_task_age_hours,
+        timeout_policy_defined=timeout_policy_defined,
+    ).as_report_row()
+
+
+def section3_recommend_api_recovery_workflow_from_legacy_rows(
+    coverage_row: dict,
+    page_row: dict | None = None,
+    task_row: dict | None = None,
+    *,
+    lane: str = "api",
+    observed_return_name: str = "",
+    project_id: str = "",
+    ordinal: str = "",
+    page_range=None,
+    revision: str = "r01",
+    retry_or_repartition: bool = False,
+) -> dict[str, str]:
+    return section3_api_recovery_workflow.recommend_api_recovery_workflow_from_legacy_rows(
+        coverage_row,
+        page_row,
+        task_row,
+        lane=lane,
+        observed_return_name=observed_return_name,
+        project_id=project_id,
+        ordinal=ordinal,
+        page_range=page_range,
+        revision=revision,
+        retry_or_repartition=retry_or_repartition,
+    ).as_report_row()
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:

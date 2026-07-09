@@ -377,3 +377,61 @@ S3-LH-031 workflow foundation should stay above token-allocation details
 Architecture.9 intentionally keeps the "big loop / small loop / execution pass"
 visible as contract rows. It does not promote incomplete legacy execution behavior
 into a state-machine authority.
+
+
+## Architecture.10 recovery-routing boundary
+
+Architecture.10 adds pure API recovery workflow routing and return nomenclature
+gates.
+
+It may classify:
+
+```text
+task/artifact/coverage/normalization state
+→ workflow option
+→ operation handles
+→ automation gate
+→ return nomenclature gate
+```
+
+It must not execute:
+
+```text
+submit
+poll
+fetch
+refetch
+retry
+reupload
+normalize
+rename
+migrate
+delete
+```
+
+The state-machine layer is not the workflow. It only recommends among fixed
+workflow/operation handles from architecture.8 and architecture.9.
+
+### Return nomenclature gate
+
+Default future target names are:
+
+```text
+{project_id}__return__{ordinal}__p{start:04d}-p{end:04d}__{lane}__{revision}.zip
+{project_id}__evidence__{ordinal}__p{start:04d}-p{end:04d}__{lane}__{revision}/
+```
+
+Architecture.10 may derive those targets and report ambiguity. It does not
+rename old downloads or normalized evidence folders. Legacy aliases remain
+accepted until a future dry-run nomenclature migration report and explicit apply
+step exist.
+
+### New handles
+
+```text
+S3-LH-032 downloaded API return naming is not yet canonicalized
+S3-LH-033 normalized evidence folder naming may inherit legacy chunk names
+S3-LH-034 retry/repartition returns need revision identity
+S3-LH-035 return item image IDs may not be project/chunk scoped
+S3-LH-036 canonical target derivation should be observable before rename
+```

@@ -6,7 +6,7 @@ assistant_shelf:
   lifecycle: investigation_open
   update_frequency: open_handle
   stage: "3.4"
-  version: "3.4.8.9-architecture.8"
+  version: "3.4.8.9-architecture.10"
   default_selected: true
   review_status: current
   physical_path: docs/investigations/3.4/section3_legacy_assumption_handles.md
@@ -205,6 +205,43 @@ Current status: architecture9 models workflow loops and lane contracts while reu
 Risk: patch may fill low level budget details before workflow and lane collaboration are clear.  
 Future action: treat token allocation as one branch of upload workflow not the whole workflow.  
 Provenance: `user_architecture9_instruction`.
+
+
+
+### S3-LH-032 — downloaded API return naming is not yet canonicalized
+
+Current status: architecture10 classifies return nomenclature without renaming.  
+Risk: task ids or temporary filenames may become hidden identity authority.  
+Future action: default downloaded returns to canonical return nomenclature after preview.  
+Provenance: `user_architecture10_naming_instruction`.
+
+### S3-LH-033 — normalized evidence folder naming may inherit legacy chunk names
+
+Current status: architecture10 accepts legacy aliases and derives canonical targets.  
+Risk: section4 and section5 may depend on old folder names without explicit alias map.  
+Future action: canonical evidence folder name with legacy alias compatibility.  
+Provenance: `user_architecture10_naming_instruction`.
+
+### S3-LH-034 — retry/repartition returns need revision identity
+
+Current status: architecture10 marks retry revision ambiguous as review required.  
+Risk: same page range may produce multiple returns with unclear winner.  
+Future action: explicit revision attempt policy before automatic adoption.  
+Provenance: `user_architecture10_naming_instruction`.
+
+### S3-LH-035 — return item image IDs may not be project/chunk scoped
+
+Current status: architecture10 records image nomenclature as future proposal only.  
+Risk: image and evidence files may collide or lose provenance after normalization.  
+Future action: image evidence nomenclature contract under section3 evidence package.  
+Provenance: `user_architecture10_naming_instruction`.
+
+### S3-LH-036 — canonical target derivation should be observable before rename
+
+Current status: architecture10 derives expected targets but does not rename or move files.  
+Risk: silent rename could break legacy reports or section4 section5 paths.  
+Future action: dry run nomenclature migration report before apply.  
+Provenance: `user_architecture10_naming_instruction`.
 
 
 ## Return

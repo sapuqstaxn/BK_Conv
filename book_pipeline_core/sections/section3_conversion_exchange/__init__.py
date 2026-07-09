@@ -7,6 +7,8 @@ wire classifiers into report builders while still avoiding command extraction.
 Architecture.8 adds API workflow operation and chunk-selection contracts before
 state-machine command orchestration. Architecture.9 adds API upload workflow
 planning contracts and lane-collaboration handles before state recommendations.
+Architecture.10 adds API recovery workflow routing and return nomenclature gates
+without command execution, file renaming, timeout policy, or automatic retry.
 """
 
 from .lanes import ConversionLane
@@ -102,6 +104,26 @@ from .api_upload_workflow_policy import (
     request_batch_contract_rows,
     single_token_pool_item,
 )
+from .return_nomenclature_gate import (
+    ReturnNomenclatureCheck,
+    ReturnNomenclatureGate,
+    ReturnNomenclatureState,
+    classify_return_nomenclature,
+    expected_evidence_stem,
+    expected_return_stem,
+    return_nomenclature_gate_rows,
+    return_nomenclature_state_rows,
+    return_nomenclature_target_row,
+)
+from .api_recovery_workflow import (
+    ApiRecoveryAutomationGate,
+    ApiRecoveryWorkflowOption,
+    ApiRecoveryWorkflowRecommendation,
+    api_recovery_automation_gate_rows,
+    api_recovery_workflow_option_rows,
+    recommend_api_recovery_workflow,
+    recommend_api_recovery_workflow_from_legacy_rows,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -178,6 +200,22 @@ __all__ = [
     "group_assigned_chunks_into_requests",
     "normalise_token_pool_rows",
     "request_batch_contract_rows",
+    "ReturnNomenclatureCheck",
+    "ReturnNomenclatureGate",
+    "ReturnNomenclatureState",
+    "classify_return_nomenclature",
+    "expected_evidence_stem",
+    "expected_return_stem",
+    "return_nomenclature_gate_rows",
+    "return_nomenclature_state_rows",
+    "return_nomenclature_target_row",
+    "ApiRecoveryAutomationGate",
+    "ApiRecoveryWorkflowOption",
+    "ApiRecoveryWorkflowRecommendation",
+    "api_recovery_automation_gate_rows",
+    "api_recovery_workflow_option_rows",
+    "recommend_api_recovery_workflow",
+    "recommend_api_recovery_workflow_from_legacy_rows",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",

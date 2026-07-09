@@ -1,0 +1,26 @@
+{
+  "schema_version": "section3.return_nomenclature_proposal.v1",
+  "pipeline_version": "3.4.8.9-architecture.10",
+  "shelf_kind": "investigation_handle",
+  "stage": "3.4",
+  "status": "active",
+  "mutation_policy": "proposal_only_no_rename",
+  "canonical_patterns": {
+    "chunk_pdf": "{project_id}__chunk__{ordinal}__p{start:04d}-p{end:04d}__{lane}__{revision}.pdf",
+    "return_zip": "{project_id}__return__{ordinal}__p{start:04d}-p{end:04d}__{lane}__{revision}.zip",
+    "evidence_folder": "{project_id}__evidence__{ordinal}__p{start:04d}-p{end:04d}__{lane}__{revision}/",
+    "image_item_tentative": "{project_id}__image__{ordinal}__p{start:04d}-p{end:04d}__{lane}__{revision}__img{image_index:04d}.png"
+  },
+  "examples": {
+    "chunk_pdf": "qedcalc__chunk__003__p0081-p0120__api__r01.pdf",
+    "return_zip": "qedcalc__return__003__p0081-p0120__api__r01.zip",
+    "evidence_folder": "qedcalc__evidence__003__p0081-p0120__api__r01/"
+  },
+  "handles": [
+    "S3-LH-032",
+    "S3-LH-033",
+    "S3-LH-034",
+    "S3-LH-035",
+    "S3-LH-036"
+  ]
+}
