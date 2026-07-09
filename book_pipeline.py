@@ -85,6 +85,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     coverage_state as section3_coverage_state,
     identity_matching as section3_identity_matching,
     legacy_dialects as section3_legacy_dialects,
+    legacy_row_adapters as section3_legacy_row_adapters,
     recovery_policy as section3_recovery_policy,
     report_policy as section3_report_policy,
     report_rows as section3_report_rows,
@@ -1202,6 +1203,23 @@ def section3_classify_recovery_decision(
         upload_pdf_available=upload_pdf_available,
         lane=lane,
     ).as_report_values()
+
+
+def section3_legacy_task_state_status(api_state: str = "", full_zip_url: str = "") -> str:
+    return section3_legacy_row_adapters.legacy_task_state_status(api_state, full_zip_url=full_zip_url)
+
+
+def section3_legacy_api_state_gap_code(coverage_row: dict, page_row: dict | None = None, task_row: dict | None = None) -> str:
+    return section3_legacy_row_adapters.legacy_api_state_gap_code(coverage_row, page_row, task_row)
+
+
+def section3_legacy_recovery_report_values(
+    coverage_row: dict,
+    page_row: dict | None = None,
+    task_row: dict | None = None,
+) -> dict:
+    decision = section3_legacy_row_adapters.legacy_recovery_decision_from_rows(coverage_row, page_row, task_row)
+    return section3_legacy_row_adapters.legacy_recovery_report_values(decision, coverage_row)
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:
@@ -7714,14 +7732,7 @@ def section3_write_api_task_state_report(project: Path) -> list[dict]:
         job = jobs_by_data_id.get(chunk_id, {})
         state = str(result.get("state") or "").strip()
         full_zip_url = str(result.get("full_zip_url") or "").strip()
-        if state == "done" and full_zip_url:
-            task_state_status = "done_has_result_url"
-        elif state == "failed":
-            task_state_status = "failed_retryable"
-        elif state in {"pending", "running", "converting", "waiting-file", "uploading"}:
-            task_state_status = "active"
-        else:
-            task_state_status = "unknown"
+        task_state_status = section3_legacy_row_adapters.legacy_task_state_status(state, full_zip_url=full_zip_url)
         rows.append({
             **meta,
             "chunk_id": chunk_id,
@@ -7761,21 +7772,28 @@ def section3_write_api_page_coverage_report(project: Path, upload_rows: list[dic
         if not observed and total:
             observed = total
         method = "api_progress" if (observed or total) else "unknown"
-        if not result:
-            status = "not_available"
-            missing = expected
-        elif not observed:
-            status = "unknown"
-            missing = ""
-        elif expected and observed >= expected:
-            status = "complete"
-            missing = 0
-        elif observed > 0:
-            status = "truncated" if expected and observed < expected else "partial"
-            missing = max(0, expected - observed) if expected else ""
-        else:
-            status = "unknown"
-            missing = ""
+        task_state = section3_coverage_state.classify_task_state(
+            result.get("state", ""),
+            has_result_url=bool(str(result.get("full_zip_url", "") or "").strip()),
+        )
+        coverage_state = section3_coverage_state.classify_page_coverage(
+            expected_pages=expected,
+            observed_pages=observed,
+            api_state=result.get("state", ""),
+            task_state=task_state,
+        )
+        status = section3_legacy_row_adapters.legacy_page_coverage_status_label(
+            result_exists=bool(result),
+            coverage_state=coverage_state,
+            expected_pages=expected,
+            observed_pages=observed,
+        )
+        missing = section3_legacy_row_adapters.legacy_missing_page_estimate(
+            result_exists=bool(result),
+            coverage_state=coverage_state,
+            expected_pages=expected,
+            observed_pages=observed,
+        )
         rows.append({
             **meta,
             "chunk_id": chunk_id,
@@ -7824,59 +7842,19 @@ def section3_write_api_recovery_classes_report(
                 page_count = int(row.get("page_end", 0)) - int(row.get("page_start", 0)) + 1
             except Exception:
                 page_count = 0
-        current = str(row.get("current_return_status", "")).lower()
-        reason = str(row.get("retry_reason_code", "")).upper()
-        retry = str(row.get("retry_status", "")).lower()
         upload_pdf = str(row.get("upload_pdf_status", ""))
+        current = str(row.get("current_return_status", "")).lower()
         artifact = "usable_return" if current in {"return_available", "adopted_complete", "adopted_partial"} else str(row.get("api_zip_required_files_status", "") or row.get("current_return_status", ""))
         zip_status = str(row.get("api_zip_status", ""))
         coverage_status = str(page_row.get("coverage_status", ""))
         normalized_status = str(row.get("normalized_status", ""))
         api_state = str(row.get("api_task_status") or task_row.get("api_state", ""))
-        recovery_class = "none"
-        next_action = "none"
-        auto = "yes"
-        reason_code = "NONE"
-        if page_count > 200:
-            recovery_class = "section3_repartition_required"
-            next_action = "inspect_source_pdf_and_downscale_partition"
-            auto = "manual_confirmation_required"
-            reason_code = "CHUNK_EXCEEDS_MINERU_PAGE_LIMIT"
-        elif "refetch" in retry or current in {"return_transport_only", "return_partial_api_artifact"} or reason.startswith("API_ZIP_"):
-            recovery_class = "download_refetch"
-            next_action = "clear_and_refetch_zip"
-            auto = "yes"
-            reason_code = reason or "DOWNLOAD_TRANSPORT_FAILED_REFETCH_ZIP"
-        elif coverage_status in {"partial", "truncated"} and api_state.lower() in {"done", "success", "completed"}:
-            recovery_class = "download_refetch"
-            next_action = "clear_and_refetch_zip"
-            auto = "yes"
-            reason_code = "API_DONE_BUT_LOCAL_RETURN_INCOMPLETE"
-        elif coverage_status in {"partial", "truncated"}:
-            recovery_class = "section3_repartition_required"
-            next_action = "inspect_source_pdf_and_downscale_partition"
-            auto = "manual_confirmation_required"
-            reason_code = "API_CONVERSION_TRUNCATED_CHECK_SOURCE"
-        elif current == "return_available":
-            recovery_class = "normalize_pending"
-            next_action = "normalize_available_return"
-            auto = "yes"
-            reason_code = "RETURN_AVAILABLE_NOT_NORMALIZED"
-        elif "failed" in current or reason in {"API_FAILED", "API_TASK_FAILED"} or api_state.lower() == "failed":
-            recovery_class = "section3_repartition_required" if upload_pdf == "available" else "section3_upload_pdf_rebuild_required"
-            next_action = "inspect_source_pdf_and_downscale_partition" if upload_pdf == "available" else "rebuild_section3_upload_pdf"
-            auto = "manual_confirmation_required" if upload_pdf == "available" else "no"
-            reason_code = "API_CONVERSION_FAILED_CHECK_BASE_FILE_DOWNSCALE_PARTITION" if upload_pdf == "available" else "UPLOAD_PDF_MISSING_AFTER_API_FAILED"
-        elif current == "missing" and upload_pdf == "available":
-            recovery_class = "api_retry_same_chunk"
-            next_action = "resubmit_same_chunk"
-            auto = "manual_confirmation_required"
-            reason_code = "MISSING_RETURN_RETRY_CONSUMES_TOKEN"
-        elif upload_pdf != "available" and current in {"missing_return_and_upload_pdf", "missing"}:
-            recovery_class = "section3_upload_pdf_rebuild_required"
-            next_action = "rebuild_section3_upload_pdf"
-            auto = "no"
-            reason_code = "UPLOAD_PDF_MISSING"
+        decision = section3_legacy_row_adapters.legacy_recovery_decision_from_rows(row, page_row, task_row)
+        recovery_values = section3_legacy_row_adapters.legacy_recovery_report_values(decision, row)
+        recovery_class = str(recovery_values.get("recovery_class", "none"))
+        next_action = str(recovery_values.get("next_action", "none"))
+        auto = str(recovery_values.get("auto_action_allowed", "yes"))
+        reason_code = str(recovery_values.get("reason_code", "NONE"))
         rows.append({
             **meta,
             "chunk_id": chunk_id,

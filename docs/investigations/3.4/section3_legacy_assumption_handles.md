@@ -6,7 +6,7 @@ assistant_shelf:
   lifecycle: investigation_open
   update_frequency: open_handle
   stage: "3.4"
-  version: "3.4.8.9-architecture.6"
+  version: "3.4.8.9-architecture.7"
   default_selected: true
   review_status: current
   physical_path: docs/investigations/3.4/section3_legacy_assumption_handles.md
@@ -87,6 +87,38 @@ Future action: replace internal policy with `RecoveryDecision` while mapping bac
 Current status: tolerated planned-manual lane behavior.  
 Risk: system may wrongly expect API-like submit/poll/fetch states from manual returns.  
 Future action: model planned manual acquisition as expected slot plus deposited return plus validation.
+
+
+
+### S3-LH-011 — inline report-builder classification logic
+
+Current status: being adapted through pure classifier wrappers.  
+Risk: report output and recovery behavior are coupled in one function.  
+Future action: use legacy-row adapters until report builders can be extracted safely.
+
+### S3-LH-012 — external CSV labels differ from internal enum names
+
+Current status: tolerated compatibility layer.  
+Risk: cleaning enum names directly could break old CSV consumers, tests, or UI.  
+Future action: keep explicit mapping between internal states and external report labels until a schema revision.
+
+### S3-LH-013 — refetch/retry predicates are behavior gates
+
+Current status: treated as command-behavior gates.  
+Risk: a small classification change can spend tokens or skip a needed recovery.  
+Future action: replace only after parity tests and explicit one-button state-machine policy.
+
+### S3-LH-014 — active/pending API states lack timeout policy
+
+Current status: known missing API lane policy.  
+Risk: API one-button logic may wait forever or retry prematurely when upload/poll/download remains pending.  
+Future action: define timeout/termination policy before command automation changes.
+
+### S3-LH-015 — missing return lacks reupload-then-download orchestration plan
+
+Current status: known missing API lane orchestration.  
+Risk: system can identify a missing return but lacks a complete reupload, poll, fetch, validate loop for that item.  
+Future action: design missing-item state-machine route after classifier integration stabilizes.
 
 ## Return
 

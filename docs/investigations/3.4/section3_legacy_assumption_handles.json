@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.6",
+  "pipeline_version": "3.4.8.9-architecture.7",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -74,6 +74,41 @@
       "current_status": "tolerated_planned_manual_lane_behavior",
       "risk": "system_may_wrongly_expect_api_like_submit_poll_fetch_states_from_manual_returns",
       "future_action": "model_planned_manual_acquisition_as_expected_slot_plus_deposited_return_plus_validation"
+    },
+    {
+      "handle_id": "S3-LH-011",
+      "name": "inline report-builder classification logic",
+      "current_status": "being_adapted_through_pure_classifier_wrappers",
+      "risk": "report_output_and_recovery_behavior_are_coupled",
+      "future_action": "use_legacy_row_adapters_until_report_builders_can_be_extracted_safely"
+    },
+    {
+      "handle_id": "S3-LH-012",
+      "name": "external CSV labels differ from internal enum names",
+      "current_status": "tolerated_compatibility_layer",
+      "risk": "enum_cleanup_could_break_old_csv_consumers_tests_or_ui",
+      "future_action": "keep_explicit_mapping_until_schema_revision"
+    },
+    {
+      "handle_id": "S3-LH-013",
+      "name": "refetch retry predicates are behavior gates",
+      "current_status": "treated_as_command_behavior_gates",
+      "risk": "small_classification_change_can_spend_tokens_or_skip_needed_recovery",
+      "future_action": "replace_only_after_parity_tests_and_explicit_one_button_state_machine_policy"
+    },
+    {
+      "handle_id": "S3-LH-014",
+      "name": "active pending API states lack timeout policy",
+      "current_status": "known_missing_api_lane_policy",
+      "risk": "api_one_button_logic_may_wait_forever_or_retry_prematurely",
+      "future_action": "define_timeout_termination_policy_before_command_automation_changes"
+    },
+    {
+      "handle_id": "S3-LH-015",
+      "name": "missing return lacks reupload then download orchestration plan",
+      "current_status": "known_missing_api_lane_orchestration",
+      "risk": "system_can_identify_missing_return_but_lacks_complete_reupload_poll_fetch_validate_loop",
+      "future_action": "design_missing_item_state_machine_route_after_classifier_integration_stabilizes"
     }
   ]
 }

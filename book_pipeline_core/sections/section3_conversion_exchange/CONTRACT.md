@@ -251,3 +251,40 @@ S3-LH-010 manual/client/web returns bypass API state diagram
 
 Architecture.6 must not move API submit/poll/fetch, normalization, Streamlit UI,
 or legacy adoption behavior.
+
+
+## Architecture.7 classifier-integration boundary
+
+Architecture.7 adds legacy row adapters:
+
+```text
+legacy_row_adapters.py
+```
+
+These adapters may:
+
+- translate old report-row dictionaries into explicit state axes
+- map internal enum states back to legacy CSV labels
+- produce non-behavioral investigation gap codes for unfinished API middle states
+- keep command behavior gates stable while classifier integration begins
+
+These adapters must not:
+
+- submit, poll, fetch, refetch, or retry API work
+- define timeout policy for active/pending API states
+- decide token-spending command behavior without explicit future policy
+- rename files or change report schemas
+
+Legacy handles:
+
+```text
+S3-LH-011 inline report-builder classification logic
+S3-LH-012 external CSV labels differ from internal enum names
+S3-LH-013 refetch/retry predicates are behavior gates
+S3-LH-014 active/pending API states lack timeout policy
+S3-LH-015 missing return lacks reupload-then-download orchestration plan
+```
+
+The old API lane download logic is evidence, not authority. Architecture.7 records
+unsupported middle states as handles instead of silently inventing one-button
+behavior.

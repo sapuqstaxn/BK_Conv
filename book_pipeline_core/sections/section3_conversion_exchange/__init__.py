@@ -2,7 +2,8 @@
 
 Architecture.3 provides importable identity, nomenclature, lifecycle, lane, and
 report-schema contracts. Architecture.5 adds compact report-policy helpers. Architecture.6 adds pure
-coverage/recovery state classifiers while still avoiding command behavior movement.
+coverage/recovery state classifiers. Architecture.7 adds legacy row adapters to
+wire classifiers into report builders while still avoiding command extraction.
 """
 
 from .lanes import ConversionLane
@@ -29,6 +30,15 @@ from .naming import (
     parse_page_range_handle,
     parse_project_scoped_dir,
     parse_project_scoped_filename,
+)
+from .legacy_row_adapters import (
+    legacy_api_state_gap_code,
+    legacy_missing_page_estimate,
+    legacy_page_coverage_status_label,
+    legacy_recovery_decision_from_rows,
+    legacy_recovery_report_values,
+    legacy_state_axes_from_rows,
+    legacy_task_state_status,
 )
 from .report_policy import (
     compact_path_reference,
@@ -57,6 +67,13 @@ __all__ = [
     "classify_recovery_class",
     "classify_task_state",
     "lane_tracks_api_middle_states",
+    "legacy_api_state_gap_code",
+    "legacy_missing_page_estimate",
+    "legacy_page_coverage_status_label",
+    "legacy_recovery_decision_from_rows",
+    "legacy_recovery_report_values",
+    "legacy_state_axes_from_rows",
+    "legacy_task_state_status",
     "ConversionObjectIdentity",
     "FileNomenclature",
     "NomenclatureCheck",
