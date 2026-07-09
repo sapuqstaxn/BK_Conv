@@ -82,6 +82,8 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
 )
 
 from book_pipeline_core.sections.section3_conversion_exchange import (
+    api_upload_workflow as section3_api_upload_workflow,
+    api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
     chunk_selection as section3_chunk_selection,
     coverage_state as section3_coverage_state,
@@ -1263,6 +1265,107 @@ def section3_api_legacy_cli_hint_row(operation: str) -> dict[str, str]:
 
 def section3_api_operations_for_legacy_command(command_name: str) -> tuple[str, ...]:
     return section3_legacy_api_operation_adapters.operations_for_legacy_command(command_name)
+
+
+def section3_api_upload_loop_contract_rows() -> list[dict[str, str]]:
+    return section3_api_upload_workflow.upload_loop_contract_rows()
+
+
+def section3_api_upload_lane_contract_rows() -> list[dict[str, str]]:
+    return section3_api_upload_workflow.upload_lane_contract_rows()
+
+
+def section3_api_upload_batching_policy_row(
+    max_files: int = 50,
+    target_pages: int = 200,
+    max_pages: int = 240,
+    max_pages_per_file: int = 200,
+) -> dict[str, str]:
+    return section3_api_upload_workflow.ApiUploadBatchingPolicy(
+        max_files=max_files,
+        target_pages=target_pages,
+        max_pages=max_pages,
+        max_pages_per_file=max_pages_per_file,
+    ).as_contract_row()
+
+
+def section3_api_upload_batch_risk_status(
+    chunk_count: int,
+    total_pages: int,
+    *,
+    max_files: int = 50,
+    target_pages: int = 200,
+    max_pages: int = 240,
+) -> str:
+    policy = section3_api_upload_workflow.ApiUploadBatchingPolicy(
+        max_files=max_files,
+        target_pages=target_pages,
+        max_pages=max_pages,
+    )
+    return section3_api_upload_workflow.batch_risk_status(chunk_count, total_pages, policy).value
+
+
+def section3_api_upload_batch_continuation_gate(
+    batch_statuses: list[str] | tuple[str, ...],
+    *,
+    remaining_batch_count: int = 0,
+) -> str:
+    return section3_api_upload_workflow.classify_batch_continuation_gate(
+        batch_statuses,
+        remaining_batch_count=remaining_batch_count,
+    ).value
+
+
+def section3_api_upload_plan_summary_row(
+    source_scope: str,
+    lane: str,
+    assignment_rows: list[dict],
+    request_batches: list[dict],
+    *,
+    token_count: int = 0,
+    gate_status: str = "",
+    notes_code: str = "",
+) -> dict[str, str]:
+    plan = section3_api_upload_workflow.summarize_upload_workflow_plan(
+        source_scope=source_scope,
+        lane=lane,
+        assignment_rows=assignment_rows,
+        request_batches=request_batches,
+        token_count=token_count,
+        gate_status=gate_status or None,
+        notes_code=notes_code,
+    )
+    return plan.as_summary_row()
+
+
+def section3_api_request_batch_contract_rows(
+    assigned_chunks: list[dict],
+    *,
+    max_files: int = 50,
+    target_pages: int = 200,
+    max_pages: int = 240,
+) -> list[dict[str, str]]:
+    return section3_api_upload_workflow_policy.request_batch_contract_rows(
+        assigned_chunks,
+        max_files=max_files,
+        target_pages=target_pages,
+        max_pages=max_pages,
+    )
+
+
+def section3_api_group_assigned_chunks_by_token_into_requests(
+    assigned_chunks: list[dict],
+    *,
+    max_files: int = 50,
+    target_pages: int = 200,
+    max_pages: int = 240,
+) -> list[dict]:
+    return section3_api_upload_workflow_policy.group_assigned_chunks_by_token_into_requests(
+        assigned_chunks,
+        max_files=max_files,
+        target_pages=target_pages,
+        max_pages=max_pages,
+    )
 
 
 def section3_operation_role(item_kind: str, operation: str = "") -> str:

@@ -5,7 +5,8 @@ report-schema contracts. Architecture.5 adds compact report-policy helpers. Arch
 coverage/recovery state classifiers. Architecture.7 adds legacy row adapters to
 wire classifiers into report builders while still avoiding command extraction.
 Architecture.8 adds API workflow operation and chunk-selection contracts before
-state-machine command orchestration.
+state-machine command orchestration. Architecture.9 adds API upload workflow
+planning contracts and lane-collaboration handles before state recommendations.
 """
 
 from .lanes import ConversionLane
@@ -75,6 +76,32 @@ from .legacy_api_operation_adapters import (
     operations_for_legacy_command,
     primary_legacy_command_for_operation,
 )
+from .api_upload_workflow import (
+    ApiUploadBatchRisk,
+    ApiUploadBatchingPolicy,
+    ApiUploadGate,
+    ApiUploadLoopRole,
+    ApiUploadWorkflowPlan,
+    UploadLaneWorkflowContract,
+    UploadWorkflowChunk,
+    batch_risk_status,
+    chunk_from_upload_row,
+    classify_batch_continuation_gate,
+    get_upload_lane_contract,
+    summarize_upload_workflow_plan,
+    upload_lane_contract_rows,
+    upload_loop_contract_rows,
+)
+from .api_upload_workflow_policy import (
+    TokenPoolItem,
+    allocate_chunks_to_tokens,
+    enabled_token_budget_count,
+    group_assigned_chunks_by_token_into_requests,
+    group_assigned_chunks_into_requests,
+    normalise_token_pool_rows,
+    request_batch_contract_rows,
+    single_token_pool_item,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -133,6 +160,28 @@ __all__ = [
     "operations_for_legacy_command",
     "parse_chunk_selector",
     "primary_legacy_command_for_operation",
+    "ApiUploadBatchRisk",
+    "ApiUploadBatchingPolicy",
+    "ApiUploadGate",
+    "ApiUploadLoopRole",
+    "ApiUploadWorkflowPlan",
+    "TokenPoolItem",
+    "UploadLaneWorkflowContract",
+    "UploadWorkflowChunk",
+    "allocate_chunks_to_tokens",
+    "batch_risk_status",
+    "chunk_from_upload_row",
+    "classify_batch_continuation_gate",
+    "enabled_token_budget_count",
+    "get_upload_lane_contract",
+    "group_assigned_chunks_by_token_into_requests",
+    "group_assigned_chunks_into_requests",
+    "normalise_token_pool_rows",
+    "request_batch_contract_rows",
+    "single_token_pool_item",
+    "summarize_upload_workflow_plan",
+    "upload_lane_contract_rows",
+    "upload_loop_contract_rows",
     "selection_filter_values",
     "selection_has_unresolved_tokens",
     "workflow_preset_contract_rows",

@@ -332,3 +332,48 @@ Architecture.8 preserves old buttons/commands as compatibility surfaces. Future 
 work may hide them inside an advanced panel only after named workflow options and
 state recommendations are explicit.
 
+
+
+## Architecture.9 API upload-workflow planning boundary
+
+Architecture.9 adds pure upload-workflow planning contracts:
+
+```text
+api_upload_workflow.py
+api_upload_workflow_policy.py
+```
+
+These helpers may:
+
+- name the stable upload workflow loops
+- describe token allocation as capacity planning, not recovery judgement
+- describe request-batch grouping by page/file limits
+- define lane-collaboration contracts for API, planned-manual, and external lanes
+- classify batch-continuation gates as unresolved policy when an earlier batch failed
+- summarize an upload workflow plan without writing files or calling the network
+- keep handle provenance visible in docs and code pointers
+
+These helpers must not:
+
+- submit, poll, fetch, refetch, retry, reupload, or normalize
+- decide timeout policy
+- continue after failed/pending batches automatically
+- spend token quota
+- replace old CLI/button behavior
+- change existing report schemas
+- make manual lane depend on API token state
+
+Legacy handles:
+
+```text
+S3-LH-026 API batch-failure termination policy is undefined
+S3-LH-027 token accommodation is upload planning, not recovery judgement
+S3-LH-028 manual upload can reuse partition/batch plan without API token state
+S3-LH-029 one-button API means named workflow preset, not universal recovery
+S3-LH-030 handle provenance should live in durable handle files, not memory
+S3-LH-031 workflow foundation should stay above token-allocation details
+```
+
+Architecture.9 intentionally keeps the "big loop / small loop / execution pass"
+visible as contract rows. It does not promote incomplete legacy execution behavior
+into a state-machine authority.

@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.8",
+  "pipeline_version": "3.4.8.9-architecture.9",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -144,6 +144,54 @@
       "current_status": "manageable_non_executing_workflow_presets_defined",
       "risk": "one_universal_button_can_silently_absorb_unrelated_cases",
       "future_action": "expose_named_fixed_workflow_options_before_connecting_state_machine_recommendations"
+    },
+    {
+      "handle_id": "S3-LH-026",
+      "name": "API batch-failure termination policy is undefined",
+      "current_status": "architecture9_records_gate_vocabulary_only",
+      "risk": "future_workflow_may_continue_after_failed_batch_without_user_awareness",
+      "future_action": "define_explicit_gate_before_automatic_multi_batch_continuation",
+      "provenance": "architecture9_api_upload_workflow_plan_contract"
+    },
+    {
+      "handle_id": "S3-LH-027",
+      "name": "token accommodation is upload planning, not recovery judgement",
+      "current_status": "capacity_planning_helpers_are_pure_and_network_free",
+      "risk": "state_machine_may_mix_token_capacity_with_failure_recovery",
+      "future_action": "keep_upload_planning_helpers_separate_from_recovery_recommender",
+      "provenance": "architecture9_api_upload_workflow_plan_contract"
+    },
+    {
+      "handle_id": "S3-LH-028",
+      "name": "manual upload can reuse partition and batch plan without API token state",
+      "current_status": "lane_contract_declares_manual_can_share_plan_but_human_owns_middle_states",
+      "risk": "api_specific_workflow_may_wrongly_absorb_manual_lane",
+      "future_action": "keep_api_upload_plan_and_manual_upload_plan_shareable_but_lane_aware",
+      "provenance": "architecture9_api_upload_workflow_plan_contract"
+    },
+    {
+      "handle_id": "S3-LH-029",
+      "name": "one-button API means named workflow preset, not universal recovery",
+      "current_status": "architecture8_presets_and_architecture9_workflow_loops_are_non_executing_contracts",
+      "risk": "broad_one_button_hides_untested_states",
+      "future_action": "expose_manageable_fixed_workflow_options_before_state_machine_automation",
+      "provenance": "architecture9_api_upload_workflow_plan_contract"
+    },
+    {
+      "handle_id": "S3-LH-030",
+      "name": "handle provenance should live in durable handle files",
+      "current_status": "dedicated_api_workflow_handle_md_and_json_added",
+      "risk": "uncertain_assumptions_stay_only_in_chat_memory_or_inline_code",
+      "future_action": "deposit_future_uncertain_api_workflow_assumptions_in_handle_ledgers",
+      "provenance": "user_architecture9_instruction"
+    },
+    {
+      "handle_id": "S3-LH-031",
+      "name": "workflow foundation should stay above token-allocation details",
+      "current_status": "architecture9_models_workflow_loops_and_lane_contracts_while_reusing_token_helpers",
+      "risk": "patch_may_fill_low_level_budget_details_before_workflow_and_lane_collaboration_are_clear",
+      "future_action": "treat_token_allocation_as_one_branch_of_upload_workflow_not_the_whole_workflow",
+      "provenance": "user_architecture9_instruction"
     }
   ]
 }
