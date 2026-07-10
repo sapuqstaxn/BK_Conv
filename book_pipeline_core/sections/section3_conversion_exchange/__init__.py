@@ -14,7 +14,9 @@ profiles so state-decision presentation remains patchable. Architecture.12 adds
 lane movement mediation contracts so repeatable code surfaces, not labels alone,
 carry API/manual/adoption workflow movement under legacy overlap. Architecture.13
 adds API lane practice rows with rehearsal and debugging modes so fixed patterns
-can be recorded without trapping manual investigation.
+can be recorded without trapping manual investigation. Architecture.14 adds
+return stewardship and patch-corridor candidate reports so temporary
+user-assistant fixes are recorded before any status/report/evidence mutation.
 """
 
 from .lanes import ConversionLane
@@ -169,6 +171,19 @@ from .api_lane_practice import (
     build_api_lane_practice_rows,
     summarize_api_lane_practice_rows,
 )
+from .return_stewardship import (
+    RETURN_STEWARDSHIP_SCHEMA_VERSION,
+    PatchCandidateType,
+    PatchCorridorState,
+    ReturnStewardshipSurface,
+    build_external_orphan_adoption_deferred_rows,
+    build_manual_return_deposit_candidate_rows,
+    build_patch_corridor_candidate_rows,
+    build_registered_return_coverage_rows,
+    build_return_stewardship_report_set,
+    build_return_stewardship_rows,
+    summarize_return_stewardship_rows,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -292,6 +307,17 @@ __all__ = [
     "build_api_lane_practice_row",
     "build_api_lane_practice_rows",
     "summarize_api_lane_practice_rows",
+    "RETURN_STEWARDSHIP_SCHEMA_VERSION",
+    "PatchCandidateType",
+    "PatchCorridorState",
+    "ReturnStewardshipSurface",
+    "build_external_orphan_adoption_deferred_rows",
+    "build_manual_return_deposit_candidate_rows",
+    "build_patch_corridor_candidate_rows",
+    "build_registered_return_coverage_rows",
+    "build_return_stewardship_report_set",
+    "build_return_stewardship_rows",
+    "summarize_return_stewardship_rows",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",

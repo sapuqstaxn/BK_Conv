@@ -195,6 +195,69 @@ SECTION3_API_LANE_DEBUG_QUESTION_FIELDS = [
     "suggested_observation_surface", "handles",
 ]
 
+
+SECTION3_RETURN_STEWARDSHIP_SCHEMA_VERSION = "section3.return_stewardship.v1"
+
+SECTION3_RETURN_STEWARDSHIP_MAP_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "stewardship_row_id", "project_id", "chunk_id", "upload_index", "lane",
+    "registered_scope", "registered_status",
+    "current_return_status", "upload_pdf_status", "return_shape",
+    "normalized_status", "evidence_status",
+    "recommended_action", "retry_status", "retry_reason_code",
+    "stewardship_surface", "coverage_boundary", "coverage_note",
+    "normalization_boundary", "evidence_boundary", "old_report_boundary",
+    "practice_row_id", "practice_mode", "practice_confidence", "practice_pattern_code",
+    "patch_corridor_state", "patch_candidate_type", "target_report_or_form",
+    "proposed_reentry_chain", "evidence_required", "danger_level",
+    "manual_confirmation_required", "mutation_allowed", "token_spend_allowed",
+    "apply_allowed", "external_orphan_policy", "handles", "notes_code",
+]
+
+SECTION3_REGISTERED_RETURN_COVERAGE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "project_id", "chunk_id", "upload_index", "registered_status",
+    "current_return_status", "upload_pdf_status",
+    "coverage_boundary", "normalization_boundary", "evidence_boundary",
+    "patch_candidate_type", "proposed_reentry_chain", "handles", "notes_code",
+]
+
+SECTION3_PATCH_CORRIDOR_CANDIDATE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "patch_candidate_id", "stewardship_row_id",
+    "project_id", "chunk_id", "upload_index",
+    "patch_corridor_state", "patch_candidate_type", "target_report_or_form",
+    "current_obstruction", "proposed_reentry_chain", "evidence_required",
+    "danger_level", "manual_confirmation_required",
+    "mutation_allowed", "token_spend_allowed", "apply_allowed",
+    "rehearsal_feedback_target", "handles", "notes_code",
+]
+
+SECTION3_MANUAL_RETURN_DEPOSIT_CANDIDATE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "deposit_candidate_id", "project_id", "chunk_id", "upload_index",
+    "registered_status", "current_return_status",
+    "expected_chunk_identity", "expected_deposit_surface", "evidence_required",
+    "proposed_reentry_chain", "danger_level", "manual_confirmation_required",
+    "mutation_allowed", "token_spend_allowed", "apply_allowed",
+    "handles", "notes_code",
+]
+
+SECTION3_EXTERNAL_ORPHAN_ADOPTION_DEFERRED_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "deferred_row_id", "project_id",
+    "source_group", "source_adapter", "artifact_mode", "identity_match_status",
+    "status", "chunk_count", "file_count", "total_bytes",
+    "deferred_reason", "adoption_boundary", "required_future_forms",
+    "mutation_allowed", "token_spend_allowed", "apply_allowed",
+    "handles", "notes_code",
+]
+
+SECTION3_RETURN_STEWARDSHIP_SUMMARY_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "summary_key", "summary_value", "row_count", "notes",
+]
+
 SECTION3_API_RUN_PREVIEW_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "preview_id", "run_scope", "run_mode", "token_alias", "candidate_chunk_count",

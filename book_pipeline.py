@@ -67,6 +67,12 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_API_LANE_DEBUG_QUESTION_FIELDS,
     SECTION3_API_LANE_PRACTICE_FIELDS,
     SECTION3_API_LANE_PRACTICE_SUMMARY_FIELDS,
+    SECTION3_EXTERNAL_ORPHAN_ADOPTION_DEFERRED_FIELDS,
+    SECTION3_MANUAL_RETURN_DEPOSIT_CANDIDATE_FIELDS,
+    SECTION3_PATCH_CORRIDOR_CANDIDATE_FIELDS,
+    SECTION3_REGISTERED_RETURN_COVERAGE_FIELDS,
+    SECTION3_RETURN_STEWARDSHIP_MAP_FIELDS,
+    SECTION3_RETURN_STEWARDSHIP_SUMMARY_FIELDS,
     SECTION3_LANE_MEDIATION_MAP_FIELDS,
     SECTION3_LANE_SERVICE_FIELDS,
     SECTION3_MEDIATING_FORM_FIELDS,
@@ -94,6 +100,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     api_recovery_preview_profiles as section3_api_recovery_preview_profiles,
     api_recovery_workflow as section3_api_recovery_workflow,
     api_lane_practice as section3_api_lane_practice,
+    return_stewardship as section3_return_stewardship,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
@@ -1560,6 +1567,30 @@ def section3_api_lane_debug_questions_path(project: Path) -> Path:
     return section3_reports_dir(project) / "section3_api_lane_debug_questions.csv"
 
 
+def section3_return_stewardship_map_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_return_stewardship_map.csv"
+
+
+def section3_registered_return_coverage_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_registered_return_coverage.csv"
+
+
+def section3_patch_corridor_candidates_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_patch_corridor_candidates.csv"
+
+
+def section3_manual_return_deposit_candidates_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_manual_return_deposit_candidates.csv"
+
+
+def section3_external_orphan_adoption_deferred_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_external_orphan_adoption_deferred.csv"
+
+
+def section3_return_stewardship_summary_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_return_stewardship_summary.csv"
+
+
 def section3_build_api_lane_practice_rows(
     preview_rows: list[dict],
     *,
@@ -1592,6 +1623,30 @@ def section3_api_lane_debug_question_rows(rows: list[dict]) -> list[dict[str, st
     meta = section3_report_meta()
     return section3_api_lane_practice.build_api_lane_debug_question_rows(
         rows,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_build_return_stewardship_report_set(
+    coverage_rows: list[dict],
+    *,
+    object_rows: list[dict] | None = None,
+    queue_rows: list[dict] | None = None,
+    practice_rows: list[dict] | None = None,
+    return_group_rows: list[dict] | None = None,
+    exception_rows: list[dict] | None = None,
+    project_id: str = "",
+) -> dict[str, list[dict[str, str]]]:
+    meta = section3_report_meta()
+    return section3_return_stewardship.build_return_stewardship_report_set(
+        coverage_rows,
+        object_rows=object_rows or [],
+        queue_rows=queue_rows or [],
+        practice_rows=practice_rows or [],
+        return_group_rows=return_group_rows or [],
+        exception_rows=exception_rows or [],
+        project_id=project_id,
         pipeline_version=meta["pipeline_version"],
         generated_at=meta["generated_at"],
     )
@@ -1781,6 +1836,97 @@ def section3_write_api_lane_practice(
         "debugging_count": debugging_count,
         "debug_question_count": len(debug_rows),
         "refreshed_preview": refreshed_preview,
+    }
+
+
+
+
+def section3_write_return_stewardship(
+    project: Path,
+    *,
+    refresh_status: bool = False,
+    refresh_practice: bool = False,
+    refresh_preview: bool = False,
+    profile: str = "prototype_safe",
+    profile_json: str = "",
+    lane: str = "api",
+) -> dict:
+    """Write Architecture.14 return-stewardship and patch-corridor reports.
+
+    This command is report-only.  Optional refreshes regenerate existing status
+    and practice reports, but no patch candidate is applied and no evidence,
+    report, or status row is mutated by this function.
+    """
+    project = Path(project)
+    reports_dir = section3_reports_dir(project)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    refreshed_status = False
+    refreshed_practice = False
+    if refresh_status:
+        section3_write_return_status_reports(project, source_command="section3-return-stewardship")
+        refreshed_status = True
+
+    if refresh_practice:
+        section3_write_api_lane_practice(
+            project,
+            profile=profile,
+            profile_json=profile_json,
+            lane=lane,
+            refresh_preview=refresh_preview,
+            refresh_status=False,
+        )
+        refreshed_practice = True
+
+    coverage_path = reports_dir / "section3_upload_coverage.csv"
+    objects_path = reports_dir / "section3_return_objects.csv"
+    queue_path = reports_dir / "section3_reupload_queue.csv"
+    groups_path = reports_dir / "section3_return_groups.csv"
+    exceptions_path = reports_dir / "section3_exceptions.csv"
+    practice_path = section3_api_lane_practice_path(project)
+
+    report_set = section3_build_return_stewardship_report_set(
+        read_csv(coverage_path),
+        object_rows=read_csv(objects_path),
+        queue_rows=read_csv(queue_path),
+        practice_rows=read_csv(practice_path),
+        return_group_rows=read_csv(groups_path),
+        exception_rows=read_csv(exceptions_path),
+        project_id=project.name,
+    )
+
+    stewardship_path = section3_return_stewardship_map_path(project)
+    registered_path = section3_registered_return_coverage_path(project)
+    patch_path = section3_patch_corridor_candidates_path(project)
+    manual_path = section3_manual_return_deposit_candidates_path(project)
+    orphan_path = section3_external_orphan_adoption_deferred_path(project)
+    summary_path = section3_return_stewardship_summary_path(project)
+
+    write_csv(stewardship_path, report_set["stewardship"], SECTION3_RETURN_STEWARDSHIP_MAP_FIELDS)
+    write_csv(registered_path, report_set["registered_coverage"], SECTION3_REGISTERED_RETURN_COVERAGE_FIELDS)
+    write_csv(patch_path, report_set["patch_candidates"], SECTION3_PATCH_CORRIDOR_CANDIDATE_FIELDS)
+    write_csv(manual_path, report_set["manual_deposit_candidates"], SECTION3_MANUAL_RETURN_DEPOSIT_CANDIDATE_FIELDS)
+    write_csv(orphan_path, report_set["external_orphan_deferred"], SECTION3_EXTERNAL_ORPHAN_ADOPTION_DEFERRED_FIELDS)
+    write_csv(summary_path, report_set["summary"], SECTION3_RETURN_STEWARDSHIP_SUMMARY_FIELDS)
+    section3_write_report_registry(
+        project,
+        [stewardship_path, registered_path, patch_path, manual_path, orphan_path, summary_path],
+        "section3-return-stewardship",
+    )
+
+    return {
+        "stewardship_path": stewardship_path,
+        "registered_path": registered_path,
+        "patch_path": patch_path,
+        "manual_path": manual_path,
+        "orphan_path": orphan_path,
+        "summary_path": summary_path,
+        "row_count": len(report_set["stewardship"]),
+        "patch_candidate_count": len(report_set["patch_candidates"]),
+        "manual_deposit_candidate_count": len(report_set["manual_deposit_candidates"]),
+        "external_orphan_deferred_count": len(report_set["external_orphan_deferred"]),
+        "refreshed_status": refreshed_status,
+        "refreshed_practice": refreshed_practice,
     }
 
 
@@ -3333,6 +3479,38 @@ def command_section3_api_lane_practice(args) -> None:
     print(f"Debug questions: {summary['debug_path']}")
     if not summary["row_count"]:
         print("No preview rows were found. Run section3-api-recovery-preview first, or use --refresh-preview.")
+
+
+
+
+def command_section3_return_stewardship(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_return_stewardship(
+        project,
+        refresh_status=bool(getattr(args, "refresh_status", False)),
+        refresh_practice=bool(getattr(args, "refresh_practice", False)),
+        refresh_preview=bool(getattr(args, "refresh_preview", False)),
+        profile=getattr(args, "profile", "prototype_safe"),
+        profile_json=getattr(args, "profile_json", ""),
+        lane=getattr(args, "lane", "api"),
+    )
+    print(
+        "Section 3 return stewardship wrote "
+        f"{summary['row_count']} registered row(s), "
+        f"{summary['patch_candidate_count']} patch corridor candidate(s), "
+        f"{summary['manual_deposit_candidate_count']} manual deposit candidate(s), "
+        f"{summary['external_orphan_deferred_count']} external orphan/adoption deferred row(s)."
+    )
+    print(f"Stewardship: {summary['stewardship_path']}")
+    print(f"Registered coverage: {summary['registered_path']}")
+    print(f"Patch corridor candidates: {summary['patch_path']}")
+    print(f"Manual return deposits: {summary['manual_path']}")
+    print(f"External orphan deferred: {summary['orphan_path']}")
+    print(f"Summary: {summary['summary_path']}")
+    if not summary["row_count"]:
+        print("No registered coverage rows were found. Run section3-return-status first, or use --refresh-status.")
+    if summary["patch_candidate_count"]:
+        print("Patch corridor rows are candidate-only. No status/report/evidence mutation was performed.")
 
 
 
@@ -16193,6 +16371,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--refresh-preview", action="store_true", help="Regenerate recovery preview before building practice rows.")
     p.add_argument("--refresh-status", action="store_true", help="Regenerate return-status reports before refreshing preview.")
     p.set_defaults(func=command_section3_api_lane_practice)
+
+    p = sub.add_parser("section3-return-stewardship", help="Write report-only Section 3 return stewardship and patch-corridor reports.")
+    p.add_argument("--project", default=".")
+    p.add_argument("--profile", default="prototype_safe", help="Preview profile used if --refresh-practice/--refresh-preview is supplied.")
+    p.add_argument("--profile-json", default="", help="Optional JSON profile file used if --refresh-practice/--refresh-preview is supplied.")
+    p.add_argument("--lane", choices=["api", "manual", "external"], default="api")
+    p.add_argument("--refresh-status", action="store_true", help="Regenerate Section 3 return-status reports before stewardship.")
+    p.add_argument("--refresh-practice", action="store_true", help="Regenerate API lane practice reports before stewardship.")
+    p.add_argument("--refresh-preview", action="store_true", help="Regenerate recovery preview while refreshing practice.")
+    p.set_defaults(func=command_section3_return_stewardship)
 
 
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")

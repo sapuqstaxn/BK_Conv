@@ -304,6 +304,46 @@
       "risk": "manager_may_smoke_test_unchanged_repo_if_package_shape_plans_or_stages_zero_files",
       "future_action": "install_managers_must_validate_root_version_json_and_nonzero_staged_file_plan_before_smoke_or_commit",
       "provenance": "arch12_manager_dock_handoff_note"
+    },
+    {
+      "handle_id": "S3-LH-046",
+      "name": "temporary user-assistant patches require a recorded corridor before mutation",
+      "current_status": "architecture14_emits_candidate_only_patch_corridor_rows_before_any_override_manual_deposit_evidence_movement_report_update_or_cleanup_exists",
+      "risk": "emergency_fixes_may_silently_change_generated_reports_or_chunk_status_and_make_later_automation_debugging_impossible_to_audit",
+      "future_action": "require_a_staged_patch_ledger_and_explicit_confirmation_before_any_candidate_can_become_an_applied_patch",
+      "provenance": "user_architecture14_patch_corridor_instruction"
+    },
+    {
+      "handle_id": "S3-LH-047",
+      "name": "status overrides and manual return deposits are different patch types",
+      "current_status": "architecture14_separates_status_override_candidates_from_manual_return_deposit_candidates",
+      "risk": "changing_system_interpretation_and_changing_material_evidence_availability_have_different_danger_levels_but_can_look_like_the_same_manual_fix",
+      "future_action": "keep_separate_ledgers_evidence_requirements_and_gates_for_status_interpretation_versus_return_deposit",
+      "provenance": "user_architecture14_patch_corridor_instruction"
+    },
+    {
+      "handle_id": "S3-LH-048",
+      "name": "registered missing returns are not external orphans",
+      "current_status": "architecture14_treats_missing_failed_and_not_there_returns_that_belong_to_upload_queue_rows_as_registered_return_states",
+      "risk": "calling_registered_queue_gaps_orphans_may_bypass_existing_chunk_identity_and_system_nomenclature",
+      "future_action": "reserve_orphan_adoption_for_outside_register_artifacts_that_require_naming_porting_and_report_registration",
+      "provenance": "user_architecture14_orphan_distinction"
+    },
+    {
+      "handle_id": "S3-LH-049",
+      "name": "old reports remain historical; overrides live in a separate ledger",
+      "current_status": "architecture14_records_old_report_stewardship_boundaries_without_editing_generated_reports_in_place",
+      "risk": "direct_report_edits_can_erase_the_path_by_which_a_status_was_produced_and_break_rehearsal_debug_learning",
+      "future_action": "represent_corrections_as_override_deposit_stewardship_rows_then_regenerate_downstream_reports",
+      "provenance": "user_architecture14_patch_corridor_instruction"
+    },
+    {
+      "handle_id": "S3-LH-050",
+      "name": "external orphan/adoption is deferred until naming and report registration exist",
+      "current_status": "architecture14_emits_deferred_rows_for_outside_register_artifacts_and_does_not_adopt_them",
+      "risk": "name_matching_alone_may_attach_files_without_durable_chunk_identity_evidence_policy_or_report_registration",
+      "future_action": "define_external_adoption_porting_canonical_naming_alias_records_and_report_registration_before_apply",
+      "provenance": "user_architecture14_orphan_distinction"
     }
   ]
 }

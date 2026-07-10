@@ -320,3 +320,39 @@ Risk: manager may smoke test unchanged repo if package shape plans or stages zer
 Future action: install managers must validate root version json and nonzero staged file plan before smoke or commit.  
 Provenance: `arch12_manager_dock_handoff_note`.
 
+
+### S3-LH-046 — temporary user-assistant patches require a recorded corridor before mutation
+
+Current status: architecture14 emits candidate-only patch corridor rows before any override, manual deposit, evidence movement, report update, or cleanup exists.  
+Risk: emergency fixes may silently change generated reports or chunk status and make later automation/debugging impossible to audit.  
+Future action: require a staged patch ledger and explicit confirmation before any candidate can become an applied patch.  
+Provenance: `user_architecture14_patch_corridor_instruction`.
+
+### S3-LH-047 — status overrides and manual return deposits are different patch types
+
+Current status: architecture14 separates status override candidates from manual return deposit candidates.  
+Risk: changing system interpretation and changing material evidence availability have different danger levels but can look like the same manual fix.  
+Future action: keep separate ledgers, evidence requirements, and gates for status interpretation versus return deposit.  
+Provenance: `user_architecture14_patch_corridor_instruction`.
+
+### S3-LH-048 — registered missing returns are not external orphans
+
+Current status: architecture14 treats missing, failed, and not-there returns that belong to upload queue rows as registered return states.  
+Risk: calling registered queue gaps orphans may bypass existing chunk identity and system nomenclature.  
+Future action: reserve orphan/adoption for outside-register artifacts that require naming, porting, and report registration.  
+Provenance: `user_architecture14_orphan_distinction`.
+
+### S3-LH-049 — old reports remain historical; overrides live in a separate ledger
+
+Current status: architecture14 records old-report stewardship boundaries without editing generated reports in place.  
+Risk: direct report edits can erase the path by which a status was produced and break rehearsal/debug learning.  
+Future action: represent corrections as override/deposit/stewardship rows, then regenerate downstream reports.  
+Provenance: `user_architecture14_patch_corridor_instruction`.
+
+### S3-LH-050 — external orphan/adoption is deferred until naming and report registration exist
+
+Current status: architecture14 emits deferred rows for outside-register artifacts and does not adopt them.  
+Risk: name matching alone may attach files without durable chunk identity, evidence policy, or report registration.  
+Future action: define external adoption porting, canonical naming, alias records, and report registration before apply.  
+Provenance: `user_architecture14_orphan_distinction`.
+

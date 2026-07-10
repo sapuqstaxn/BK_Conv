@@ -568,3 +568,71 @@ S3-LH-044 debug rows may graduate into rehearsal but must not be forced into fix
 S3-LH-045 successful smoke test is not installation proof unless package staged real file changes
 ```
 
+
+
+## Architecture.14 return stewardship and patch corridor boundary
+
+Architecture.14 adds a report-only return stewardship surface:
+
+```text
+return_stewardship.py
+section3-return-stewardship
+```
+
+It reads existing registered Section 3 reports and classifies the post-upload
+state before any temporary user-assistant patch can be staged.  The intent is to
+keep emergency fixes visible and reversible instead of silently editing generated
+reports or chunk status.
+
+Architecture.14 separates two cases that should not share the same danger level:
+
+```text
+registered missing/failed/not-there returns:
+  already belong to the upload queue and inherit system nomenclature
+
+external orphan/adoption candidates:
+  outside the register, requiring future identity, naming, report registration,
+  and evidence adoption design
+```
+
+The stewardship layer may:
+
+- read upload coverage, return object, reupload queue, return group, exception,
+  and API lane practice reports
+- classify return coverage, normalization, evidence, and old-report boundaries
+- emit candidate-only patch corridor rows
+- emit manual return deposit candidate rows for registered chunks
+- defer outside-register orphan/adoption rows
+- summarize stewardship surfaces and danger levels
+
+The stewardship layer must not:
+
+- change chunk status
+- apply overrides
+- manually deposit returns
+- move or delete evidence
+- clean duplicates
+- adopt orphans
+- edit generated reports in place
+- submit, poll, fetch, refetch, retry, reupload, or normalize
+- enforce timeout policy
+- spend tokens
+
+All Architecture.14 patch-corridor rows must keep:
+
+```text
+patch_corridor_state in {observed, candidate}
+mutation_allowed = no
+token_spend_allowed = no
+apply_allowed = no
+```
+
+Legacy handles:
+
+```text
+S3-LH-046 temporary user-assistant patches require a recorded corridor before mutation
+S3-LH-047 status overrides and manual return deposits are different patch types
+S3-LH-048 registered missing returns are not external orphans
+S3-LH-049 old reports remain historical; overrides live in a separate ledger
+S3-LH-050 external orphan/adoption is deferred until naming and report registration exist
+```
