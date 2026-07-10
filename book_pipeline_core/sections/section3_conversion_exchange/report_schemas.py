@@ -346,3 +346,60 @@ SECTION3_LANE_SERVICE_FIELDS = [
     "schema_version", "shared_service", "lanes", "movement_ids",
     "mediating_forms", "handle_ids", "notes_code",
 ]
+
+EVIDENCE_REPORT_RISK_SCHEMA_VERSION = "section3.evidence_report_risk_register.v1"
+
+SECTION3_EVIDENCE_RISK_REGISTER_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "evidence_row_id", "project_id", "chunk_id",
+    "artifact_path", "artifact_name", "artifact_type", "evidence_role",
+    "source_surface", "source_workflow", "file_count", "total_bytes",
+    "content_fingerprint", "fingerprint_status", "manifest_path", "manifest_status",
+    "coverage_role", "normalization_role", "report_dependencies",
+    "stewardship_state", "duplicate_classification", "conflict_state",
+    "retention_value", "regenerable_state", "mutation_danger", "review_required",
+    "cleanup_allowed", "mutation_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_EVIDENCE_RELATIONSHIP_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "relationship_id", "project_id", "chunk_id",
+    "left_evidence_row_id", "left_path", "right_evidence_row_id", "right_path",
+    "relationship_type", "content_match", "evidence_role_match", "authority_state",
+    "review_required", "cleanup_allowed", "mutation_allowed", "apply_allowed",
+    "handles", "notes_code",
+]
+
+SECTION3_REPORT_LINEAGE_REGISTER_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "report_row_id", "project_id", "report_path", "report_name",
+    "producer_command", "producer_version", "input_surfaces", "missing_input_surfaces",
+    "downstream_consumers", "registry_status", "freshness_state", "row_count",
+    "content_fingerprint", "path_reference_count", "missing_path_reference_count",
+    "legacy_source_reference_count", "lineage_state", "supersedes", "superseded_by",
+    "information_equivalence", "regenerable_state", "retention_value",
+    "conflict_state", "mutation_danger", "review_required", "cleanup_allowed",
+    "mutation_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_REPORT_CONFLICT_REGISTER_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "conflict_id", "report_row_id", "project_id", "report_path", "report_name",
+    "conflict_type", "conflict_basis", "authority_question", "patch_candidate_type",
+    "rehearsal_feedback_target", "logic_fix_feedback_target", "review_required",
+    "cleanup_allowed", "mutation_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_CLEANUP_RISK_CANDIDATE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "cleanup_candidate_id", "subject_kind", "subject_id", "project_id", "chunk_id",
+    "subject_path", "classification", "cleanup_risk_state", "prerequisite_proof",
+    "recommended_next_step", "candidate_state", "cleanup_allowed",
+    "mutation_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_EVIDENCE_REPORT_RISK_SUMMARY_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "summary_key", "summary_value", "row_count", "notes",
+]
+

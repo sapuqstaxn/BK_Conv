@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.15",
+  "pipeline_version": "3.4.8.9-architecture.16",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -384,6 +384,46 @@
       "risk": "temporary_user_assistant_fixes_may_repeat_without_updating_automatic_logic_or_preserving_the_reason",
       "future_action": "review_repeated_patterns_before_arch17_patch_staging_and_promote_major_patterns_into_tested_classification_logic",
       "provenance": "architecture15_return_coverage_normalization_practice"
+    },
+    {
+      "handle_id": "S3-LH-056",
+      "name": "age alone cannot determine evidence or report disposability",
+      "current_status": "architecture16 classifies retention and lineage without cleanup authority",
+      "risk": "old or relocated artifacts may be removed even though they still carry evidence or audit value",
+      "future_action": "require role lineage dependency and retention proof before cleanup preview or apply",
+      "provenance": "architecture16_evidence_report_risk_register"
+    },
+    {
+      "handle_id": "S3-LH-057",
+      "name": "content duplication and evidentiary duplication are separate classifications",
+      "current_status": "architecture16 records content matches and evidence-role matches as separate relationship axes",
+      "risk": "same bytes may be deleted even when copies carry different checkpoint transport active or historical roles",
+      "future_action": "require authority and role resolution before any duplicate cleanup action",
+      "provenance": "architecture16_evidence_report_risk_register"
+    },
+    {
+      "handle_id": "S3-LH-058",
+      "name": "safe report regenerability requires producer inputs and information equivalence",
+      "current_status": "architecture16 records known producer and input contracts but keeps information equivalence unproven",
+      "risk": "a rerunnable command may produce a different report after inputs logic or version changed",
+      "future_action": "record exact input state and equivalence policy before report cleanup or replacement",
+      "provenance": "architecture16_evidence_report_risk_register"
+    },
+    {
+      "handle_id": "S3-LH-059",
+      "name": "historical reports remain immutable and corrections use lineage or patch records",
+      "current_status": "architecture16 emits report conflict review rows without editing historical CSVs",
+      "risk": "in-place corrections erase how state was produced and break rehearsal debugging and audit history",
+      "future_action": "stage future corrections in explicit patch or lineage ledgers then regenerate downstream reports",
+      "provenance": "architecture16_evidence_report_risk_register"
+    },
+    {
+      "handle_id": "S3-LH-060",
+      "name": "repeated evidence and report debugging patterns should become tested logic fixes",
+      "current_status": "architecture16 routes contradictions to review and feedback targets",
+      "risk": "user-assistant patches may repeat indefinitely without improving automatic classification",
+      "future_action": "promote repeated reviewed patterns into tests and classifier lineage fixes before Arch17 staging",
+      "provenance": "architecture16_evidence_report_risk_register"
     }
   ]
 }

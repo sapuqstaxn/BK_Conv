@@ -700,3 +700,67 @@ S3-LH-054 contradictory proof enters debugging instead of fixed rehearsal
 S3-LH-055 repeated practice patterns feed logic fixes rather than silent report edits
 ```
 
+## Architecture.16 evidence and historical-report risk boundary
+
+Architecture.16 adds a report-only evidence and report-lineage classifier:
+
+```text
+evidence_report_risk_register.py
+section3-evidence-report-risk-register
+```
+
+It keeps these proof axes separate:
+
+```text
+content duplication
+evidentiary-role duplication
+historical retention value
+report lineage
+report regenerability
+information-equivalence proof
+cleanup danger
+```
+
+The risk-register layer may:
+
+- passively inventory registered normalized/API/manual evidence surfaces
+- record bounded content fingerprints where safe
+- classify active, supporting, historical, duplicate-candidate, conflicting,
+  unregistered, missing-expected, and unknown-role evidence
+- record report producer/input/downstream lineage
+- identify stale, incomplete, conflicting, historical, superseded, and
+  unknown-producer report states
+- emit immutable report-conflict review rows
+- emit review-only cleanup-risk candidates
+- feed repeated evidence/report contradictions back toward rehearsal/debugging
+  and tested logic fixes
+
+The risk-register layer must not:
+
+- delete, move, rename, archive, or rewrite evidence
+- edit or replace historical reports in place
+- stage or apply patch candidates
+- deposit manual returns
+- perform duplicate cleanup
+- adopt external orphans
+- execute API operations
+- spend tokens
+
+All Architecture.16 cleanup-risk rows must keep:
+
+```text
+cleanup_allowed = no
+mutation_allowed = no
+apply_allowed = no
+```
+
+Legacy handles:
+
+```text
+S3-LH-056 age alone cannot determine evidence/report disposability
+S3-LH-057 content duplication and evidentiary duplication are separate
+S3-LH-058 safe regenerability requires producer, inputs, and equivalence proof
+S3-LH-059 historical reports remain immutable; corrections use lineage/patch records
+S3-LH-060 repeated evidence/report debugging patterns become tested logic fixes
+```
+

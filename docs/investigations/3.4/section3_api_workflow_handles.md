@@ -233,3 +233,37 @@ Risk: temporary user-assistant fixes may repeat without updating automatic logic
 Future action: review repeated patterns before Arch.17 patch staging and promote major patterns into tested classification logic.  
 Provenance: `architecture15_return_coverage_normalization_practice`.
 
+### S3-LH-056 — age alone cannot determine evidence or report disposability
+
+Current status: architecture16 classifies retention and lineage without cleanup authority.  
+Risk: old or relocated artifacts may be removed even though they still carry evidence or audit value.  
+Future action: require role, lineage, dependency, and retention proof before cleanup preview or apply.  
+Provenance: `architecture16_evidence_report_risk_register`.
+
+### S3-LH-057 — content duplication and evidentiary duplication are separate classifications
+
+Current status: architecture16 records content matches and evidence-role matches as separate relationship axes.  
+Risk: same bytes may be deleted even when copies carry different checkpoint, transport, active, or historical roles.  
+Future action: require authority and role resolution before any duplicate cleanup action.  
+Provenance: `architecture16_evidence_report_risk_register`.
+
+### S3-LH-058 — safe report regenerability requires producer, inputs, and information equivalence
+
+Current status: architecture16 records known producer/input contracts but keeps information equivalence unproven.  
+Risk: a rerunnable command may produce a different report after inputs, logic, or version changed.  
+Future action: record exact input state and equivalence policy before report cleanup or replacement.  
+Provenance: `architecture16_evidence_report_risk_register`.
+
+### S3-LH-059 — historical reports remain immutable and corrections use lineage or patch records
+
+Current status: architecture16 emits report-conflict review rows without editing historical CSVs.  
+Risk: in-place corrections erase how state was produced and break rehearsal, debugging, and audit history.  
+Future action: stage future corrections in explicit patch or lineage ledgers, then regenerate downstream reports.  
+Provenance: `architecture16_evidence_report_risk_register`.
+
+### S3-LH-060 — repeated evidence and report debugging patterns should become tested logic fixes
+
+Current status: architecture16 routes contradictions to review and feedback targets.  
+Risk: user-assistant patches may repeat indefinitely without improving automatic classification.  
+Future action: promote repeated reviewed patterns into tests and classifier/lineage fixes before Arch.17 staging.  
+Provenance: `architecture16_evidence_report_risk_register`.

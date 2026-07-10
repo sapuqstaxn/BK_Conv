@@ -78,6 +78,12 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_RETURN_COVERAGE_PROOF_PRACTICE_FIELDS,
     SECTION3_RETURN_PRACTICE_DEBUG_QUESTION_FIELDS,
     SECTION3_RETURN_PRACTICE_SUMMARY_FIELDS,
+    SECTION3_EVIDENCE_RISK_REGISTER_FIELDS,
+    SECTION3_EVIDENCE_RELATIONSHIP_FIELDS,
+    SECTION3_REPORT_LINEAGE_REGISTER_FIELDS,
+    SECTION3_REPORT_CONFLICT_REGISTER_FIELDS,
+    SECTION3_CLEANUP_RISK_CANDIDATE_FIELDS,
+    SECTION3_EVIDENCE_REPORT_RISK_SUMMARY_FIELDS,
     SECTION3_LANE_MEDIATION_MAP_FIELDS,
     SECTION3_LANE_SERVICE_FIELDS,
     SECTION3_MEDIATING_FORM_FIELDS,
@@ -107,6 +113,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     api_lane_practice as section3_api_lane_practice,
     return_stewardship as section3_return_stewardship,
     return_coverage_normalization_practice as section3_return_coverage_normalization_practice,
+    evidence_report_risk_register as section3_evidence_report_risk_register,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
@@ -2107,6 +2114,471 @@ def section3_write_return_coverage_normalization_practice(
 
 
 
+ARCH16_REPORT_NAMES = {
+    "section3_evidence_risk_register.csv",
+    "section3_evidence_relationships.csv",
+    "section3_report_lineage_register.csv",
+    "section3_report_conflict_register.csv",
+    "section3_cleanup_risk_candidates.csv",
+    "section3_evidence_report_risk_summary.csv",
+}
+
+
+def section3_evidence_risk_register_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_evidence_risk_register.csv"
+
+
+def section3_evidence_relationships_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_evidence_relationships.csv"
+
+
+def section3_report_lineage_register_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_report_lineage_register.csv"
+
+
+def section3_report_conflict_register_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_report_conflict_register.csv"
+
+
+def section3_cleanup_risk_candidates_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_cleanup_risk_candidates.csv"
+
+
+def section3_evidence_report_risk_summary_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_evidence_report_risk_summary.csv"
+
+
+def section3_arch16_layout(project: Path) -> dict:
+    """Read storage layout without creating or rewriting its configuration."""
+    return load_project_storage_layout(Path(project), create=False)
+
+
+def section3_arch16_role_path(project: Path, role: str, default: str) -> Path:
+    layout = section3_arch16_layout(project)
+    raw = str(layout.get("roles", {}).get(role, default) or default).strip()
+    path = Path(raw)
+    return path if path.is_absolute() else Path(project) / path
+
+
+def section3_arch16_chunk_layout_value(project: Path, key: str, default: str) -> str:
+    layout = section3_arch16_layout(project)
+    return str(layout.get("chunk_layout", {}).get(key, default) or default).replace("\\", "/")
+
+
+def section3_arch16_fingerprint(path: Path, *, max_bytes: int = 64 * 1024 * 1024) -> tuple[str, str, int, int]:
+    """Return a bounded content fingerprint plus file count and total bytes."""
+    try:
+        if path.is_file():
+            size = file_size_safely(path)
+            if size > max_bytes:
+                return "", "not_hashed_large_file", 1, size
+            digest = file_sha256(path)
+            return digest, "available" if digest else "unavailable", 1, size
+        if path.is_dir():
+            files = sorted(
+                [item for item in path.rglob("*") if item.is_file()],
+                key=lambda item: natural_key(str(item)),
+            )
+            total = sum(file_size_safely(item) for item in files)
+            if len(files) > 5000:
+                return "", "not_hashed_large_directory", len(files), total
+            if total > max_bytes:
+                return "", "not_hashed_large_directory", len(files), total
+            digest = content_multiset_hash(files)
+            return digest, "available" if digest else "empty_or_unavailable", len(files), total
+    except Exception:
+        return "", "fingerprint_error", 0, 0
+    return "", "missing", 0, 0
+
+
+def section3_arch16_evidence_role(path: Path, evidence_dir: Path) -> str:
+    try:
+        rel = path.relative_to(evidence_dir).as_posix().lower()
+    except Exception:
+        rel = path.name.lower()
+    suffix = path.suffix.lower()
+    if rel.endswith("evidence_manifest.json") or path.name == "_mineru_evidence.json":
+        return "manifest"
+    if rel.endswith("original_return.zip"):
+        return "original_return_checkpoint"
+    if "image_evidence_inventory" in rel:
+        return "image_inventory"
+    if "image_rename_map" in rel:
+        return "debug_rename_map"
+    if rel.startswith("images/") or suffix in IMAGE_EXTS:
+        return "evidence_image"
+    if rel.startswith("json/") or suffix == ".json":
+        return "structured_json"
+    if suffix in {".html", ".htm"}:
+        return "structured_html"
+    if suffix == ".pdf":
+        return "debug_pdf"
+    if suffix == ".md":
+        return "evidence_markdown"
+    return "evidence_file"
+
+
+def section3_collect_evidence_inventory_rows(project: Path) -> list[dict]:
+    """Passively inventory registered/legacy Section 3 evidence surfaces."""
+    project = Path(project)
+    rows: list[dict] = []
+    normalized_dir = section3_arch16_role_path(project, "normalized_dir", "04_normalized_mineru")
+    api_dir = section3_arch16_role_path(project, "api_return_dir", "03_return_inbox/api")
+    client_dir = section3_arch16_role_path(project, "client_return_dir", "03_return_inbox/client")
+    md_template = section3_arch16_chunk_layout_value(project, "markdown_name", "{chunk_id}.md")
+    evidence_rel = section3_arch16_chunk_layout_value(project, "evidence_dir", "evidence")
+    manifest_rel = section3_arch16_chunk_layout_value(
+        project, "evidence_manifest", "evidence/evidence_manifest.json"
+    )
+
+    def add(
+        path: Path,
+        *,
+        chunk_id: str = "",
+        evidence_role: str,
+        source_surface: str,
+        source_workflow: str,
+        category: str = "",
+        manifest_path: Path | None = None,
+        manifest_status: str = "",
+        coverage_role: str = "",
+        normalization_role: str = "",
+        report_dependencies: str = "",
+        status: str = "observed",
+    ) -> None:
+        fingerprint, fingerprint_status, file_count, total_bytes = section3_arch16_fingerprint(path)
+        rows.append({
+            "project_id": project.name,
+            "chunk_id": chunk_id,
+            "artifact_path": rel_to_project(project, path),
+            "artifact_name": path.name,
+            "artifact_type": "directory" if path.is_dir() else (path.suffix.lower().lstrip(".") or "file"),
+            "evidence_role": evidence_role,
+            "source_surface": source_surface,
+            "source_workflow": source_workflow,
+            "category": category,
+            "file_count": str(file_count),
+            "total_bytes": str(total_bytes),
+            "content_fingerprint": fingerprint,
+            "fingerprint_status": fingerprint_status,
+            "manifest_path": rel_to_project(project, manifest_path) if manifest_path else "",
+            "manifest_status": manifest_status,
+            "coverage_role": coverage_role,
+            "normalization_role": normalization_role,
+            "report_dependencies": report_dependencies,
+            "status": status,
+        })
+
+    if normalized_dir.exists():
+        for chunk_dir in sorted(
+            [item for item in normalized_dir.iterdir() if item.is_dir()],
+            key=lambda item: natural_key(item.name),
+        ):
+            chunk_id = chunk_dir.name
+            evidence_dir = chunk_dir / evidence_rel
+            manifest = chunk_dir / manifest_rel
+            manifest_status = "available" if manifest.exists() else "missing"
+            markdown = chunk_dir / md_template.format(chunk_id=chunk_id)
+            if markdown.exists() and markdown.is_file():
+                add(
+                    markdown,
+                    chunk_id=chunk_id,
+                    evidence_role="normalized_markdown",
+                    source_surface="active_normalized",
+                    source_workflow="normalization",
+                    manifest_path=manifest,
+                    manifest_status=manifest_status,
+                    coverage_role="material_return_output",
+                    normalization_role="canonical_normalized_chunk",
+                    report_dependencies="section3_upload_coverage.csv;section3_return_coverage_normalization_practice.csv",
+                )
+            if evidence_dir.exists():
+                for path in sorted(
+                    [item for item in evidence_dir.rglob("*") if item.is_file()],
+                    key=lambda item: natural_key(str(item)),
+                ):
+                    role = section3_arch16_evidence_role(path, evidence_dir)
+                    category = "json_backup_duplicate" if is_json_backup_file(path) else ""
+                    add(
+                        path,
+                        chunk_id=chunk_id,
+                        evidence_role=role,
+                        source_surface="active_normalized",
+                        source_workflow="evidence_layout_or_normalization",
+                        category=category,
+                        manifest_path=manifest,
+                        manifest_status=manifest_status,
+                        coverage_role="coverage_support" if role != "debug_rename_map" else "",
+                        normalization_role="normalization_evidence",
+                        report_dependencies="section3_return_stewardship_map.csv;section3_return_coverage_normalization_practice.csv",
+                    )
+            old_original = chunk_dir / "original_return"
+            if old_original.exists() and old_original.is_dir():
+                add(
+                    old_original,
+                    chunk_id=chunk_id,
+                    evidence_role="legacy_original_return_snapshot",
+                    source_surface="legacy_normalized",
+                    source_workflow="legacy_normalization",
+                    category="old_original_return_dir",
+                    manifest_path=manifest,
+                    manifest_status=manifest_status,
+                    coverage_role="historical_material_return",
+                    normalization_role="legacy_source_snapshot",
+                    report_dependencies="legacy_normalize_reports",
+                )
+
+    if api_dir.exists():
+        for zip_path in sorted(api_dir.rglob("*.zip"), key=lambda item: natural_key(str(item))):
+            chunk_id = mineru_data_id_from_upload_row({"chunk_id": zip_path.stem})
+            add(
+                zip_path,
+                chunk_id=chunk_id,
+                evidence_role="api_return_transport",
+                source_surface="api_return_source",
+                source_workflow="mineru_api_fetch",
+                coverage_role="transport_artifact",
+                normalization_role="normalization_input_candidate",
+                report_dependencies="section3_api_artifact_audit.csv;section3_upload_coverage.csv",
+            )
+        for extracted in sorted(
+            [item for item in api_dir.rglob("extracted") if item.is_dir()],
+            key=lambda item: natural_key(str(item)),
+        ):
+            if find_full_md_under(extracted) is None:
+                continue
+            chunk_id = api_return_data_id(project, extracted)
+            add(
+                extracted,
+                chunk_id=chunk_id,
+                evidence_role="api_extracted_source_tree",
+                source_surface="api_return_source",
+                source_workflow="mineru_api_fetch",
+                category="api_extracted_source_dir",
+                coverage_role="registered_material_return",
+                normalization_role="normalization_input_source",
+                report_dependencies="section3_api_artifact_audit.csv;section3_return_objects.csv",
+            )
+
+    if client_dir.exists():
+        report_map = client_report_source_chunk_map(project)
+        for folder in find_return_folders(client_dir):
+            chunk_id = report_map.get(folder.name) or mineru_data_id_from_upload_row(
+                {"chunk_id": sanitize_name(folder.name)}
+            )
+            add(
+                folder,
+                chunk_id=chunk_id,
+                evidence_role="manual_or_client_return_source_tree",
+                source_surface="client_return_source",
+                source_workflow="manual_or_client_return",
+                category="client_full_return_source_dir",
+                coverage_role="registered_material_return_candidate",
+                normalization_role="normalization_input_source",
+                report_dependencies="client_normalize_report.csv;section3_return_objects.csv",
+            )
+
+    rows.sort(key=lambda row: (
+        natural_key(str(row.get("chunk_id", ""))),
+        natural_key(str(row.get("artifact_path", ""))),
+    ))
+    return rows
+
+
+def section3_collect_report_inventory_rows(project: Path) -> list[dict]:
+    """Passively inventory report files, registry lineage, and path-reference freshness."""
+    project = Path(project)
+    reports_dir = section3_arch16_role_path(project, "reports_dir", "07_reports")
+    registry_path = reports_dir / "_report_registry.csv"
+    registry_rows = read_csv(registry_path)
+    registry_by_path = {
+        str(row.get("report_path", "")).replace("\\", "/"): row
+        for row in registry_rows
+        if str(row.get("report_path", "")).strip()
+    }
+    registry_by_name = {
+        str(row.get("report_name", "")): row
+        for row in registry_rows
+        if str(row.get("report_name", "")).strip()
+    }
+
+    rows: list[dict] = []
+    if not reports_dir.exists():
+        return rows
+    for report in sorted(reports_dir.rglob("*.csv"), key=lambda item: natural_key(str(item))):
+        if report.name in ARCH16_REPORT_NAMES:
+            continue
+        rel = rel_to_project(project, report).replace("\\", "/")
+        registry = registry_by_path.get(rel) or registry_by_name.get(report.name) or {}
+        data = read_csv(report)
+        path_reference_count = 0
+        missing_reference_count = 0
+        legacy_reference_count = 0
+        for row in data:
+            for key, value in row.items():
+                if key not in REPORT_PATH_COLUMNS:
+                    continue
+                raw = str(value or "").strip()
+                if not raw:
+                    continue
+                resolved = resolve_report_path_reference(project, raw)
+                if resolved is None:
+                    continue
+                path_reference_count += 1
+                normalized = raw.replace("\\", "/")
+                if (
+                    "/03_return_inbox/client/" in normalized
+                    or "/original_return/" in normalized
+                    or normalized.startswith("03_return_inbox/client/")
+                    or "original_return" in normalized
+                ):
+                    legacy_reference_count += 1
+                if not resolved.exists():
+                    missing_reference_count += 1
+        fingerprint, fingerprint_status, _, total_bytes = section3_arch16_fingerprint(report)
+        rows.append({
+            "project_id": project.name,
+            "report_path": rel,
+            "report_name": report.name,
+            "row_count": str(len(data)),
+            "total_bytes": str(total_bytes),
+            "content_fingerprint": fingerprint,
+            "fingerprint_status": fingerprint_status,
+            "source_command": str(registry.get("source_command", "")),
+            "producer_version": str(registry.get("pipeline_version", "")),
+            "registry_status": str(registry.get("status", "")) or (
+                "registered" if registry else "unregistered"
+            ),
+            "input_state_hash": str(registry.get("input_state_hash", "")),
+            "supersedes": str(registry.get("supersedes", "")),
+            "path_reference_count": str(path_reference_count),
+            "missing_path_reference_count": str(missing_reference_count),
+            "legacy_source_reference_count": str(legacy_reference_count),
+            "stale": "yes" if missing_reference_count or legacy_reference_count else "no",
+        })
+    return rows
+
+
+def section3_build_evidence_report_risk_report_set(
+    evidence_inventory_rows: list[dict],
+    report_inventory_rows: list[dict],
+    *,
+    practice_rows: list[dict] | None = None,
+    project_id: str = "",
+) -> dict[str, list[dict[str, str]]]:
+    meta = section3_report_meta()
+    return section3_evidence_report_risk_register.build_evidence_report_risk_report_set(
+        evidence_inventory_rows,
+        report_inventory_rows,
+        practice_rows=practice_rows or [],
+        project_id=project_id,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_write_evidence_report_risk_register(
+    project: Path,
+    *,
+    refresh_return_practice: bool = False,
+    refresh_stewardship: bool = False,
+    refresh_status: bool = False,
+    refresh_practice: bool = False,
+    refresh_preview: bool = False,
+    profile: str = "prototype_safe",
+    profile_json: str = "",
+    lane: str = "api",
+) -> dict:
+    """Write Architecture.16 evidence/report risk registers without cleanup or apply."""
+    project = Path(project)
+    reports_dir = section3_reports_dir(project)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    refreshed_return_practice = False
+    if (
+        refresh_return_practice
+        or refresh_stewardship
+        or refresh_status
+        or refresh_practice
+        or refresh_preview
+    ):
+        section3_write_return_coverage_normalization_practice(
+            project,
+            refresh_stewardship=refresh_stewardship,
+            refresh_status=refresh_status,
+            refresh_practice=refresh_practice,
+            refresh_preview=refresh_preview,
+            profile=profile,
+            profile_json=profile_json,
+            lane=lane,
+        )
+        refreshed_return_practice = True
+
+    practice_rows = read_csv(section3_return_coverage_normalization_practice_path(project))
+    evidence_inventory_rows = section3_collect_evidence_inventory_rows(project)
+    report_inventory_rows = section3_collect_report_inventory_rows(project)
+    report_set = section3_build_evidence_report_risk_report_set(
+        evidence_inventory_rows,
+        report_inventory_rows,
+        practice_rows=practice_rows,
+        project_id=project.name,
+    )
+
+    evidence_path = section3_evidence_risk_register_path(project)
+    relationships_path = section3_evidence_relationships_path(project)
+    lineage_path = section3_report_lineage_register_path(project)
+    conflicts_path = section3_report_conflict_register_path(project)
+    cleanup_path = section3_cleanup_risk_candidates_path(project)
+    summary_path = section3_evidence_report_risk_summary_path(project)
+
+    write_csv(evidence_path, report_set["evidence_risk"], SECTION3_EVIDENCE_RISK_REGISTER_FIELDS)
+    write_csv(
+        relationships_path,
+        report_set["evidence_relationships"],
+        SECTION3_EVIDENCE_RELATIONSHIP_FIELDS,
+    )
+    write_csv(
+        lineage_path,
+        report_set["report_lineage"],
+        SECTION3_REPORT_LINEAGE_REGISTER_FIELDS,
+    )
+    write_csv(
+        conflicts_path,
+        report_set["report_conflicts"],
+        SECTION3_REPORT_CONFLICT_REGISTER_FIELDS,
+    )
+    write_csv(
+        cleanup_path,
+        report_set["cleanup_risk_candidates"],
+        SECTION3_CLEANUP_RISK_CANDIDATE_FIELDS,
+    )
+    write_csv(
+        summary_path,
+        report_set["summary"],
+        SECTION3_EVIDENCE_REPORT_RISK_SUMMARY_FIELDS,
+    )
+    section3_write_report_registry(
+        project,
+        [evidence_path, relationships_path, lineage_path, conflicts_path, cleanup_path, summary_path],
+        "section3-evidence-report-risk-register",
+    )
+
+    return {
+        "evidence_path": evidence_path,
+        "relationships_path": relationships_path,
+        "lineage_path": lineage_path,
+        "conflicts_path": conflicts_path,
+        "cleanup_path": cleanup_path,
+        "summary_path": summary_path,
+        "evidence_row_count": len(report_set["evidence_risk"]),
+        "relationship_count": len(report_set["evidence_relationships"]),
+        "report_row_count": len(report_set["report_lineage"]),
+        "conflict_count": len(report_set["report_conflicts"]),
+        "cleanup_candidate_count": len(report_set["cleanup_risk_candidates"]),
+        "refreshed_return_practice": refreshed_return_practice,
+    }
+
+
 def section3_operation_role(item_kind: str, operation: str = "") -> str:
     if item_kind == "image":
         return "json_referenced_images"
@@ -3727,6 +4199,39 @@ def command_section3_return_coverage_normalization_practice(args) -> None:
         )
 
 
+
+
+def command_section3_evidence_report_risk_register(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_evidence_report_risk_register(
+        project,
+        refresh_return_practice=bool(getattr(args, "refresh_return_practice", False)),
+        refresh_stewardship=bool(getattr(args, "refresh_stewardship", False)),
+        refresh_status=bool(getattr(args, "refresh_status", False)),
+        refresh_practice=bool(getattr(args, "refresh_practice", False)),
+        refresh_preview=bool(getattr(args, "refresh_preview", False)),
+        profile=getattr(args, "profile", "prototype_safe"),
+        profile_json=getattr(args, "profile_json", ""),
+        lane=getattr(args, "lane", "api"),
+    )
+    print(
+        "Section 3 evidence/report risk register wrote "
+        f"{summary['evidence_row_count']} evidence row(s), "
+        f"{summary['relationship_count']} evidence relationship(s), "
+        f"{summary['report_row_count']} report-lineage row(s), "
+        f"{summary['conflict_count']} report-conflict row(s), and "
+        f"{summary['cleanup_candidate_count']} blocked cleanup-risk candidate(s)."
+    )
+    print(f"Evidence risk: {summary['evidence_path']}")
+    print(f"Evidence relationships: {summary['relationships_path']}")
+    print(f"Report lineage: {summary['lineage_path']}")
+    print(f"Report conflicts: {summary['conflicts_path']}")
+    print(f"Cleanup risk candidates: {summary['cleanup_path']}")
+    print(f"Summary: {summary['summary_path']}")
+    print(
+        "Architecture.16 is classification-only. No evidence/report file was moved, "
+        "deleted, archived, rewritten, staged, or applied."
+    )
 
 
 def default_project_storage_layout() -> dict:
@@ -16634,6 +17139,50 @@ def build_parser() -> argparse.ArgumentParser:
         help="Refresh recovery preview while refreshing API lane practice.",
     )
     p.set_defaults(func=command_section3_return_coverage_normalization_practice)
+
+
+    p = sub.add_parser(
+        "section3-evidence-report-risk-register",
+        help="Write report-only evidence risk, report lineage, conflict, and cleanup-risk registers.",
+    )
+    p.add_argument("--project", default=".")
+    p.add_argument(
+        "--profile",
+        default="prototype_safe",
+        help="Preview profile used only when refreshing upstream return practice.",
+    )
+    p.add_argument(
+        "--profile-json",
+        default="",
+        help="Optional JSON profile file used only when refreshing upstream return practice.",
+    )
+    p.add_argument("--lane", choices=["api", "manual", "external"], default="api")
+    p.add_argument(
+        "--refresh-return-practice",
+        action="store_true",
+        help="Regenerate Architecture.15 return coverage/normalization practice first.",
+    )
+    p.add_argument(
+        "--refresh-stewardship",
+        action="store_true",
+        help="Refresh Architecture.14 stewardship through the Arch.15 writer.",
+    )
+    p.add_argument(
+        "--refresh-status",
+        action="store_true",
+        help="Refresh return-status reports through upstream writers.",
+    )
+    p.add_argument(
+        "--refresh-practice",
+        action="store_true",
+        help="Refresh API lane practice through upstream writers.",
+    )
+    p.add_argument(
+        "--refresh-preview",
+        action="store_true",
+        help="Refresh recovery preview while refreshing upstream practice.",
+    )
+    p.set_defaults(func=command_section3_evidence_report_risk_register)
 
 
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")

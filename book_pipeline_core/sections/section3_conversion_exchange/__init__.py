@@ -17,6 +17,9 @@ adds API lane practice rows with rehearsal and debugging modes so fixed patterns
 can be recorded without trapping manual investigation. Architecture.14 adds
 return stewardship and patch-corridor candidate reports so temporary
 user-assistant fixes are recorded before any status/report/evidence mutation.
+Architecture.15 rehearses return coverage and normalization proof while keeping
+manual deposits candidate-only. Architecture.16 classifies evidence and
+historical-report lineage before cleanup or patch staging is allowed.
 """
 
 from .lanes import ConversionLane
@@ -197,6 +200,19 @@ from .return_coverage_normalization_practice import (
     build_return_practice_debug_question_rows,
     summarize_return_coverage_normalization_practice_rows,
 )
+from .evidence_report_risk_register import (
+    EVIDENCE_REPORT_RISK_SCHEMA_VERSION,
+    CleanupRiskState,
+    EvidenceStewardshipState,
+    ReportLineageState,
+    build_cleanup_risk_candidate_rows,
+    build_evidence_relationship_rows,
+    build_evidence_report_risk_report_set,
+    build_evidence_risk_register_rows,
+    build_report_conflict_rows,
+    build_report_lineage_rows,
+    summarize_evidence_report_risk_rows,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -342,6 +358,17 @@ __all__ = [
     "build_return_coverage_proof_practice_rows",
     "build_return_practice_debug_question_rows",
     "summarize_return_coverage_normalization_practice_rows",
+    "EVIDENCE_REPORT_RISK_SCHEMA_VERSION",
+    "CleanupRiskState",
+    "EvidenceStewardshipState",
+    "ReportLineageState",
+    "build_cleanup_risk_candidate_rows",
+    "build_evidence_relationship_rows",
+    "build_evidence_report_risk_report_set",
+    "build_evidence_risk_register_rows",
+    "build_report_conflict_rows",
+    "build_report_lineage_rows",
+    "summarize_evidence_report_risk_rows",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",
