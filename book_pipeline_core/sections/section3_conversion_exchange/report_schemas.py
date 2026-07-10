@@ -258,6 +258,64 @@ SECTION3_RETURN_STEWARDSHIP_SUMMARY_FIELDS = [
     "summary_key", "summary_value", "row_count", "notes",
 ]
 
+
+RETURN_COVERAGE_NORMALIZATION_PRACTICE_SCHEMA_VERSION = (
+    "section3.return_coverage_normalization_practice.v1"
+)
+
+SECTION3_RETURN_COVERAGE_NORMALIZATION_PRACTICE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "return_practice_row_id", "project_id", "chunk_id", "upload_index", "lane",
+    "practice_mode", "confidence", "registered_status", "current_return_status",
+    "return_shape", "artifact_claim", "artifact_proof_basis",
+    "page_coverage_claim", "expected_page_count", "observed_page_count",
+    "page_coverage_proof_basis", "coverage_proof_state", "coverage_proof_basis",
+    "coverage_proof_gap", "normalization_practice_state",
+    "normalization_input_contract", "normalization_output_contract",
+    "manual_deposit_candidate_id", "manual_deposit_evidence_status",
+    "patch_candidate_id", "patch_candidate_type", "contradiction_codes",
+    "success_pattern_code", "failure_pattern_code", "next_rehearsal_step",
+    "next_debugging_question", "rehearsal_feedback_target",
+    "logic_fix_feedback_target", "manual_confirmation_required",
+    "staging_allowed", "mutation_allowed", "token_spend_allowed", "apply_allowed",
+    "handles", "notes_code",
+]
+
+SECTION3_RETURN_COVERAGE_PROOF_PRACTICE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "return_practice_row_id", "project_id", "chunk_id", "upload_index",
+    "practice_mode", "confidence", "registered_status", "artifact_claim",
+    "page_coverage_claim", "expected_page_count", "observed_page_count",
+    "coverage_proof_state", "coverage_proof_basis", "coverage_proof_gap",
+    "contradiction_codes", "success_pattern_code", "failure_pattern_code",
+    "mutation_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_NORMALIZATION_PRACTICE_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "return_practice_row_id", "project_id", "chunk_id", "upload_index",
+    "practice_mode", "confidence", "artifact_claim",
+    "normalization_practice_state", "normalization_input_contract",
+    "normalization_output_contract", "manual_deposit_candidate_id",
+    "manual_deposit_evidence_status", "patch_candidate_id",
+    "patch_candidate_type", "next_rehearsal_step",
+    "manual_confirmation_required", "staging_allowed", "mutation_allowed",
+    "token_spend_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_RETURN_PRACTICE_DEBUG_QUESTION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "debug_row_id", "return_practice_row_id", "project_id", "chunk_id",
+    "confidence", "coverage_proof_state", "normalization_practice_state",
+    "contradiction_codes", "next_debugging_question", "evidence_to_inspect",
+    "mutation_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_RETURN_PRACTICE_SUMMARY_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "summary_key", "summary_value", "row_count", "notes",
+]
+
 SECTION3_API_RUN_PREVIEW_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "preview_id", "run_scope", "run_mode", "token_alias", "candidate_chunk_count",

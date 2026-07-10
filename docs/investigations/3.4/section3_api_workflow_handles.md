@@ -198,3 +198,38 @@ Risk: name matching alone may attach files without durable chunk identity, evide
 Future action: define external adoption porting, canonical naming, alias records, and report registration before apply.  
 Provenance: `user_architecture14_orphan_distinction`.
 
+### S3-LH-051 — registered return coverage and page coverage are separate proof axes
+
+Current status: architecture15 reports material return evidence and page coverage evidence separately before claiming success.  
+Risk: a normalized or present return may be marked complete even when page coverage is unknown, missing, or truncated.  
+Future action: require both axes or an explicit documented exception before future apply or completion logic.  
+Provenance: `architecture15_return_coverage_normalization_practice`.
+
+### S3-LH-052 — manual return deposit candidates are not deposited evidence
+
+Current status: architecture15 links manual-deposit candidates but marks them candidate-only, not deposited evidence.  
+Risk: candidate rows may be mistaken for material files and allow normalization or coverage logic to run without real input.  
+Future action: introduce a separate staged deposit ledger and verification gate before material evidence becomes available.  
+Provenance: `architecture15_return_coverage_normalization_practice`.
+
+### S3-LH-053 — normalization rehearsal names input and output contracts without execution
+
+Current status: architecture15 emits normalization practice rows with registered input and canonical output contracts.  
+Risk: calling legacy normalization during practice would mix observation with file mutation and hide preconditions.  
+Future action: add future staging or apply one normalization path at a time after contract patterns are stable.  
+Provenance: `architecture15_return_coverage_normalization_practice`.
+
+### S3-LH-054 — contradictory coverage proof enters debugging instead of fixed rehearsal
+
+Current status: architecture15 routes conflicts between registered status, page coverage, artifact audit, and normalized evidence to debugging rows.  
+Risk: fixed rehearsal may overwrite or ignore the source that reveals a real logic or stale-report problem.  
+Future action: record which source was stale or misclassified, then promote repeated resolution patterns into logic fixes.  
+Provenance: `architecture15_return_coverage_normalization_practice`.
+
+### S3-LH-055 — repeated coverage and normalization practice patterns should feed logic fixes
+
+Current status: architecture15 records success, failure, and debug pattern codes with feedback targets.  
+Risk: temporary user-assistant fixes may repeat without updating automatic logic or preserving the reason.  
+Future action: review repeated patterns before Arch.17 patch staging and promote major patterns into tested classification logic.  
+Provenance: `architecture15_return_coverage_normalization_practice`.
+

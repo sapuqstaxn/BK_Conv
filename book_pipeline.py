@@ -73,6 +73,11 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_REGISTERED_RETURN_COVERAGE_FIELDS,
     SECTION3_RETURN_STEWARDSHIP_MAP_FIELDS,
     SECTION3_RETURN_STEWARDSHIP_SUMMARY_FIELDS,
+    SECTION3_NORMALIZATION_PRACTICE_FIELDS,
+    SECTION3_RETURN_COVERAGE_NORMALIZATION_PRACTICE_FIELDS,
+    SECTION3_RETURN_COVERAGE_PROOF_PRACTICE_FIELDS,
+    SECTION3_RETURN_PRACTICE_DEBUG_QUESTION_FIELDS,
+    SECTION3_RETURN_PRACTICE_SUMMARY_FIELDS,
     SECTION3_LANE_MEDIATION_MAP_FIELDS,
     SECTION3_LANE_SERVICE_FIELDS,
     SECTION3_MEDIATING_FORM_FIELDS,
@@ -101,6 +106,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     api_recovery_workflow as section3_api_recovery_workflow,
     api_lane_practice as section3_api_lane_practice,
     return_stewardship as section3_return_stewardship,
+    return_coverage_normalization_practice as section3_return_coverage_normalization_practice,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
@@ -1591,6 +1597,26 @@ def section3_return_stewardship_summary_path(project: Path) -> Path:
     return section3_reports_dir(project) / "section3_return_stewardship_summary.csv"
 
 
+def section3_return_coverage_normalization_practice_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_return_coverage_normalization_practice.csv"
+
+
+def section3_return_coverage_proof_practice_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_return_coverage_proof_practice.csv"
+
+
+def section3_normalization_practice_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_normalization_practice.csv"
+
+
+def section3_return_practice_debug_questions_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_return_practice_debug_questions.csv"
+
+
+def section3_return_practice_summary_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_return_practice_summary.csv"
+
+
 def section3_build_api_lane_practice_rows(
     preview_rows: list[dict],
     *,
@@ -1646,6 +1672,32 @@ def section3_build_return_stewardship_report_set(
         practice_rows=practice_rows or [],
         return_group_rows=return_group_rows or [],
         exception_rows=exception_rows or [],
+        project_id=project_id,
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_build_return_coverage_normalization_report_set(
+    stewardship_rows: list[dict],
+    *,
+    coverage_rows: list[dict] | None = None,
+    object_rows: list[dict] | None = None,
+    page_coverage_rows: list[dict] | None = None,
+    artifact_audit_rows: list[dict] | None = None,
+    manual_deposit_rows: list[dict] | None = None,
+    patch_candidate_rows: list[dict] | None = None,
+    project_id: str = "",
+) -> dict[str, list[dict[str, str]]]:
+    meta = section3_report_meta()
+    return section3_return_coverage_normalization_practice.build_return_coverage_normalization_report_set(
+        stewardship_rows,
+        coverage_rows=coverage_rows or [],
+        object_rows=object_rows or [],
+        page_coverage_rows=page_coverage_rows or [],
+        artifact_audit_rows=artifact_audit_rows or [],
+        manual_deposit_rows=manual_deposit_rows or [],
+        patch_candidate_rows=patch_candidate_rows or [],
         project_id=project_id,
         pipeline_version=meta["pipeline_version"],
         generated_at=meta["generated_at"],
@@ -1928,6 +1980,130 @@ def section3_write_return_stewardship(
         "refreshed_status": refreshed_status,
         "refreshed_practice": refreshed_practice,
     }
+
+
+
+def section3_write_return_coverage_normalization_practice(
+    project: Path,
+    *,
+    refresh_stewardship: bool = False,
+    refresh_status: bool = False,
+    refresh_practice: bool = False,
+    refresh_preview: bool = False,
+    profile: str = "prototype_safe",
+    profile_json: str = "",
+    lane: str = "api",
+) -> dict:
+    """Write Architecture.15 coverage-proof and normalization practice reports.
+
+    This command is report-only.  Refresh options may regenerate Architecture.14
+    stewardship inputs, but this function never deposits returns, applies patch
+    candidates, normalizes files, edits historical reports, or spends tokens.
+    """
+    project = Path(project)
+    reports_dir = section3_reports_dir(project)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    refreshed_stewardship = False
+    if refresh_stewardship or refresh_status or refresh_practice or refresh_preview:
+        section3_write_return_stewardship(
+            project,
+            refresh_status=refresh_status,
+            refresh_practice=refresh_practice,
+            refresh_preview=refresh_preview,
+            profile=profile,
+            profile_json=profile_json,
+            lane=lane,
+        )
+        refreshed_stewardship = True
+
+    stewardship_path = section3_return_stewardship_map_path(project)
+    coverage_path = reports_dir / "section3_upload_coverage.csv"
+    objects_path = reports_dir / "section3_return_objects.csv"
+    page_coverage_path = section3_api_page_coverage_path(project)
+    artifact_audit_path = reports_dir / "section3_api_artifact_audit.csv"
+    manual_deposit_path = section3_manual_return_deposit_candidates_path(project)
+    patch_candidate_path = section3_patch_corridor_candidates_path(project)
+
+    report_set = section3_build_return_coverage_normalization_report_set(
+        read_csv(stewardship_path),
+        coverage_rows=read_csv(coverage_path),
+        object_rows=read_csv(objects_path),
+        page_coverage_rows=read_csv(page_coverage_path),
+        artifact_audit_rows=read_csv(artifact_audit_path),
+        manual_deposit_rows=read_csv(manual_deposit_path),
+        patch_candidate_rows=read_csv(patch_candidate_path),
+        project_id=project.name,
+    )
+
+    practice_path = section3_return_coverage_normalization_practice_path(project)
+    coverage_proof_path = section3_return_coverage_proof_practice_path(project)
+    normalization_path = section3_normalization_practice_path(project)
+    debug_path = section3_return_practice_debug_questions_path(project)
+    summary_path = section3_return_practice_summary_path(project)
+
+    write_csv(
+        practice_path,
+        report_set["practice"],
+        SECTION3_RETURN_COVERAGE_NORMALIZATION_PRACTICE_FIELDS,
+    )
+    write_csv(
+        coverage_proof_path,
+        report_set["coverage_proof"],
+        SECTION3_RETURN_COVERAGE_PROOF_PRACTICE_FIELDS,
+    )
+    write_csv(
+        normalization_path,
+        report_set["normalization"],
+        SECTION3_NORMALIZATION_PRACTICE_FIELDS,
+    )
+    write_csv(
+        debug_path,
+        report_set["debug_questions"],
+        SECTION3_RETURN_PRACTICE_DEBUG_QUESTION_FIELDS,
+    )
+    write_csv(
+        summary_path,
+        report_set["summary"],
+        SECTION3_RETURN_PRACTICE_SUMMARY_FIELDS,
+    )
+    section3_write_report_registry(
+        project,
+        [practice_path, coverage_proof_path, normalization_path, debug_path, summary_path],
+        "section3-return-coverage-normalization-practice",
+    )
+
+    rehearsal_count = sum(
+        1 for row in report_set["practice"] if row.get("practice_mode") == "rehearsal"
+    )
+    debugging_count = sum(
+        1 for row in report_set["practice"] if row.get("practice_mode") == "debugging"
+    )
+    ready_normalization_count = sum(
+        1
+        for row in report_set["practice"]
+        if row.get("normalization_practice_state")
+        == "normalization_ready_registered_return"
+    )
+
+    return {
+        "practice_path": practice_path,
+        "coverage_proof_path": coverage_proof_path,
+        "normalization_path": normalization_path,
+        "debug_path": debug_path,
+        "summary_path": summary_path,
+        "row_count": len(report_set["practice"]),
+        "rehearsal_count": rehearsal_count,
+        "debugging_count": debugging_count,
+        "ready_normalization_count": ready_normalization_count,
+        "manual_candidate_count": sum(
+            1
+            for row in report_set["practice"]
+            if row.get("manual_deposit_candidate_id")
+        ),
+        "refreshed_stewardship": refreshed_stewardship,
+    }
+
 
 
 
@@ -3511,6 +3687,45 @@ def command_section3_return_stewardship(args) -> None:
         print("No registered coverage rows were found. Run section3-return-status first, or use --refresh-status.")
     if summary["patch_candidate_count"]:
         print("Patch corridor rows are candidate-only. No status/report/evidence mutation was performed.")
+
+
+
+def command_section3_return_coverage_normalization_practice(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_return_coverage_normalization_practice(
+        project,
+        refresh_stewardship=bool(getattr(args, "refresh_stewardship", False)),
+        refresh_status=bool(getattr(args, "refresh_status", False)),
+        refresh_practice=bool(getattr(args, "refresh_practice", False)),
+        refresh_preview=bool(getattr(args, "refresh_preview", False)),
+        profile=getattr(args, "profile", "prototype_safe"),
+        profile_json=getattr(args, "profile_json", ""),
+        lane=getattr(args, "lane", "api"),
+    )
+    print(
+        "Section 3 return coverage/normalization practice wrote "
+        f"{summary['row_count']} row(s): "
+        f"{summary['rehearsal_count']} rehearsal, "
+        f"{summary['debugging_count']} debugging, "
+        f"{summary['ready_normalization_count']} normalization-ready, "
+        f"{summary['manual_candidate_count']} linked manual-deposit candidate(s)."
+    )
+    print(f"Practice: {summary['practice_path']}")
+    print(f"Coverage proof: {summary['coverage_proof_path']}")
+    print(f"Normalization practice: {summary['normalization_path']}")
+    print(f"Debug questions: {summary['debug_path']}")
+    print(f"Summary: {summary['summary_path']}")
+    if not summary["row_count"]:
+        print(
+            "No return stewardship rows were found. Run section3-return-stewardship "
+            "first, or use --refresh-stewardship."
+        )
+    if summary["debugging_count"]:
+        print(
+            "Debugging rows preserve contradictory or unclear proof. "
+            "No route, deposit, patch, or normalization was applied."
+        )
+
 
 
 
@@ -16381,6 +16596,44 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--refresh-practice", action="store_true", help="Regenerate API lane practice reports before stewardship.")
     p.add_argument("--refresh-preview", action="store_true", help="Regenerate recovery preview while refreshing practice.")
     p.set_defaults(func=command_section3_return_stewardship)
+
+    p = sub.add_parser(
+        "section3-return-coverage-normalization-practice",
+        help="Write report-only return coverage-proof and normalization practice reports.",
+    )
+    p.add_argument("--project", default=".")
+    p.add_argument(
+        "--profile",
+        default="prototype_safe",
+        help="Preview profile used only when refreshing upstream stewardship/practice.",
+    )
+    p.add_argument(
+        "--profile-json",
+        default="",
+        help="Optional JSON profile file used only when refreshing upstream practice.",
+    )
+    p.add_argument("--lane", choices=["api", "manual", "external"], default="api")
+    p.add_argument(
+        "--refresh-stewardship",
+        action="store_true",
+        help="Regenerate Architecture.14 stewardship reports before Arch.15 practice.",
+    )
+    p.add_argument(
+        "--refresh-status",
+        action="store_true",
+        help="Refresh return-status reports through the stewardship writer.",
+    )
+    p.add_argument(
+        "--refresh-practice",
+        action="store_true",
+        help="Refresh API lane practice through the stewardship writer.",
+    )
+    p.add_argument(
+        "--refresh-preview",
+        action="store_true",
+        help="Refresh recovery preview while refreshing API lane practice.",
+    )
+    p.set_defaults(func=command_section3_return_coverage_normalization_practice)
 
 
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")

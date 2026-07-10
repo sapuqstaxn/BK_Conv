@@ -636,3 +636,67 @@ S3-LH-048 registered missing returns are not external orphans
 S3-LH-049 old reports remain historical; overrides live in a separate ledger
 S3-LH-050 external orphan/adoption is deferred until naming and report registration exist
 ```
+
+## Architecture.15 return coverage and normalization practice boundary
+
+Architecture.15 adds a report-only return coverage and normalization practice
+surface:
+
+```text
+return_coverage_normalization_practice.py
+section3-return-coverage-normalization-practice
+```
+
+It reads Architecture.14 stewardship/candidate rows plus existing coverage,
+return-object, page-coverage, and artifact-audit reports. It keeps three
+different questions visible:
+
+```text
+Is a registered/material return visible?
+Is page coverage proven?
+Is the return ready for normalization rehearsal?
+```
+
+A manual return deposit candidate is only a possible future evidence source. It
+must not be treated as deposited evidence.
+
+The practice layer may:
+
+- classify coverage proof without collapsing material and page coverage
+- rehearse normalization input/output contracts
+- link registered chunks to manual-deposit and patch-corridor candidates
+- record success/failure patterns
+- emit situated debugging questions for contradictory or unclear proof
+- summarize rehearsal/debugging states
+
+The practice layer must not:
+
+- stage or apply patch candidates
+- deposit, copy, extract, rename, or normalize returns
+- edit historical reports in place
+- move or delete evidence
+- clean duplicates
+- adopt external orphans
+- submit, poll, fetch, refetch, retry, or reupload
+- enforce timeout policy
+- spend tokens
+
+All Architecture.15 rows must keep:
+
+```text
+staging_allowed = no
+mutation_allowed = no
+token_spend_allowed = no
+apply_allowed = no
+```
+
+Legacy handles:
+
+```text
+S3-LH-051 registered return coverage and page coverage are separate proof axes
+S3-LH-052 manual deposit candidates are not deposited evidence
+S3-LH-053 normalization rehearsal names input/output contracts without execution
+S3-LH-054 contradictory proof enters debugging instead of fixed rehearsal
+S3-LH-055 repeated practice patterns feed logic fixes rather than silent report edits
+```
+

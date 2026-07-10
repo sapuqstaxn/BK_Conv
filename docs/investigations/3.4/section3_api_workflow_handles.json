@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.api_workflow_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.11",
+  "pipeline_version": "3.4.8.9-architecture.15",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -204,6 +204,46 @@
       "risk": "name_matching_alone_may_attach_files_without_durable_chunk_identity_evidence_policy_or_report_registration",
       "future_action": "define_external_adoption_porting_canonical_naming_alias_records_and_report_registration_before_apply",
       "provenance": "user_architecture14_orphan_distinction"
+    },
+    {
+      "handle_id": "S3-LH-051",
+      "name": "registered return coverage and page coverage are separate proof axes",
+      "current_status": "architecture15_reports_material_return_evidence_and_page_coverage_evidence_separately_before_claiming_success",
+      "risk": "a_normalized_or_present_return_may_be_marked_complete_even_when_page_coverage_is_unknown_missing_or_truncated",
+      "future_action": "require_both_axes_or_an_explicit_documented_exception_before_future_apply_or_completion_logic",
+      "provenance": "architecture15_return_coverage_normalization_practice"
+    },
+    {
+      "handle_id": "S3-LH-052",
+      "name": "manual return deposit candidates are not deposited evidence",
+      "current_status": "architecture15_links_manual_deposit_candidates_but_marks_them_candidate_only_not_deposited_evidence",
+      "risk": "candidate_rows_may_be_mistaken_for_material_files_and_allow_normalization_or_coverage_logic_to_run_without_real_input",
+      "future_action": "introduce_a_separate_staged_deposit_ledger_and_verification_gate_before_material_evidence_becomes_available",
+      "provenance": "architecture15_return_coverage_normalization_practice"
+    },
+    {
+      "handle_id": "S3-LH-053",
+      "name": "normalization rehearsal names input and output contracts without execution",
+      "current_status": "architecture15_emits_normalization_practice_rows_with_registered_input_and_canonical_output_contracts",
+      "risk": "calling_legacy_normalization_during_practice_would_mix_observation_with_file_mutation_and_hide_preconditions",
+      "future_action": "add_future_staging_or_apply_one_normalization_path_at_a_time_after_contract_patterns_are_stable",
+      "provenance": "architecture15_return_coverage_normalization_practice"
+    },
+    {
+      "handle_id": "S3-LH-054",
+      "name": "contradictory coverage proof enters debugging instead of fixed rehearsal",
+      "current_status": "architecture15_routes_conflicts_between_registered_status_page_coverage_artifact_audit_and_normalized_evidence_to_debugging_rows",
+      "risk": "fixed_rehearsal_may_overwrite_or_ignore_the_source_that_reveals_a_real_logic_or_stale_report_problem",
+      "future_action": "record_which_source_was_stale_or_misclassified_then_promote_repeated_resolution_patterns_into_logic_fixes",
+      "provenance": "architecture15_return_coverage_normalization_practice"
+    },
+    {
+      "handle_id": "S3-LH-055",
+      "name": "repeated coverage and normalization practice patterns should feed logic fixes",
+      "current_status": "architecture15_records_success_failure_and_debug_pattern_codes_with_feedback_targets",
+      "risk": "temporary_user_assistant_fixes_may_repeat_without_updating_automatic_logic_or_preserving_the_reason",
+      "future_action": "review_repeated_patterns_before_arch17_patch_staging_and_promote_major_patterns_into_tested_classification_logic",
+      "provenance": "architecture15_return_coverage_normalization_practice"
     }
   ]
 }

@@ -1,10 +1,10 @@
 {
-  "version": "3.4.8.9-architecture.14",
-  "name": "section3_return_stewardship_patch_corridor_patch",
-  "base_version": "3.4.8.9-architecture.13",
-  "created_at": "2026-07-09",
+  "version": "3.4.8.9-architecture.15",
+  "name": "section3_return_coverage_normalization_practice_patch",
+  "base_version": "3.4.8.9-architecture.14",
+  "created_at": "2026-07-11",
   "manager_min_version": "0.3.25",
-  "notes": "Adds a pure Section 3 return stewardship and patch-corridor surface. The patch reads existing coverage/object/queue/practice/group/exception reports and writes candidate-only stewardship reports for registered return coverage, manual deposit candidates, patch corridor candidates, and deferred outside-register orphan/adoption rows. No status override, manual deposit, evidence move, duplicate cleanup, orphan adoption, destructive report update/delete, API execution, normalization, timeout enforcement, or token spend is added. Package uses safe overlay shape with VERSION.json at archive root.",
+  "notes": "Adds a pure Section 3 return coverage and normalization practice surface. The patch reads Architecture.14 stewardship/candidate reports plus existing coverage, return-object, page-coverage, and artifact-audit reports; it keeps material return evidence separate from page coverage proof, rehearses normalization input/output contracts, links manual-deposit candidates as candidate-only evidence, and routes contradictory proof to debugging. No patch staging/apply, manual deposit, status override, extraction, normalization, evidence move/delete, duplicate cleanup, external orphan adoption, destructive report edit, API execution, timeout enforcement, or token spend is added. Package uses safe overlay shape with VERSION.json at archive root.",
   "install_roots": [
     "book_pipeline_core",
     "docs",
@@ -13,14 +13,14 @@
   "required_files": [
     "VERSION.json",
     "book_pipeline.py",
-    "README_SECTION3_RETURN_STEWARDSHIP_PATCH.md",
-    "book_pipeline_core/sections/section3_conversion_exchange/return_stewardship.py",
+    "README_SECTION3_RETURN_COVERAGE_NORMALIZATION_PRACTICE_PATCH.md",
+    "book_pipeline_core/sections/section3_conversion_exchange/return_coverage_normalization_practice.py",
     "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "tests/test_section3_return_stewardship.py",
-    "docs/version_notes/3.4.8.9-architecture.14/architecture_14_version_note.md",
-    "docs/architecture/architecture_14_return_stewardship_patch_corridor.md",
+    "tests/test_section3_return_coverage_normalization_practice.py",
+    "docs/version_notes/3.4.8.9-architecture.15/architecture_15_version_note.md",
+    "docs/architecture/architecture_15_return_coverage_normalization_practice.md",
     "docs/investigations/3.4/section3_api_workflow_handles.md",
     "docs/investigations/3.4/section3_api_workflow_handles.json",
     "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -28,32 +28,32 @@
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.14/architecture_14_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.14/architecture_14_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.15/architecture_15_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.15/architecture_15_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.14",
+      "version": "3.4.8.9-architecture.15",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.14 version-scoped patch note."
+      "reason": "Architecture.15 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_14_return_stewardship_patch_corridor.md",
-      "target_path": "docs/architecture/architecture_14_return_stewardship_patch_corridor.md",
+      "source_path": "docs/architecture/architecture_15_return_coverage_normalization_practice.md",
+      "target_path": "docs/architecture/architecture_15_return_coverage_normalization_practice.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.14",
+      "version": "3.4.8.9-architecture.15",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.14 return stewardship and patch-corridor boundary."
+      "reason": "Architecture.15 return coverage and normalization practice boundary."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.md",
@@ -64,10 +64,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.14",
+      "version": "3.4.8.9-architecture.15",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable API workflow handle file updated with S3-LH-046 through S3-LH-050."
+      "reason": "Human-readable workflow handle file updated with S3-LH-051 through S3-LH-055."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.json",
@@ -78,10 +78,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.14",
+      "version": "3.4.8.9-architecture.15",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable API workflow handles updated with S3-LH-046 through S3-LH-050."
+      "reason": "Script-parsable workflow handles updated with S3-LH-051 through S3-LH-055."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -92,10 +92,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.14",
+      "version": "3.4.8.9-architecture.15",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable legacy assumption ledger updated with patch corridor and orphan deferral handles."
+      "reason": "Human-readable legacy handle file updated with Arch.15 proof and normalization handles."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
@@ -106,10 +106,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.14",
+      "version": "3.4.8.9-architecture.15",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable legacy assumption ledger updated with patch corridor and orphan deferral handles."
+      "reason": "Script-parsable legacy handles updated with Arch.15 proof and normalization handles."
     }
   ]
 }
