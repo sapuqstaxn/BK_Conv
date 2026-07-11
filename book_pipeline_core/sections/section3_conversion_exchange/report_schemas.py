@@ -403,3 +403,63 @@ SECTION3_EVIDENCE_REPORT_RISK_SUMMARY_FIELDS = [
     "summary_key", "summary_value", "row_count", "notes",
 ]
 
+
+
+PATCH_STAGING_SCHEMA_VERSION = "section3.patch_staging.v1"
+
+SECTION3_PATCH_STAGE_EVENT_FIELDS = [
+    "schema_version", "pipeline_version", "recorded_at",
+    "stage_event_id", "stage_id", "event_type", "project_id",
+    "candidate_source", "candidate_id", "candidate_fingerprint",
+    "patch_type", "chunk_id", "upload_index", "target_surface",
+    "target_field", "observed_value", "proposed_value", "rollback_value",
+    "source_reference_kind", "source_reference", "source_reference_hash",
+    "source_fingerprint", "source_fingerprint_status",
+    "reason_code", "reason_note", "requested_by", "confirmation_state",
+    "previous_stage_state", "resulting_stage_state",
+    "ledger_write_allowed", "project_state_mutation_allowed",
+    "token_spend_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_PATCH_STAGING_REGISTER_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "stage_id", "project_id", "candidate_source", "candidate_id",
+    "patch_type", "chunk_id", "upload_index", "stage_state",
+    "validation_state", "blocking_codes",
+    "candidate_recorded_fingerprint", "candidate_current_fingerprint",
+    "source_validation_state", "target_surface", "target_field",
+    "observed_value", "proposed_value", "rollback_value",
+    "source_reference_kind", "source_reference", "source_reference_hash",
+    "source_recorded_fingerprint", "source_recorded_status",
+    "source_current_fingerprint", "reason_code", "reason_note",
+    "requested_by", "staged_at", "last_event_at",
+    "proposed_reentry_chain", "rollback_plan",
+    "manual_confirmation_required", "ledger_write_allowed",
+    "project_state_mutation_allowed", "token_spend_allowed",
+    "apply_allowed", "review_required", "handles", "notes_code",
+]
+
+SECTION3_PATCH_STAGE_VALIDATION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "validation_id", "stage_id", "project_id", "candidate_id",
+    "patch_type", "chunk_id", "stage_state", "validation_state",
+    "blocking_codes", "candidate_snapshot_state", "source_snapshot_state",
+    "rollback_contract_state", "next_review_step",
+    "rehearsal_feedback_target", "logic_fix_feedback_target",
+    "project_state_mutation_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_PATCH_REENTRY_PREVIEW_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "reentry_preview_id", "stage_id", "project_id", "candidate_id",
+    "patch_type", "chunk_id", "stage_state", "validation_state",
+    "future_apply_family", "future_apply_command", "preconditions",
+    "proposed_reentry_chain", "rollback_plan",
+    "manual_confirmation_required", "project_state_mutation_allowed",
+    "token_spend_allowed", "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_PATCH_STAGING_SUMMARY_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "summary_key", "summary_value", "row_count", "notes",
+]

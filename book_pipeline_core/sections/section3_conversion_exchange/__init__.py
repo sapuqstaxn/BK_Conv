@@ -20,6 +20,8 @@ user-assistant fixes are recorded before any status/report/evidence mutation.
 Architecture.15 rehearses return coverage and normalization proof while keeping
 manual deposits candidate-only. Architecture.16 classifies evidence and
 historical-report lineage before cleanup or patch staging is allowed.
+Architecture.17 adds an append-only patch-staging ledger for reversible status
+override and manual-return-deposit intentions while keeping apply disabled.
 """
 
 from .lanes import ConversionLane
@@ -213,6 +215,25 @@ from .evidence_report_risk_register import (
     build_report_lineage_rows,
     summarize_evidence_report_risk_rows,
 )
+from .patch_staging import (
+    PATCH_STAGING_SCHEMA_VERSION,
+    ELIGIBLE_PATCH_TYPES,
+    MANUAL_RETURN_DEPOSIT_CANDIDATE,
+    STATUS_OVERRIDE_CANDIDATE,
+    PatchStageEventType,
+    PatchStageState,
+    PatchStageValidationState,
+    build_abandon_event_row,
+    build_candidate_index,
+    build_patch_reentry_preview_rows,
+    build_patch_stage_validation_rows,
+    build_patch_staging_register_rows,
+    build_patch_staging_report_set,
+    build_stage_event_row,
+    candidate_fingerprint,
+    normalize_candidate_row,
+    summarize_patch_staging_rows,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -369,6 +390,23 @@ __all__ = [
     "build_report_conflict_rows",
     "build_report_lineage_rows",
     "summarize_evidence_report_risk_rows",
+    "PATCH_STAGING_SCHEMA_VERSION",
+    "ELIGIBLE_PATCH_TYPES",
+    "MANUAL_RETURN_DEPOSIT_CANDIDATE",
+    "STATUS_OVERRIDE_CANDIDATE",
+    "PatchStageEventType",
+    "PatchStageState",
+    "PatchStageValidationState",
+    "build_abandon_event_row",
+    "build_candidate_index",
+    "build_patch_reentry_preview_rows",
+    "build_patch_stage_validation_rows",
+    "build_patch_staging_register_rows",
+    "build_patch_staging_report_set",
+    "build_stage_event_row",
+    "candidate_fingerprint",
+    "normalize_candidate_row",
+    "summarize_patch_staging_rows",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",

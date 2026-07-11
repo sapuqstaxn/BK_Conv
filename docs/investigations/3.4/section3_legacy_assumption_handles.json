@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.16",
+  "pipeline_version": "3.4.8.9-architecture.17",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -424,6 +424,46 @@
       "risk": "user-assistant patches may repeat indefinitely without improving automatic classification",
       "future_action": "promote repeated reviewed patterns into tests and classifier lineage fixes before Arch17 staging",
       "provenance": "architecture16_evidence_report_risk_register"
+    },
+    {
+      "handle_id": "S3-LH-061",
+      "name": "a staged intention is not an applied project-state change",
+      "current_status": "architecture17 appends confirmed intentions while all project-state apply gates remain closed",
+      "risk": "operators may interpret a staged row as proof that status or evidence already changed",
+      "future_action": "keep future apply commands separate narrow explicitly confirmed and independently verified",
+      "provenance": "architecture17_append_only_patch_staging"
+    },
+    {
+      "handle_id": "S3-LH-062",
+      "name": "abandonment appends history instead of deleting the staged record",
+      "current_status": "architecture17 derives abandonment from a later append-only event and retains the original stage",
+      "risk": "deleting or rewriting a stage erases patch context and pattern learning",
+      "future_action": "preserve event history through future applied verified promoted and superseded states",
+      "provenance": "architecture17_append_only_patch_staging"
+    },
+    {
+      "handle_id": "S3-LH-063",
+      "name": "status overrides and manual deposits require separate apply and rollback families",
+      "current_status": "architecture17 records field rollback for status overrides and source/deposit rollback planning for manual returns",
+      "risk": "combining interpretation changes and material evidence movement hides different validation collision and reversal hazards",
+      "future_action": "implement at most one narrow apply family at a time after staging patterns are reviewed",
+      "provenance": "architecture17_append_only_patch_staging"
+    },
+    {
+      "handle_id": "S3-LH-064",
+      "name": "candidate or source drift blocks future apply review",
+      "current_status": "architecture17 snapshots candidate meaning and manual source proof and blocks changed or missing inputs",
+      "risk": "a staged patch may silently bind to a regenerated candidate id or changed source artifact",
+      "future_action": "require restaging after drift and never silently refresh a staged snapshot",
+      "provenance": "architecture17_append_only_patch_staging"
+    },
+    {
+      "handle_id": "S3-LH-065",
+      "name": "repeated staged patch patterns feed rehearsal and tested logic fixes",
+      "current_status": "architecture17 validation rows point to return practice and logic-fix feedback targets",
+      "risk": "a permanent staging queue may replace correction of major automatic classification defects",
+      "future_action": "promote repeated reason and pattern codes into tests before broad apply automation",
+      "provenance": "architecture17_append_only_patch_staging"
     }
   ]
 }

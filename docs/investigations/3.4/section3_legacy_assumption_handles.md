@@ -425,3 +425,38 @@ Current status: architecture16 routes contradictions to review and feedback targ
 Risk: user-assistant patches may repeat indefinitely without improving automatic classification.  
 Future action: promote repeated reviewed patterns into tests and classifier/lineage fixes before Arch.17 staging.  
 Provenance: `architecture16_evidence_report_risk_register`.
+
+### S3-LH-061 — a staged intention is not an applied project-state change
+
+Current status: architecture17 appends confirmed patch intentions to a durable plan ledger while every project-state apply gate remains closed.  
+Risk: operators may interpret a staged row as proof that status or evidence has already changed.  
+Future action: keep future apply commands separate, narrow, explicitly confirmed, and independently verified.  
+Provenance: `architecture17_append_only_patch_staging`.
+
+### S3-LH-062 — abandonment appends history instead of deleting the staged record
+
+Current status: architecture17 derives abandonment from a later append-only event and retains the original stage.  
+Risk: deleting or rewriting a stage would erase why the patch was considered and prevent failure/success pattern learning.  
+Future action: preserve event history through future applied, verified, promoted, and superseded states.  
+Provenance: `architecture17_append_only_patch_staging`.
+
+### S3-LH-063 — status overrides and manual deposits require separate apply and rollback families
+
+Current status: architecture17 records field/value rollback for status overrides and source/deposit rollback planning for manual returns.  
+Risk: treating interpretation changes and material evidence movement as one patch action hides different collision, validation, and reversal hazards.  
+Future action: implement at most one narrow apply family at a time after staging patterns are reviewed.  
+Provenance: `architecture17_append_only_patch_staging`.
+
+### S3-LH-064 — candidate or source drift blocks future apply review
+
+Current status: architecture17 snapshots candidate meaning and manual source proof, then blocks changed or missing inputs.  
+Risk: a staged patch may silently bind to a regenerated candidate ID or changed source artifact.  
+Future action: require restaging after drift; never silently refresh a staged snapshot.  
+Provenance: `architecture17_append_only_patch_staging`.
+
+### S3-LH-065 — repeated staged patch patterns feed rehearsal and tested logic fixes
+
+Current status: architecture17 validation rows point to return practice and logic-fix feedback targets.  
+Risk: a permanent staging queue may become a substitute for correcting major automatic classification defects.  
+Future action: review repeated reason/pattern codes and promote stable resolutions into tests before broad apply automation.  
+Provenance: `architecture17_append_only_patch_staging`.

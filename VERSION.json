@@ -1,10 +1,10 @@
 {
-  "version": "3.4.8.9-architecture.16",
-  "name": "section3_evidence_report_risk_register_patch",
-  "base_version": "3.4.8.9-architecture.15",
+  "version": "3.4.8.9-architecture.17",
+  "name": "section3_append_only_patch_staging_ledger_patch",
+  "base_version": "3.4.8.9-architecture.16",
   "created_at": "2026-07-11",
   "manager_min_version": "0.3.25",
-  "notes": "Adds a report-only Section 3 evidence and historical-report risk register. The patch passively inventories registered normalized/API/manual evidence, records bounded fingerprints, separates content duplication from evidentiary-role duplication, records report producer/input/downstream lineage, keeps regenerability separate from information-equivalence proof, emits immutable report-conflict rows, and creates review-only cleanup-risk candidates. No evidence/report deletion, move, rename, archive, rewrite, patch staging/apply, manual deposit, duplicate cleanup, external orphan adoption, API execution, timeout enforcement, or token spend is added. Package uses safe overlay shape with VERSION.json at archive root.",
+  "notes": "Adds an append-only Section 3 patch-staging ledger for explicit status-override and manual-return-deposit intentions. Staging requires confirmation, snapshots candidate meaning, records rollback/source proof, blocks candidate/source drift, supports append-only abandonment, and emits staging/validation/re-entry-preview reports. No status override, return deposit, normalization, evidence/report cleanup, external orphan adoption, API execution, token spend, or patch apply is added. Package uses safe overlay shape with VERSION.json at archive root.",
   "install_roots": [
     "book_pipeline_core",
     "docs",
@@ -13,14 +13,14 @@
   "required_files": [
     "VERSION.json",
     "book_pipeline.py",
-    "README_SECTION3_EVIDENCE_REPORT_RISK_REGISTER_PATCH.md",
-    "book_pipeline_core/sections/section3_conversion_exchange/evidence_report_risk_register.py",
+    "README_SECTION3_PATCH_STAGING_LEDGER_PATCH.md",
+    "book_pipeline_core/sections/section3_conversion_exchange/patch_staging.py",
     "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "tests/test_section3_evidence_report_risk_register.py",
-    "docs/version_notes/3.4.8.9-architecture.16/architecture_16_version_note.md",
-    "docs/architecture/architecture_16_evidence_report_risk_register.md",
+    "tests/test_section3_patch_staging.py",
+    "docs/version_notes/3.4.8.9-architecture.17/architecture_17_version_note.md",
+    "docs/architecture/architecture_17_append_only_patch_staging.md",
     "docs/investigations/3.4/section3_api_workflow_handles.md",
     "docs/investigations/3.4/section3_api_workflow_handles.json",
     "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -28,32 +28,32 @@
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.16/architecture_16_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.16/architecture_16_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.17/architecture_17_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.17/architecture_17_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.16",
+      "version": "3.4.8.9-architecture.17",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.16 version-scoped patch note."
+      "reason": "Architecture.17 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_16_evidence_report_risk_register.md",
-      "target_path": "docs/architecture/architecture_16_evidence_report_risk_register.md",
+      "source_path": "docs/architecture/architecture_17_append_only_patch_staging.md",
+      "target_path": "docs/architecture/architecture_17_append_only_patch_staging.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.16",
+      "version": "3.4.8.9-architecture.17",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.16 evidence/report risk and non-mutation boundary."
+      "reason": "Architecture.17 append-only patch staging and no-apply boundary."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.md",
@@ -64,10 +64,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.16",
+      "version": "3.4.8.9-architecture.17",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable workflow handles updated with S3-LH-056 through S3-LH-060."
+      "reason": "Human-readable workflow handles updated with S3-LH-061 through S3-LH-065."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.json",
@@ -78,10 +78,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.16",
+      "version": "3.4.8.9-architecture.17",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable workflow handles updated with S3-LH-056 through S3-LH-060."
+      "reason": "Script-parsable workflow handles updated with S3-LH-061 through S3-LH-065."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -92,10 +92,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.16",
+      "version": "3.4.8.9-architecture.17",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable legacy handles updated with Arch.16 risk and lineage handles."
+      "reason": "Human-readable legacy handles updated with Architecture.17 staging handles."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
@@ -106,10 +106,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.16",
+      "version": "3.4.8.9-architecture.17",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable legacy handles updated with Arch.16 risk and lineage handles."
+      "reason": "Script-parsable legacy handles updated with Architecture.17 staging handles."
     }
   ]
 }

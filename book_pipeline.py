@@ -84,6 +84,11 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_REPORT_CONFLICT_REGISTER_FIELDS,
     SECTION3_CLEANUP_RISK_CANDIDATE_FIELDS,
     SECTION3_EVIDENCE_REPORT_RISK_SUMMARY_FIELDS,
+    SECTION3_PATCH_STAGE_EVENT_FIELDS,
+    SECTION3_PATCH_STAGING_REGISTER_FIELDS,
+    SECTION3_PATCH_STAGE_VALIDATION_FIELDS,
+    SECTION3_PATCH_REENTRY_PREVIEW_FIELDS,
+    SECTION3_PATCH_STAGING_SUMMARY_FIELDS,
     SECTION3_LANE_MEDIATION_MAP_FIELDS,
     SECTION3_LANE_SERVICE_FIELDS,
     SECTION3_MEDIATING_FORM_FIELDS,
@@ -114,6 +119,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     return_stewardship as section3_return_stewardship,
     return_coverage_normalization_practice as section3_return_coverage_normalization_practice,
     evidence_report_risk_register as section3_evidence_report_risk_register,
+    patch_staging as section3_patch_staging,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
@@ -2579,6 +2585,466 @@ def section3_write_evidence_report_risk_register(
     }
 
 
+def section3_patch_stage_events_path(project: Path) -> Path:
+    """Durable append-only Architecture.17 event ledger."""
+    return section3_arch16_role_path(
+        Path(project), "plan_dir", "01_plan"
+    ) / "section3_patch_stage_events.csv"
+
+
+def section3_patch_staging_register_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_patch_staging_register.csv"
+
+
+def section3_patch_stage_validation_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_patch_stage_validation.csv"
+
+
+def section3_patch_reentry_preview_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_patch_reentry_preview.csv"
+
+
+def section3_patch_staging_summary_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_patch_staging_summary.csv"
+
+
+def section3_read_patch_stage_events(project: Path) -> list[dict]:
+    return read_csv(section3_patch_stage_events_path(Path(project)))
+
+
+def section3_append_patch_stage_event(project: Path, row: dict) -> Path:
+    """Append one durable ledger event; never rewrite or remove earlier events."""
+    path = section3_patch_stage_events_path(Path(project))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not path.exists() or path.stat().st_size == 0
+
+    if path.exists() and not write_header:
+        with path.open("r", encoding="utf-8-sig", newline="") as existing:
+            reader = csv.reader(existing)
+            header = next(reader, [])
+        if header != SECTION3_PATCH_STAGE_EVENT_FIELDS:
+            raise RuntimeError(
+                "Existing patch-stage ledger schema does not match Architecture.17; "
+                "no event was appended."
+            )
+
+    with path.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=SECTION3_PATCH_STAGE_EVENT_FIELDS,
+            extrasaction="ignore",
+        )
+        if write_header:
+            writer.writeheader()
+        writer.writerow({field: row.get(field, "") for field in SECTION3_PATCH_STAGE_EVENT_FIELDS})
+        handle.flush()
+        os.fsync(handle.fileno())
+    return path
+
+
+def section3_patch_candidate_inputs(project: Path) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    reports = section3_reports_dir(Path(project))
+    patch_rows = read_csv(reports / "section3_patch_corridor_candidates.csv")
+    stewardship_rows = read_csv(reports / "section3_return_stewardship_map.csv")
+    stewardship_by_id = {
+        str(row.get("stewardship_row_id", "") or ""): row
+        for row in stewardship_rows
+        if str(row.get("stewardship_row_id", "") or "")
+    }
+    stewardship_by_chunk = {
+        str(row.get("chunk_id", "") or ""): row
+        for row in stewardship_rows
+        if str(row.get("chunk_id", "") or "")
+    }
+    enriched_patch_rows: list[dict] = []
+    for row in patch_rows:
+        enriched = dict(row)
+        stewardship = (
+            stewardship_by_id.get(str(row.get("stewardship_row_id", "") or ""))
+            or stewardship_by_chunk.get(str(row.get("chunk_id", "") or ""))
+            or {}
+        )
+        enriched["current_observed_value"] = str(
+            stewardship.get("current_return_status", "") or ""
+        ).strip()
+        enriched_patch_rows.append(enriched)
+    return (
+        enriched_patch_rows,
+        read_csv(reports / "section3_manual_return_deposit_candidates.csv"),
+        read_csv(reports / "section3_report_conflict_register.csv"),
+        read_csv(reports / "section3_cleanup_risk_candidates.csv"),
+    )
+
+
+def section3_current_patch_candidate_index(project: Path) -> dict[str, dict[str, str]]:
+    patch_rows, manual_rows, conflict_rows, cleanup_rows = section3_patch_candidate_inputs(project)
+    return section3_patch_staging.build_candidate_index(
+        patch_rows,
+        manual_rows,
+        conflict_rows,
+        cleanup_rows,
+    )
+
+
+def section3_arch17_source_reference(project: Path, source: Path) -> tuple[str, str, str]:
+    source = source.expanduser().resolve()
+    project = Path(project).resolve()
+    if path_is_inside(source, project):
+        reference_kind = "project_relative"
+        reference = source.relative_to(project).as_posix()
+    else:
+        reference_kind = "absolute_local_path"
+        reference = str(source)
+    return reference_kind, reference, stable_ref_hash(str(source), 16)
+
+
+def section3_arch17_resolve_source_reference(
+    project: Path,
+    reference_kind: str,
+    reference: str,
+) -> Path:
+    if reference_kind == "project_relative":
+        return (Path(project) / reference).resolve()
+    return Path(reference).expanduser().resolve()
+
+
+def section3_arch17_source_fingerprint(path: Path) -> tuple[str, str]:
+    """Use content proof when bounded, otherwise a stable metadata observation."""
+    digest, status, file_count, total_bytes = section3_arch16_fingerprint(path)
+    if digest:
+        return digest, status
+    if path.exists() and status.startswith("not_hashed_large_"):
+        try:
+            stat = path.stat()
+            metadata = {
+                "resolved_path": str(path.resolve()),
+                "file_count": file_count,
+                "total_bytes": total_bytes,
+                "mtime_ns": stat.st_mtime_ns,
+                "kind": "directory" if path.is_dir() else "file",
+            }
+            encoded = json.dumps(metadata, sort_keys=True).encode("utf-8")
+            return (
+                f"metadata:{hashlib.sha256(encoded).hexdigest()}",
+                status.replace("not_hashed_", "metadata_only_"),
+            )
+        except Exception:
+            return "", "fingerprint_error"
+    return "", status
+
+
+def section3_patch_source_observations(
+    project: Path,
+    event_rows: list[dict],
+) -> dict[str, dict[str, str]]:
+    observations: dict[str, dict[str, str]] = {}
+    first_by_stage: dict[str, dict] = {}
+    for row in event_rows:
+        stage_id = str(row.get("stage_id", "") or "").strip()
+        if stage_id and stage_id not in first_by_stage:
+            first_by_stage[stage_id] = row
+    for stage_id, row in first_by_stage.items():
+        if str(row.get("patch_type", "") or "") != "manual_return_deposit_candidate":
+            continue
+        source = section3_arch17_resolve_source_reference(
+            project,
+            str(row.get("source_reference_kind", "") or ""),
+            str(row.get("source_reference", "") or ""),
+        )
+        fingerprint, status = section3_arch17_source_fingerprint(source)
+        observations[stage_id] = {
+            "source_status": status,
+            "source_current_fingerprint": fingerprint,
+        }
+    return observations
+
+
+def section3_build_patch_staging_report_set(
+    project: Path,
+    event_rows: list[dict],
+) -> dict[str, list[dict[str, str]]]:
+    patch_rows, manual_rows, conflict_rows, cleanup_rows = section3_patch_candidate_inputs(project)
+    meta = section3_report_meta()
+    return section3_patch_staging.build_patch_staging_report_set(
+        event_rows,
+        patch_candidate_rows=patch_rows,
+        manual_deposit_rows=manual_rows,
+        report_conflict_rows=conflict_rows,
+        cleanup_candidate_rows=cleanup_rows,
+        source_observations=section3_patch_source_observations(project, event_rows),
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_write_patch_staging_ledger(
+    project: Path,
+    *,
+    refresh_risk_register: bool = False,
+) -> dict:
+    """Write derived Arch.17 reports from the append-only plan ledger."""
+    project = Path(project)
+    if refresh_risk_register:
+        section3_write_evidence_report_risk_register(project)
+
+    event_rows = section3_read_patch_stage_events(project)
+    report_set = section3_build_patch_staging_report_set(project, event_rows)
+
+    register_path = section3_patch_staging_register_path(project)
+    validation_path = section3_patch_stage_validation_path(project)
+    reentry_path = section3_patch_reentry_preview_path(project)
+    summary_path = section3_patch_staging_summary_path(project)
+
+    write_csv(
+        register_path,
+        report_set["staging_register"],
+        SECTION3_PATCH_STAGING_REGISTER_FIELDS,
+    )
+    write_csv(
+        validation_path,
+        report_set["validation"],
+        SECTION3_PATCH_STAGE_VALIDATION_FIELDS,
+    )
+    write_csv(
+        reentry_path,
+        report_set["reentry_preview"],
+        SECTION3_PATCH_REENTRY_PREVIEW_FIELDS,
+    )
+    write_csv(
+        summary_path,
+        report_set["summary"],
+        SECTION3_PATCH_STAGING_SUMMARY_FIELDS,
+    )
+    section3_write_report_registry(
+        project,
+        [register_path, validation_path, reentry_path, summary_path],
+        "section3-patch-staging-ledger",
+    )
+    return {
+        "ledger_path": section3_patch_stage_events_path(project),
+        "register_path": register_path,
+        "validation_path": validation_path,
+        "reentry_path": reentry_path,
+        "summary_path": summary_path,
+        "event_count": len(event_rows),
+        "stage_count": len(report_set["staging_register"]),
+        "staged_count": sum(
+            1 for row in report_set["staging_register"] if row.get("stage_state") == "staged"
+        ),
+        "abandoned_count": sum(
+            1 for row in report_set["staging_register"] if row.get("stage_state") == "abandoned"
+        ),
+        "blocked_count": sum(
+            1 for row in report_set["staging_register"] if row.get("stage_state") == "blocked"
+        ),
+        "ready_review_count": sum(
+            1
+            for row in report_set["staging_register"]
+            if row.get("validation_state") == "ready_for_future_apply_review"
+        ),
+    }
+
+
+def section3_next_patch_stage_id(event_rows: list[dict]) -> str:
+    highest = 0
+    for row in event_rows:
+        text = str(row.get("stage_id", "") or "")
+        match = re.fullmatch(r"PS(\d+)", text)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"PS{highest + 1:05d}"
+
+
+def section3_next_patch_stage_event_id(event_rows: list[dict]) -> str:
+    highest = 0
+    for row in event_rows:
+        text = str(row.get("stage_event_id", "") or "")
+        match = re.fullmatch(r"PSE(\d+)", text)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"PSE{highest + 1:06d}"
+
+
+def section3_infer_status_observation(
+    project: Path,
+    candidate: dict[str, str],
+    target_field: str,
+) -> str:
+    if target_field == "current_return_status":
+        current = str(candidate.get("current_observed_value", "") or "").strip()
+        if current:
+            return current
+    stewardship_rows = read_csv(
+        section3_reports_dir(Path(project)) / "section3_return_stewardship_map.csv"
+    )
+    for row in stewardship_rows:
+        if (
+            str(row.get("chunk_id", "") or "") == candidate.get("chunk_id", "")
+            and target_field in row
+        ):
+            return str(row.get(target_field, "") or "").strip()
+    return ""
+
+
+def section3_stage_patch_intent(
+    project: Path,
+    *,
+    candidate_id: str,
+    reason_code: str,
+    reason_note: str = "",
+    requested_by: str = "user_assistant",
+    target_field: str = "current_return_status",
+    observed_value: str = "",
+    proposed_value: str = "",
+    source_artifact: str = "",
+    confirm_stage: bool = False,
+) -> dict:
+    """Append a staged intention only; never change status or deposit a file."""
+    if not confirm_stage:
+        raise ValueError("Staging requires --confirm-stage.")
+    if not str(reason_code or "").strip():
+        raise ValueError("Staging requires a non-empty --reason-code.")
+
+    project = Path(project)
+    candidates = section3_current_patch_candidate_index(project)
+    candidate = candidates.get(str(candidate_id or "").strip())
+    if not candidate:
+        raise ValueError(
+            f"Candidate {candidate_id!r} was not found in current Architecture.14/16 reports."
+        )
+    patch_type = candidate.get("patch_type", "")
+    if patch_type not in section3_patch_staging.ELIGIBLE_PATCH_TYPES:
+        raise ValueError(
+            f"Candidate {candidate_id!r} has patch type {patch_type!r}; "
+            "Architecture.17 only stages status overrides and manual return deposits."
+        )
+
+    source_kind = ""
+    source_reference = ""
+    source_reference_hash = ""
+    source_fingerprint = ""
+    source_fingerprint_status = ""
+
+    if patch_type == section3_patch_staging.STATUS_OVERRIDE_CANDIDATE:
+        observed_value = str(observed_value or "").strip() or section3_infer_status_observation(
+            project, candidate, target_field
+        )
+        proposed_value = str(proposed_value or "").strip()
+        if not target_field or not observed_value or not proposed_value:
+            raise ValueError(
+                "Status-override staging requires target field, observed value, and proposed value."
+            )
+        if observed_value == proposed_value:
+            raise ValueError("Proposed status must differ from the observed status.")
+        rollback_value = observed_value
+    else:
+        source_text = str(source_artifact or "").strip()
+        if not source_text:
+            raise ValueError("Manual-return-deposit staging requires --source-artifact.")
+        source_path = Path(source_text).expanduser()
+        if not source_path.exists():
+            raise ValueError(f"Manual-return source does not exist: {source_path}")
+        source_kind, source_reference, source_reference_hash = (
+            section3_arch17_source_reference(project, source_path)
+        )
+        source_fingerprint, source_fingerprint_status = (
+            section3_arch17_source_fingerprint(source_path.resolve())
+        )
+        if not source_fingerprint:
+            raise ValueError(
+                "Manual-return source could not be fingerprinted or metadata-observed; "
+                "no stage was written."
+            )
+        target_field = ""
+        observed_value = ""
+        proposed_value = ""
+        rollback_value = ""
+
+    events = section3_read_patch_stage_events(project)
+    meta = section3_report_meta()
+    event = section3_patch_staging.build_stage_event_row(
+        candidate,
+        stage_id=section3_next_patch_stage_id(events),
+        event_id=section3_next_patch_stage_event_id(events),
+        recorded_at=meta["generated_at"],
+        pipeline_version=meta["pipeline_version"],
+        target_field=target_field,
+        observed_value=observed_value,
+        proposed_value=proposed_value,
+        rollback_value=rollback_value,
+        source_reference_kind=source_kind,
+        source_reference=source_reference,
+        source_reference_hash=source_reference_hash,
+        source_fingerprint=source_fingerprint,
+        source_fingerprint_status=source_fingerprint_status,
+        reason_code=str(reason_code).strip(),
+        reason_note=str(reason_note or "").strip(),
+        requested_by=str(requested_by or "user_assistant").strip(),
+        confirmation_state="confirmed",
+    )
+    ledger_path = section3_append_patch_stage_event(project, event)
+    summary = section3_write_patch_staging_ledger(project)
+    return {
+        **summary,
+        "ledger_path": ledger_path,
+        "stage_id": event["stage_id"],
+        "stage_event_id": event["stage_event_id"],
+        "patch_type": patch_type,
+    }
+
+
+def section3_abandon_patch_stage(
+    project: Path,
+    *,
+    stage_id: str,
+    reason_code: str,
+    reason_note: str = "",
+    requested_by: str = "user_assistant",
+    confirm_abandon: bool = False,
+) -> dict:
+    """Append abandonment; retain the staged event and all prior history."""
+    if not confirm_abandon:
+        raise ValueError("Abandonment requires --confirm-abandon.")
+    if not str(reason_code or "").strip():
+        raise ValueError("Abandonment requires a non-empty --reason-code.")
+
+    project = Path(project)
+    events = section3_read_patch_stage_events(project)
+    report_set = section3_build_patch_staging_report_set(project, events)
+    current = next(
+        (
+            row
+            for row in report_set["staging_register"]
+            if row.get("stage_id") == str(stage_id or "").strip()
+        ),
+        None,
+    )
+    if not current:
+        raise ValueError(f"Stage {stage_id!r} was not found.")
+    if current.get("stage_state") == "abandoned":
+        raise ValueError(f"Stage {stage_id!r} is already abandoned.")
+
+    meta = section3_report_meta()
+    event = section3_patch_staging.build_abandon_event_row(
+        current,
+        event_id=section3_next_patch_stage_event_id(events),
+        recorded_at=meta["generated_at"],
+        pipeline_version=meta["pipeline_version"],
+        reason_code=str(reason_code).strip(),
+        reason_note=str(reason_note or "").strip(),
+        requested_by=str(requested_by or "user_assistant").strip(),
+        confirmation_state="confirmed",
+    )
+    ledger_path = section3_append_patch_stage_event(project, event)
+    summary = section3_write_patch_staging_ledger(project)
+    return {
+        **summary,
+        "ledger_path": ledger_path,
+        "stage_id": event["stage_id"],
+        "stage_event_id": event["stage_event_id"],
+    }
+
+
 def section3_operation_role(item_kind: str, operation: str = "") -> str:
     if item_kind == "image":
         return "json_referenced_images"
@@ -4231,6 +4697,76 @@ def command_section3_evidence_report_risk_register(args) -> None:
     print(
         "Architecture.16 is classification-only. No evidence/report file was moved, "
         "deleted, archived, rewritten, staged, or applied."
+    )
+
+
+def command_section3_patch_staging_ledger(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_patch_staging_ledger(
+        project,
+        refresh_risk_register=bool(getattr(args, "refresh_risk_register", False)),
+    )
+    print(
+        "Section 3 patch staging ledger contains "
+        f"{summary['event_count']} append-only event(s) across "
+        f"{summary['stage_count']} stage(s): "
+        f"{summary['staged_count']} staged, "
+        f"{summary['abandoned_count']} abandoned, "
+        f"{summary['blocked_count']} blocked."
+    )
+    print(f"Durable event ledger: {summary['ledger_path']}")
+    print(f"Staging register: {summary['register_path']}")
+    print(f"Validation: {summary['validation_path']}")
+    print(f"Re-entry preview: {summary['reentry_path']}")
+    print(f"Summary: {summary['summary_path']}")
+    print(
+        "Architecture.17 stages intent only. No status, return artifact, evidence, "
+        "historical report, API state, or token budget was changed."
+    )
+
+
+def command_section3_patch_stage(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_stage_patch_intent(
+        project,
+        candidate_id=args.candidate_id,
+        reason_code=args.reason_code,
+        reason_note=getattr(args, "reason_note", ""),
+        requested_by=getattr(args, "requested_by", "user_assistant"),
+        target_field=getattr(args, "target_field", "current_return_status"),
+        observed_value=getattr(args, "observed_value", ""),
+        proposed_value=getattr(args, "proposed_value", ""),
+        source_artifact=getattr(args, "source_artifact", ""),
+        confirm_stage=bool(getattr(args, "confirm_stage", False)),
+    )
+    print(
+        f"Staged {summary['patch_type']} as {summary['stage_id']} "
+        f"({summary['stage_event_id']})."
+    )
+    print(f"Durable event ledger: {summary['ledger_path']}")
+    print(f"Staging register: {summary['register_path']}")
+    print(
+        "Only the append-only intention ledger changed. The proposed patch was not applied."
+    )
+
+
+def command_section3_patch_abandon(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_abandon_patch_stage(
+        project,
+        stage_id=args.stage_id,
+        reason_code=args.reason_code,
+        reason_note=getattr(args, "reason_note", ""),
+        requested_by=getattr(args, "requested_by", "user_assistant"),
+        confirm_abandon=bool(getattr(args, "confirm_abandon", False)),
+    )
+    print(
+        f"Appended abandonment event {summary['stage_event_id']} "
+        f"for stage {summary['stage_id']}."
+    )
+    print(f"Durable event ledger: {summary['ledger_path']}")
+    print(
+        "The original staged event remains in history. No project-state patch was applied."
     )
 
 
@@ -17183,6 +17719,54 @@ def build_parser() -> argparse.ArgumentParser:
         help="Refresh recovery preview while refreshing upstream practice.",
     )
     p.set_defaults(func=command_section3_evidence_report_risk_register)
+
+    p = sub.add_parser(
+        "section3-patch-staging-ledger",
+        help="Write Architecture.17 staging/validation/re-entry reports from the append-only patch ledger.",
+    )
+    p.add_argument("--project", default=".")
+    p.add_argument(
+        "--refresh-risk-register",
+        action="store_true",
+        help="Regenerate Architecture.16 evidence/report risk registers before validating stages.",
+    )
+    p.set_defaults(func=command_section3_patch_staging_ledger)
+
+    p = sub.add_parser(
+        "section3-patch-stage",
+        help="Append a status-override or manual-return-deposit intention without applying it.",
+    )
+    p.add_argument("--project", default=".")
+    p.add_argument("--candidate-id", required=True, help="Current PC*/MD* candidate identifier.")
+    p.add_argument("--reason-code", required=True, help="Stable reason code for this staged intention.")
+    p.add_argument("--reason-note", default="", help="Optional situated debugging/context note.")
+    p.add_argument("--requested-by", default="user_assistant")
+    p.add_argument("--target-field", default="current_return_status")
+    p.add_argument("--observed-value", default="", help="Optional explicit observed value for a status override.")
+    p.add_argument("--proposed-value", default="", help="Required proposed value for a status override.")
+    p.add_argument("--source-artifact", default="", help="Required existing file/directory for a manual deposit intention.")
+    p.add_argument(
+        "--confirm-stage",
+        action="store_true",
+        help="Confirm writing the append-only intention ledger; this does not apply the patch.",
+    )
+    p.set_defaults(func=command_section3_patch_stage)
+
+    p = sub.add_parser(
+        "section3-patch-abandon",
+        help="Append an abandonment event while preserving the original staged intention.",
+    )
+    p.add_argument("--project", default=".")
+    p.add_argument("--stage-id", required=True)
+    p.add_argument("--reason-code", required=True)
+    p.add_argument("--reason-note", default="")
+    p.add_argument("--requested-by", default="user_assistant")
+    p.add_argument(
+        "--confirm-abandon",
+        action="store_true",
+        help="Confirm appending abandonment; no staged history is removed.",
+    )
+    p.set_defaults(func=command_section3_patch_abandon)
 
 
     p = sub.add_parser("ingest-returns", help="Copy/extract arbitrary MinerU returns into project inbox; optionally normalize.")

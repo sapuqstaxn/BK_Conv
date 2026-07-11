@@ -764,3 +764,64 @@ S3-LH-059 historical reports remain immutable; corrections use lineage/patch rec
 S3-LH-060 repeated evidence/report debugging patterns become tested logic fixes
 ```
 
+
+
+## Architecture.17 append-only patch staging boundary
+
+Architecture.17 adds the first durable patch-corridor write surface:
+
+```text
+patch_staging.py
+section3-patch-staging-ledger
+section3-patch-stage
+section3-patch-abandon
+```
+
+The durable ledger is:
+
+```text
+01_plan/section3_patch_stage_events.csv
+```
+
+Its events are append-only. Staging and abandonment may append events, but must
+not delete or edit prior event rows.
+
+Architecture.17 may:
+
+- stage current `status_override_candidate` rows with observed, proposed, and
+  rollback values
+- stage current `manual_return_deposit_candidate` rows with a source reference
+  and bounded fingerprint/metadata observation
+- validate current candidate and source snapshots against staged snapshots
+- append abandonment while retaining the original stage
+- emit staging, validation, re-entry-preview, and summary reports
+- name future narrow apply/rollback families as not implemented
+
+Architecture.17 must not:
+
+- apply a status override
+- copy, move, extract, rename, register, or normalize a manual return
+- edit generated or historical reports in place
+- stage cleanup, report replacement, or outside-register orphan adoption
+- execute API operations
+- spend tokens
+
+Every Architecture.17 stage/report row must keep:
+
+```text
+project_state_mutation_allowed = no
+token_spend_allowed = no
+apply_allowed = no
+```
+
+The only allowed mutation is an explicitly confirmed append to the plan ledger.
+
+Legacy handles:
+
+```text
+S3-LH-061 staged intention is not applied project-state change
+S3-LH-062 abandonment appends history instead of deleting the staged record
+S3-LH-063 status overrides and manual deposits remain separate apply/rollback families
+S3-LH-064 candidate/source drift blocks future apply review
+S3-LH-065 repeated staged patterns feed rehearsal and tested logic fixes
+```
