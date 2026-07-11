@@ -86,6 +86,17 @@ KNOWN_REPORT_INPUTS: dict[str, tuple[str, ...]] = {
         "section3_return_stewardship_map.csv",
         "_report_registry.csv",
     ),
+    "section3-stewardship-transition-preview": (
+        "section3_evidence_risk_register.csv",
+        "section3_evidence_relationships.csv",
+        "section3_report_lineage_register.csv",
+        "section3_report_conflict_register.csv",
+        "section3_cleanup_risk_candidates.csv",
+        "section3_return_coverage_normalization_practice.csv",
+        "section3_manual_return_deposit_candidates.csv",
+        "section3_patch_staging_register.csv",
+        "section3_external_orphan_adoption_deferred.csv",
+    ),
 }
 
 

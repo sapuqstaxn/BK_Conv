@@ -1,6 +1,6 @@
 {
   "schema_version": "section3.legacy_assumption_handles.v1",
-  "pipeline_version": "3.4.8.9-architecture.17",
+  "pipeline_version": "3.4.8.9-architecture.18",
   "shelf_kind": "investigation_handle",
   "stage": "3.4",
   "status": "active",
@@ -464,6 +464,46 @@
       "risk": "a permanent staging queue may replace correction of major automatic classification defects",
       "future_action": "promote repeated reason and pattern codes into tests before broad apply automation",
       "provenance": "architecture17_append_only_patch_staging"
+    },
+    {
+      "handle_id": "S3-LH-066",
+      "name": "cleanup is a family of stewardship movements rather than one action",
+      "current_status": "architecture18 separates routing suppression authority retirement historical preservation supersession and material-removal review",
+      "risk": "a generic cleanup flag may convert harmless visibility changes into destructive authority or material changes",
+      "future_action": "keep movement codes and effect surfaces separate through any future staging and apply design",
+      "provenance": "architecture18_registered_stewardship_transition_preview"
+    },
+    {
+      "handle_id": "S3-LH-067",
+      "name": "a stewardship preview never grants transition authority",
+      "current_status": "architecture18 records grounds blocks preservation obligations and judgment questions while stage mutation and apply gates remain closed",
+      "risk": "operators or downstream commands may treat a review row as permission to act",
+      "future_action": "require a separate drift-validated staging and authorization contract for each future mutation family",
+      "provenance": "architecture18_registered_stewardship_transition_preview"
+    },
+    {
+      "handle_id": "S3-LH-068",
+      "name": "registered correspondence does not prove evidence coverage normalization or workflow re-entry",
+      "current_status": "architecture18 emits these as separate movement proposals with independent grounds and blocks",
+      "risk": "a correctly named or queued manual return may be accepted without content page-range provenance or normalization proof",
+      "future_action": "preserve the proof ladder and require each later transition to cite its own grounds",
+      "provenance": "architecture18_registered_stewardship_transition_preview"
+    },
+    {
+      "handle_id": "S3-LH-069",
+      "name": "proposal identity follows subject and movement while content hashes remain supporting evidence",
+      "current_status": "architecture18 permits one subject to carry multiple proposals and keeps byte-identical artifacts distinct by subject provenance",
+      "risk": "hash-based collapse may erase different acquisition checkpoint transport or historical roles",
+      "future_action": "retain subject identity provenance and movement code in future staging ids and compatibility checks",
+      "provenance": "architecture18_registered_stewardship_transition_preview"
+    },
+    {
+      "handle_id": "S3-LH-070",
+      "name": "unknown or contradictory stewardship relations enter debugging and basis drift requires regeneration",
+      "current_status": "architecture18 emits first-class debugging questions and records proposal basis fingerprints at generation time",
+      "risk": "nearest-category coercion or stale previews may turn unresolved observations into incorrect fixed movements",
+      "future_action": "compare basis fingerprints before future staging and promote repeated debug patterns into tested rules only after review",
+      "provenance": "architecture18_registered_stewardship_transition_preview"
     }
   ]
 }

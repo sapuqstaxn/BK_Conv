@@ -825,3 +825,54 @@ S3-LH-063 status overrides and manual deposits remain separate apply/rollback fa
 S3-LH-064 candidate/source drift blocks future apply review
 S3-LH-065 repeated staged patterns feed rehearsal and tested logic fixes
 ```
+
+
+## Architecture.18 boundary
+
+Architecture.18 adds a registered stewardship-transition preview. It consumes
+Architecture.14–17 reports and represents cleanup/adoption-side movement as
+non-mutating proposals.
+
+Architecture.18 fixes:
+
+- deterministic subject/movement proposal identity
+- separate visibility, authority, evidence, workflow-reentry, location, and
+  material effect surfaces
+- supporting-ground and blocking codes
+- preservation obligations
+- current proposal-basis fingerprints
+- explicit user/future-assistant judgment questions
+- debugging routes for unknown or contradictory relations
+- `observed`, `review_required`, `blocked`, and `stale` preview vocabulary
+
+Architecture.18 keeps these distinctions:
+
+```text
+content match != subject identity
+registered correspondence != evidence recognition
+evidence recognition != coverage
+coverage != normalization
+normalization != workflow re-entry
+authority retirement != material removal
+```
+
+Architecture.18 must not:
+
+- stage or apply stewardship transitions
+- change status or authority
+- deposit, copy, move, rename, normalize, archive, or delete material
+- rewrite historical reports
+- register/adopt outside-register orphans
+- execute API operations or spend tokens
+
+All Architecture.18 rows keep:
+
+```text
+stage_family_supported = no
+mutation_allowed = no
+token_spend_allowed = no
+apply_allowed = no
+```
+
+The preview records a current basis fingerprint. Authoritative future drift
+validation belongs to a later staging contract.

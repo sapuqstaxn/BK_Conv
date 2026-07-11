@@ -1,10 +1,10 @@
 {
-  "version": "3.4.8.9-architecture.17",
-  "name": "section3_append_only_patch_staging_ledger_patch",
-  "base_version": "3.4.8.9-architecture.16",
+  "version": "3.4.8.9-architecture.18",
+  "name": "section3_registered_stewardship_transition_preview_patch",
+  "base_version": "3.4.8.9-architecture.17",
   "created_at": "2026-07-11",
   "manager_min_version": "0.3.25",
-  "notes": "Adds an append-only Section 3 patch-staging ledger for explicit status-override and manual-return-deposit intentions. Staging requires confirmation, snapshots candidate meaning, records rollback/source proof, blocks candidate/source drift, supports append-only abandonment, and emits staging/validation/re-entry-preview reports. No status override, return deposit, normalization, evidence/report cleanup, external orphan adoption, API execution, token spend, or patch apply is added. Package uses safe overlay shape with VERSION.json at archive root.",
+  "notes": "Adds a report-only Section 3 registered stewardship-transition preview. Cleanup is separated into routing, authority, historical, supersession, and material-review movements; registered correspondence remains separate from evidence recognition, coverage, normalization, and workflow re-entry. Proposals record grounds, blocks, preservation obligations, judgment questions, and basis fingerprints while stage, mutation, and apply remain disabled. Outside-register orphan adoption remains deferred. Package uses safe overlay shape with VERSION.json at archive root.",
   "install_roots": [
     "book_pipeline_core",
     "docs",
@@ -13,14 +13,15 @@
   "required_files": [
     "VERSION.json",
     "book_pipeline.py",
-    "README_SECTION3_PATCH_STAGING_LEDGER_PATCH.md",
-    "book_pipeline_core/sections/section3_conversion_exchange/patch_staging.py",
+    "README_SECTION3_STEWARDSHIP_TRANSITION_PREVIEW_PATCH.md",
+    "book_pipeline_core/sections/section3_conversion_exchange/stewardship_transition_preview.py",
+    "book_pipeline_core/sections/section3_conversion_exchange/evidence_report_risk_register.py",
     "book_pipeline_core/sections/section3_conversion_exchange/report_schemas.py",
     "book_pipeline_core/sections/section3_conversion_exchange/__init__.py",
     "book_pipeline_core/sections/section3_conversion_exchange/CONTRACT.md",
-    "tests/test_section3_patch_staging.py",
-    "docs/version_notes/3.4.8.9-architecture.17/architecture_17_version_note.md",
-    "docs/architecture/architecture_17_append_only_patch_staging.md",
+    "tests/test_section3_stewardship_transition_preview.py",
+    "docs/version_notes/3.4.8.9-architecture.18/architecture_18_version_note.md",
+    "docs/architecture/architecture_18_registered_stewardship_transition_preview.md",
     "docs/investigations/3.4/section3_api_workflow_handles.md",
     "docs/investigations/3.4/section3_api_workflow_handles.json",
     "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -28,32 +29,32 @@
   ],
   "assistant_shelf_deposits": [
     {
-      "source_path": "docs/version_notes/3.4.8.9-architecture.17/architecture_17_version_note.md",
-      "target_path": "docs/version_notes/3.4.8.9-architecture.17/architecture_17_version_note.md",
+      "source_path": "docs/version_notes/3.4.8.9-architecture.18/architecture_18_version_note.md",
+      "target_path": "docs/version_notes/3.4.8.9-architecture.18/architecture_18_version_note.md",
       "shelf_kind": "version_context",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.17",
+      "version": "3.4.8.9-architecture.18",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.17 version-scoped patch note."
+      "reason": "Architecture.18 version-scoped patch note."
     },
     {
-      "source_path": "docs/architecture/architecture_17_append_only_patch_staging.md",
-      "target_path": "docs/architecture/architecture_17_append_only_patch_staging.md",
+      "source_path": "docs/architecture/architecture_18_registered_stewardship_transition_preview.md",
+      "target_path": "docs/architecture/architecture_18_registered_stewardship_transition_preview.md",
       "shelf_kind": "architecture_doc",
       "file_kind": "markdown",
       "status": "active",
       "lifecycle": "version_scoped",
       "update_frequency": "per_version",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.17",
+      "version": "3.4.8.9-architecture.18",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Architecture.17 append-only patch staging and no-apply boundary."
+      "reason": "Architecture.18 TCYMO role-practice design, preview contracts, adversarial tests, and no-apply boundary."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.md",
@@ -64,10 +65,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.17",
+      "version": "3.4.8.9-architecture.18",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable workflow handles updated with S3-LH-061 through S3-LH-065."
+      "reason": "Human-readable workflow handles updated with S3-LH-066 through S3-LH-070."
     },
     {
       "source_path": "docs/investigations/3.4/section3_api_workflow_handles.json",
@@ -78,10 +79,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.17",
+      "version": "3.4.8.9-architecture.18",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable workflow handles updated with S3-LH-061 through S3-LH-065."
+      "reason": "Script-parsable workflow handles updated with S3-LH-066 through S3-LH-070."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.md",
@@ -92,10 +93,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.17",
+      "version": "3.4.8.9-architecture.18",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Human-readable legacy handles updated with Architecture.17 staging handles."
+      "reason": "Human-readable legacy handles updated with Architecture.18 stewardship-transition handles."
     },
     {
       "source_path": "docs/investigations/3.4/section3_legacy_assumption_handles.json",
@@ -106,10 +107,10 @@
       "lifecycle": "investigation_open",
       "update_frequency": "open_handle",
       "stage": "3.4",
-      "version": "3.4.8.9-architecture.17",
+      "version": "3.4.8.9-architecture.18",
       "default_selected": true,
       "review_status": "current",
-      "reason": "Script-parsable legacy handles updated with Architecture.17 staging handles."
+      "reason": "Script-parsable legacy handles updated with Architecture.18 stewardship-transition handles."
     }
   ]
 }

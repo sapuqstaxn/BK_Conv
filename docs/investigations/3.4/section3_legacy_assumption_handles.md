@@ -460,3 +460,39 @@ Current status: architecture17 validation rows point to return practice and logi
 Risk: a permanent staging queue may become a substitute for correcting major automatic classification defects.  
 Future action: review repeated reason/pattern codes and promote stable resolutions into tests before broad apply automation.  
 Provenance: `architecture17_append_only_patch_staging`.
+
+### S3-LH-066 — cleanup is a family of stewardship movements rather than one action
+
+Current status: architecture18 separates routing suppression authority retirement historical preservation supersession and material-removal review.  
+Risk: a generic cleanup flag may convert harmless visibility changes into destructive authority or material changes.  
+Future action: keep movement codes and effect surfaces separate through any future staging and apply design.  
+Provenance: `architecture18_registered_stewardship_transition_preview`.
+
+### S3-LH-067 — a stewardship preview never grants transition authority
+
+Current status: architecture18 records grounds blocks preservation obligations and judgment questions while stage mutation and apply gates remain closed.  
+Risk: operators or downstream commands may treat a review row as permission to act.  
+Future action: require a separate drift-validated staging and authorization contract for each future mutation family.  
+Provenance: `architecture18_registered_stewardship_transition_preview`.
+
+### S3-LH-068 — registered correspondence does not prove evidence coverage normalization or workflow re-entry
+
+Current status: architecture18 emits these as separate movement proposals with independent grounds and blocks.  
+Risk: a correctly named or queued manual return may be accepted without content page-range provenance or normalization proof.  
+Future action: preserve the proof ladder and require each later transition to cite its own grounds.  
+Provenance: `architecture18_registered_stewardship_transition_preview`.
+
+### S3-LH-069 — proposal identity follows subject and movement while content hashes remain supporting evidence
+
+Current status: architecture18 permits one subject to carry multiple proposals and keeps byte-identical artifacts distinct by subject provenance.  
+Risk: hash-based collapse may erase different acquisition checkpoint transport or historical roles.  
+Future action: retain subject identity provenance and movement code in future staging ids and compatibility checks.  
+Provenance: `architecture18_registered_stewardship_transition_preview`.
+
+### S3-LH-070 — unknown or contradictory stewardship relations enter debugging and basis drift requires regeneration
+
+Current status: architecture18 emits first-class debugging questions and records proposal basis fingerprints at generation time.  
+Risk: nearest-category coercion or stale previews may turn unresolved observations into incorrect fixed movements.  
+Future action: compare basis fingerprints before future staging and promote repeated debug patterns into tested rules only after review.  
+Provenance: `architecture18_registered_stewardship_transition_preview`.
+

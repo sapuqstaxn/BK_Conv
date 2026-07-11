@@ -89,6 +89,9 @@ from book_pipeline_core.sections.section3_conversion_exchange.report_schemas imp
     SECTION3_PATCH_STAGE_VALIDATION_FIELDS,
     SECTION3_PATCH_REENTRY_PREVIEW_FIELDS,
     SECTION3_PATCH_STAGING_SUMMARY_FIELDS,
+    SECTION3_STEWARDSHIP_TRANSITION_PREVIEW_FIELDS,
+    SECTION3_STEWARDSHIP_TRANSITION_DEBUG_QUESTION_FIELDS,
+    SECTION3_STEWARDSHIP_TRANSITION_SUMMARY_FIELDS,
     SECTION3_LANE_MEDIATION_MAP_FIELDS,
     SECTION3_LANE_SERVICE_FIELDS,
     SECTION3_MEDIATING_FORM_FIELDS,
@@ -120,6 +123,7 @@ from book_pipeline_core.sections.section3_conversion_exchange import (
     return_coverage_normalization_practice as section3_return_coverage_normalization_practice,
     evidence_report_risk_register as section3_evidence_report_risk_register,
     patch_staging as section3_patch_staging,
+    stewardship_transition_preview as section3_stewardship_transition_preview,
     api_upload_workflow as section3_api_upload_workflow,
     api_upload_workflow_policy as section3_api_upload_workflow_policy,
     api_workflow_operations as section3_api_workflow_operations,
@@ -2127,6 +2131,11 @@ ARCH16_REPORT_NAMES = {
     "section3_report_conflict_register.csv",
     "section3_cleanup_risk_candidates.csv",
     "section3_evidence_report_risk_summary.csv",
+    # Downstream Arch.18 outputs are excluded from Arch.16 inventory so a
+    # refreshed risk register cannot recursively classify its own preview.
+    "section3_stewardship_transition_preview.csv",
+    "section3_stewardship_transition_debug_questions.csv",
+    "section3_stewardship_transition_summary.csv",
 }
 
 
@@ -2842,6 +2851,124 @@ def section3_write_patch_staging_ledger(
             for row in report_set["staging_register"]
             if row.get("validation_state") == "ready_for_future_apply_review"
         ),
+    }
+
+
+ARCH18_REPORT_NAMES = {
+    "section3_stewardship_transition_preview.csv",
+    "section3_stewardship_transition_debug_questions.csv",
+    "section3_stewardship_transition_summary.csv",
+}
+
+
+def section3_stewardship_transition_preview_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_stewardship_transition_preview.csv"
+
+
+def section3_stewardship_transition_debug_questions_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_stewardship_transition_debug_questions.csv"
+
+
+def section3_stewardship_transition_summary_path(project: Path) -> Path:
+    return section3_reports_dir(project) / "section3_stewardship_transition_summary.csv"
+
+
+def section3_build_stewardship_transition_report_set(
+    project: Path,
+) -> dict[str, list[dict[str, str]]]:
+    """Build Arch.18 rows from existing Arch.14-17 reports only."""
+    project = Path(project)
+    meta = section3_report_meta()
+    return section3_stewardship_transition_preview.build_stewardship_transition_report_set(
+        evidence_rows=read_csv(section3_evidence_risk_register_path(project)),
+        relationship_rows=read_csv(section3_evidence_relationships_path(project)),
+        report_rows=read_csv(section3_report_lineage_register_path(project)),
+        conflict_rows=read_csv(section3_report_conflict_register_path(project)),
+        cleanup_rows=read_csv(section3_cleanup_risk_candidates_path(project)),
+        practice_rows=read_csv(section3_return_coverage_normalization_practice_path(project)),
+        manual_deposit_rows=read_csv(section3_manual_return_deposit_candidates_path(project)),
+        patch_staging_rows=read_csv(section3_patch_staging_register_path(project)),
+        external_orphan_rows=read_csv(section3_external_orphan_adoption_deferred_path(project)),
+        pipeline_version=meta["pipeline_version"],
+        generated_at=meta["generated_at"],
+    )
+
+
+def section3_write_stewardship_transition_preview(
+    project: Path,
+    *,
+    refresh_return_stewardship: bool = False,
+    refresh_return_practice: bool = False,
+    refresh_evidence_risk: bool = False,
+    refresh_patch_staging: bool = False,
+) -> dict:
+    """Write Architecture.18 preview/debug/summary reports with no apply path."""
+    project = Path(project)
+    reports_dir = section3_reports_dir(project)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    refreshed: list[str] = []
+    if refresh_return_stewardship:
+        section3_write_return_stewardship(project)
+        refreshed.append("return_stewardship")
+    if refresh_return_practice:
+        section3_write_return_coverage_normalization_practice(project)
+        refreshed.append("return_practice")
+    if refresh_evidence_risk:
+        section3_write_evidence_report_risk_register(project)
+        refreshed.append("evidence_risk")
+    if refresh_patch_staging:
+        section3_write_patch_staging_ledger(project)
+        refreshed.append("patch_staging")
+
+    report_set = section3_build_stewardship_transition_report_set(project)
+    preview_path = section3_stewardship_transition_preview_path(project)
+    debug_path = section3_stewardship_transition_debug_questions_path(project)
+    summary_path = section3_stewardship_transition_summary_path(project)
+
+    write_csv(
+        preview_path,
+        report_set["transition_preview"],
+        SECTION3_STEWARDSHIP_TRANSITION_PREVIEW_FIELDS,
+    )
+    write_csv(
+        debug_path,
+        report_set["debug_questions"],
+        SECTION3_STEWARDSHIP_TRANSITION_DEBUG_QUESTION_FIELDS,
+    )
+    write_csv(
+        summary_path,
+        report_set["summary"],
+        SECTION3_STEWARDSHIP_TRANSITION_SUMMARY_FIELDS,
+    )
+    section3_write_report_registry(
+        project,
+        [preview_path, debug_path, summary_path],
+        "section3-stewardship-transition-preview",
+    )
+
+    proposals = report_set["transition_preview"]
+    return {
+        "preview_path": preview_path,
+        "debug_path": debug_path,
+        "summary_path": summary_path,
+        "proposal_count": len(proposals),
+        "debug_question_count": len(report_set["debug_questions"]),
+        "cleanup_count": sum(
+            1 for row in proposals if row.get("movement_family") == "cleanup"
+        ),
+        "registered_adoption_count": sum(
+            1
+            for row in proposals
+            if row.get("movement_family") == "registered_adoption"
+        ),
+        "blocked_count": sum(
+            1 for row in proposals if row.get("preview_state") == "blocked"
+        ),
+        "review_required_count": sum(
+            1 for row in proposals if row.get("preview_state") == "review_required"
+        ),
+        "refreshed_surfaces": tuple(refreshed),
     }
 
 
@@ -4722,6 +4849,41 @@ def command_section3_patch_staging_ledger(args) -> None:
     print(
         "Architecture.17 stages intent only. No status, return artifact, evidence, "
         "historical report, API state, or token budget was changed."
+    )
+
+
+def command_section3_stewardship_transition_preview(args) -> None:
+    project = project_path_from_args(args)
+    summary = section3_write_stewardship_transition_preview(
+        project,
+        refresh_return_stewardship=bool(
+            getattr(args, "refresh_return_stewardship", False)
+        ),
+        refresh_return_practice=bool(
+            getattr(args, "refresh_return_practice", False)
+        ),
+        refresh_evidence_risk=bool(
+            getattr(args, "refresh_evidence_risk", False)
+        ),
+        refresh_patch_staging=bool(
+            getattr(args, "refresh_patch_staging", False)
+        ),
+    )
+    print(
+        "Section 3 stewardship transition preview wrote "
+        f"{summary['proposal_count']} proposal(s): "
+        f"{summary['cleanup_count']} cleanup-family and "
+        f"{summary['registered_adoption_count']} registered-adoption-family; "
+        f"{summary['debug_question_count']} debugging question(s)."
+    )
+    print(f"Preview: {summary['preview_path']}")
+    print(f"Debug questions: {summary['debug_path']}")
+    print(f"Summary: {summary['summary_path']}")
+    if summary["refreshed_surfaces"]:
+        print("Refreshed upstream: " + ", ".join(summary["refreshed_surfaces"]))
+    print(
+        "Architecture.18 previews distinct stewardship movements only. "
+        "It does not stage, mutate, apply, clean, deposit, normalize, or adopt."
     )
 
 
@@ -17731,6 +17893,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Regenerate Architecture.16 evidence/report risk registers before validating stages.",
     )
     p.set_defaults(func=command_section3_patch_staging_ledger)
+
+    p = sub.add_parser(
+        "section3-stewardship-transition-preview",
+        help="Write report-only registered stewardship transition previews and debugging questions.",
+    )
+    p.add_argument("--project", default=".")
+    p.add_argument(
+        "--refresh-return-stewardship",
+        action="store_true",
+        help="Regenerate Architecture.14 return stewardship reports first.",
+    )
+    p.add_argument(
+        "--refresh-return-practice",
+        action="store_true",
+        help="Regenerate Architecture.15 return coverage/normalization practice first.",
+    )
+    p.add_argument(
+        "--refresh-evidence-risk",
+        action="store_true",
+        help="Regenerate Architecture.16 evidence/report risk registers first.",
+    )
+    p.add_argument(
+        "--refresh-patch-staging",
+        action="store_true",
+        help="Regenerate Architecture.17 derived staging reports first.",
+    )
+    p.set_defaults(func=command_section3_stewardship_transition_preview)
 
     p = sub.add_parser(
         "section3-patch-stage",

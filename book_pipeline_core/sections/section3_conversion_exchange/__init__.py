@@ -22,6 +22,9 @@ manual deposits candidate-only. Architecture.16 classifies evidence and
 historical-report lineage before cleanup or patch staging is allowed.
 Architecture.17 adds an append-only patch-staging ledger for reversible status
 override and manual-return-deposit intentions while keeping apply disabled.
+Architecture.18 adds registered stewardship-transition previews that separate
+cleanup movements and registered correspondence/evidence/coverage/normalization
+claims while keeping staging, mutation, and apply disabled.
 """
 
 from .lanes import ConversionLane
@@ -234,6 +237,17 @@ from .patch_staging import (
     normalize_candidate_row,
     summarize_patch_staging_rows,
 )
+from .stewardship_transition_preview import (
+    STEWARDSHIP_TRANSITION_PREVIEW_SCHEMA_VERSION,
+    StewardshipMovementFamily,
+    StewardshipPreviewState,
+    build_evidence_transition_proposals,
+    build_registered_return_transition_proposals,
+    build_report_transition_proposals,
+    build_stewardship_transition_debug_rows,
+    build_stewardship_transition_report_set,
+    summarize_stewardship_transition_rows,
+)
 from .report_policy import (
     compact_path_reference,
     grouped_status_counts,
@@ -407,6 +421,15 @@ __all__ = [
     "candidate_fingerprint",
     "normalize_candidate_row",
     "summarize_patch_staging_rows",
+    "STEWARDSHIP_TRANSITION_PREVIEW_SCHEMA_VERSION",
+    "StewardshipMovementFamily",
+    "StewardshipPreviewState",
+    "build_evidence_transition_proposals",
+    "build_registered_return_transition_proposals",
+    "build_report_transition_proposals",
+    "build_stewardship_transition_debug_rows",
+    "build_stewardship_transition_report_set",
+    "summarize_stewardship_transition_rows",
     "single_token_pool_item",
     "summarize_upload_workflow_plan",
     "upload_lane_contract_rows",

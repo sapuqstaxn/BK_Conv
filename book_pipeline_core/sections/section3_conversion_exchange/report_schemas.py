@@ -288,7 +288,8 @@ SECTION3_RETURN_COVERAGE_PROOF_PRACTICE_FIELDS = [
     "page_coverage_claim", "expected_page_count", "observed_page_count",
     "coverage_proof_state", "coverage_proof_basis", "coverage_proof_gap",
     "contradiction_codes", "success_pattern_code", "failure_pattern_code",
-    "mutation_allowed", "apply_allowed", "handles", "notes_code",
+    "mutation_allowed", "token_spend_allowed", "apply_allowed",
+    "handles", "notes_code",
 ]
 
 SECTION3_NORMALIZATION_PRACTICE_FIELDS = [
@@ -460,6 +461,41 @@ SECTION3_PATCH_REENTRY_PREVIEW_FIELDS = [
 ]
 
 SECTION3_PATCH_STAGING_SUMMARY_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "summary_key", "summary_value", "row_count", "notes",
+]
+
+
+STEWARDSHIP_TRANSITION_PREVIEW_SCHEMA_VERSION = (
+    "section3.stewardship_transition_preview.v1"
+)
+
+SECTION3_STEWARDSHIP_TRANSITION_PREVIEW_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "proposal_id", "subject_ref", "subject_kind",
+    "registered_project_ref", "registered_chunk_ref", "current_role",
+    "movement_family", "movement_code",
+    "visibility_effect", "authority_effect", "evidence_effect",
+    "workflow_reentry_effect", "location_effect", "material_effect",
+    "supporting_ground_codes", "supporting_source_refs", "blocking_codes",
+    "preservation_obligations", "requires_human_or_assistant_judgment",
+    "required_judgment_code", "judgment_question", "reversibility_class",
+    "proposal_basis_fingerprint", "drift_state", "preview_state",
+    "stage_family_supported", "mutation_allowed", "token_spend_allowed",
+    "apply_allowed", "handles", "notes_code",
+]
+
+SECTION3_STEWARDSHIP_TRANSITION_DEBUG_QUESTION_FIELDS = [
+    "schema_version", "pipeline_version", "generated_at",
+    "debug_row_id", "subject_ref", "subject_kind",
+    "registered_project_ref", "registered_chunk_ref", "current_role",
+    "question_code", "question", "supporting_source_refs", "blocking_codes",
+    "unresolved_relation", "suggested_inspection", "proposal_basis_fingerprint",
+    "mutation_allowed", "token_spend_allowed", "apply_allowed",
+    "handles", "notes_code",
+]
+
+SECTION3_STEWARDSHIP_TRANSITION_SUMMARY_FIELDS = [
     "schema_version", "pipeline_version", "generated_at",
     "summary_key", "summary_value", "row_count", "notes",
 ]
