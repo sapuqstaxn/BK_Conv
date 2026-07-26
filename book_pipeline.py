@@ -56,6 +56,37 @@ from book_pipeline_core.shared.text_io import (
     write_text_safely as core_write_text_safely,
 )
 from book_pipeline_core.shared.time_utils import current_timestamp as core_current_timestamp
+from book_pipeline_core.sections.section1_project_intake.manifest import (
+    default_manifest_data as section1_default_manifest_data,
+    manifest_path as section1_manifest_path,
+    parse_simple_manifest as section1_parse_simple_manifest,
+    update_manifest_fields as section1_update_manifest_fields,
+    write_manifest_data as section1_write_manifest_data,
+)
+from book_pipeline_core.sections.section1_project_intake.registry import (
+    next_project_id as section1_next_project_id,
+    project_registry_row as section1_project_registry_row,
+    read_project_registry as section1_read_project_registry,
+    upsert_project_registry as section1_upsert_project_registry,
+    write_project_registry as section1_write_project_registry,
+    workspace_projects_csv as section1_workspace_projects_csv,
+)
+from book_pipeline_core.sections.section1_project_intake.layout import (
+    ensure_project_structure as section1_ensure_project_structure,
+)
+from book_pipeline_core.sections.section1_project_intake.service import (
+    ensure_minimal_manifest as section1_ensure_minimal_manifest,
+)
+from book_pipeline_core.sections.section1_project_intake.source_intake import (
+    copy_uploaded_or_local_pdf_to_project as section1_copy_uploaded_or_local_pdf_to_project,
+    get_source_pdf as section1_get_source_pdf,
+)
+from book_pipeline_core.sections.section2_source_structure_inspection import (
+    detect_heading_observations as section2_detect_heading_observations,
+    heading_observations_to_rows as section2_heading_observations_to_rows,
+    legacy_outline_to_rows as section2_legacy_outline_to_rows,
+    score_toc_page as section2_score_toc_page,
+)
 from book_pipeline_core.sections.section3_conversion_exchange.report_schemas import (
     SECTION3_API_ARTIFACT_AUDIT_FIELDS,
     SECTION3_API_CAMPAIGN_PLAN_FIELDS,
@@ -710,115 +741,87 @@ def current_timestamp() -> str:
 
 
 def workspace_projects_csv(workspace: Path) -> Path:
-    return workspace / "projects.csv"
+    return section1_workspace_projects_csv(workspace)
 
 
 def read_project_registry(workspace: Path) -> list[dict]:
-    return read_csv(workspace_projects_csv(workspace))
+    return section1_read_project_registry(
+        workspace,
+        read_rows=read_csv,
+        resolve_registry_path=workspace_projects_csv,
+    )
 
 
 def write_project_registry(workspace: Path, rows: list[dict]) -> None:
-    write_csv(workspace_projects_csv(workspace), rows, PROJECTS_CSV_FIELDS)
+    section1_write_project_registry(
+        workspace,
+        rows,
+        write_rows=write_csv,
+        fieldnames=PROJECTS_CSV_FIELDS,
+        resolve_registry_path=workspace_projects_csv,
+    )
 
 
 def next_project_id(workspace: Path) -> str:
-    rows = read_project_registry(workspace)
-    existing = {str(r.get("project_id", "")).strip() for r in rows}
-    for project_dir in (workspace / "projects").glob("b[0-9][0-9][0-9]") if (workspace / "projects").exists() else []:
-        existing.add(project_dir.name)
-    n = 1
-    while True:
-        candidate = f"b{n:03d}"
-        if candidate not in existing:
-            return candidate
-        n += 1
+    return section1_next_project_id(workspace, read_registry=read_project_registry)
 
 
 def upsert_project_registry(workspace: Path, row: dict) -> None:
-    rows = read_project_registry(workspace)
-    key = str(row.get("project_id", "")).strip()
-    replaced = False
-    fixed_row = {field: row.get(field, "") for field in PROJECTS_CSV_FIELDS}
-    for i, old in enumerate(rows):
-        if key and old.get("project_id") == key:
-            rows[i] = {field: fixed_row.get(field, old.get(field, "")) for field in PROJECTS_CSV_FIELDS}
-            replaced = True
-            break
-    if not replaced:
-        rows.append(fixed_row)
-    write_project_registry(workspace, rows)
+    section1_upsert_project_registry(
+        workspace,
+        row,
+        read_registry=read_project_registry,
+        write_registry=write_project_registry,
+        fieldnames=PROJECTS_CSV_FIELDS,
+    )
 
 
 def project_registry_row(project: Path, workspace: Path, project_id: str, short_name: str, display_title: str, status: str = "active", last_stage: str = "created", notes: str = "") -> dict:
-    try:
-        rel_project = project.resolve().relative_to(workspace.resolve()).as_posix()
-    except Exception:
-        rel_project = str(project)
-    return {
-        "project_id": project_id,
-        "short_name": short_name,
-        "display_title": display_title,
-        "project_dir": rel_project,
-        "status": status,
-        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "last_stage": last_stage,
-        "notes": notes,
-    }
+    return section1_project_registry_row(
+        project=project,
+        workspace=workspace,
+        project_id=project_id,
+        short_name=short_name,
+        display_title=display_title,
+        status=status,
+        last_stage=last_stage,
+        notes=notes,
+        clock=current_timestamp,
+    )
 
 
 def default_manifest_data(project: Path, book_id: str | None = None) -> dict[str, str]:
-    safe = sanitize_name(book_id or project.name).lower()
-    return {
-        "schema_version": "2",
-        "project_id": safe,
-        "book_id": safe,
-        "short_name": safe,
-        "display_title": safe,
-        "source_pdf": "",
-        "original_pdf_name": "",
-        "default_quality": "moderate",
-        "noisy_max_pages": "20",
-        "moderate_max_pages": "40",
-        "pristine_max_pages": "200",
-        "batch_size": "20",
-        "upload_method_default": "manual",
-    }
+    return section1_default_manifest_data(
+        project,
+        book_id,
+        sanitize=sanitize_name,
+    )
 
 
 def write_manifest_data(project: Path, data: dict[str, str]) -> None:
-    lines = ["# Book conversion manifest", "# Display names stay here; physical paths should remain short."]
-    used = set()
-    for key in MANIFEST_FIELD_ORDER:
-        if key in data:
-            lines.append(f"{key}: {data.get(key, '')}")
-            used.add(key)
-    for key in sorted(k for k in data if k not in used):
-        lines.append(f"{key}: {data.get(key, '')}")
-    write_text_safely(manifest_path(project), "\n".join(lines).rstrip() + "\n")
+    section1_write_manifest_data(
+        project,
+        data,
+        write_text=write_text_safely,
+        field_order=MANIFEST_FIELD_ORDER,
+        resolve_manifest_path=manifest_path,
+    )
 
 
 def update_manifest_fields(project: Path, updates: dict[str, str], overwrite: bool = False) -> dict[str, str]:
-    manifest = manifest_path(project)
-    data = default_manifest_data(project, updates.get("book_id"))
-    if manifest.exists():
-        old = parse_simple_manifest(project)
-        data.update(old)
-    changed = not manifest.exists()
-    for key, value in updates.items():
-        if value is None:
-            continue
-        value = str(value)
-        if overwrite or not data.get(key):
-            if data.get(key) != value:
-                data[key] = value
-                changed = True
-    # Schema 2 is backwards-compatible metadata; fill it in even for older manifests.
-    if not data.get("schema_version"):
-        data["schema_version"] = "2"
-        changed = True
-    if changed:
-        write_manifest_data(project, data)
-    return data
+    return section1_update_manifest_fields(
+        project,
+        updates,
+        overwrite=overwrite,
+        sanitize=sanitize_name,
+        read_text=read_text_safely,
+        write_text=write_text_safely,
+        field_order=MANIFEST_FIELD_ORDER,
+        resolve_manifest_path=manifest_path,
+        build_default_manifest=default_manifest_data,
+        read_manifest=parse_simple_manifest,
+        persist_manifest=write_manifest_data,
+    )
 
 
 def sanitize_name(name: str) -> str:
@@ -906,48 +909,23 @@ def project_path_from_args(args) -> Path:
 
 
 def manifest_path(project: Path) -> Path:
-    return project / "01_plan" / "book_manifest.yaml"
+    return section1_manifest_path(project)
 
 
 def parse_simple_manifest(project: Path) -> dict[str, str]:
-    path = manifest_path(project)
-    data: dict[str, str] = {}
-    if not path.exists():
-        return data
-    for line in read_text_safely(path).splitlines():
-        if ":" not in line or line.strip().startswith("#"):
-            continue
-        key, val = line.split(":", 1)
-        key = key.strip()
-        val = val.strip().strip('"').strip("'")
-        data[key] = val
-    return data
+    return section1_parse_simple_manifest(
+        project,
+        read_text=read_text_safely,
+        resolve_manifest_path=manifest_path,
+    )
 
 
 def get_source_pdf(project: Path, pdf_arg: str | None = None) -> Path:
-    if pdf_arg:
-        p = Path(pdf_arg)
-        if not p.is_absolute():
-            p = (project / p).resolve()
-        if not p.exists():
-            raise SystemExit(f"PDF not found: {p}")
-        return p
-
-    data = parse_simple_manifest(project)
-    pdf = data.get("source_pdf", "")
-    if pdf:
-        p = Path(pdf)
-        if not p.is_absolute():
-            p = (project / p).resolve()
-        if p.exists():
-            return p
-
-    candidates = list((project / "00_source_pdf").glob("*.pdf"))
-    if len(candidates) == 1:
-        return candidates[0]
-    if not candidates:
-        raise SystemExit("No PDF found. Put one PDF in 00_source_pdf/ or pass --pdf path/to/file.pdf")
-    raise SystemExit("Multiple PDFs found in 00_source_pdf/. Please pass --pdf explicitly.")
+    return section1_get_source_pdf(
+        project,
+        pdf_arg,
+        parse_manifest=parse_simple_manifest,
+    )
 
 
 def rel_to_project(project: Path, path: Path) -> str:
@@ -5055,19 +5033,7 @@ def command_storage_layout_status(args) -> None:
 # -----------------------------------------------------------------------------
 
 def score_toc_page(text: str) -> int:
-    lower = text.lower()
-    score = 0
-    if "contents" in lower or "table of contents" in lower:
-        score += 5
-    # Lines like "1.2 Something ........ 17"
-    dotted = len(re.findall(r"\.{3,}\s*\d+\s*$", text, flags=re.MULTILINE))
-    score += min(dotted, 10)
-    # Lines like "Chapter 1 ... 7" or "1 Title 33"
-    chapterish = len(re.findall(r"^\s*(chapter\s+\d+|\d{1,2}\s+[A-Z][^\n]{3,})[^\n]*\s+\d+\s*$", text, flags=re.MULTILINE | re.IGNORECASE))
-    score += min(chapterish, 10)
-    if lower.count("problems") >= 2:
-        score += 2
-    return score
+    return section2_score_toc_page(text)
 
 
 def get_page_text(doc, page_index: int, max_chars: int | None = None) -> str:
@@ -5083,13 +5049,7 @@ def get_page_text(doc, page_index: int, max_chars: int | None = None) -> str:
 
 
 def outline_to_rows(toc: list[list]) -> list[dict]:
-    rows = []
-    for i, item in enumerate(toc, start=1):
-        level = item[0] if len(item) > 0 else ""
-        title = item[1] if len(item) > 1 else ""
-        page = item[2] if len(item) > 2 else ""
-        rows.append({"index": i, "level": level, "title": title, "pdf_page": page})
-    return rows
+    return section2_legacy_outline_to_rows(toc)
 
 
 def top_level_outline_to_chapter_plan(outline_rows: list[dict], page_count: int) -> list[dict]:
@@ -5162,32 +5122,9 @@ def infer_unit_id(title: str, fallback_index: int) -> str:
 def heuristic_chapter_candidates(doc, max_pages: int | None = None) -> list[dict]:
     page_count = len(doc)
     n = min(page_count, max_pages or page_count)
-    candidates = []
-    chapter_regexes = [
-        re.compile(r"^\s*Chapter\s+(\d{1,3}|[IVXLCDM]+)\b\s*(.*)$", re.IGNORECASE | re.MULTILINE),
-        re.compile(r"^\s*(\d{1,3})\s+([A-Z][^\n]{4,120})$", re.MULTILINE),
-    ]
-    for page_index in range(n):
-        text = get_page_text(doc, page_index, max_chars=2000)
-        first_lines = "\n".join(text.splitlines()[:12])
-        for rx in chapter_regexes:
-            m = rx.search(first_lines)
-            if m:
-                raw = m.group(0).strip()
-                if len(raw) > 160:
-                    raw = raw[:160]
-                # Avoid many false positives in table of contents pages.
-                confidence = "medium"
-                if page_index < 12 and score_toc_page(text) >= 5:
-                    confidence = "low_toc_page"
-                candidates.append({
-                    "pdf_page": page_index + 1,
-                    "detected_title": raw,
-                    "confidence": confidence,
-                    "first_text": first_lines.replace("\n", " / ")[:250],
-                })
-                break
-    return candidates
+    page_texts = [get_page_text(doc, page_index, max_chars=2000) for page_index in range(n)]
+    observations = section2_detect_heading_observations(page_texts)
+    return section2_heading_observations_to_rows(observations)
 
 
 def candidates_to_chapter_plan(candidates: list[dict], page_count: int) -> list[dict]:
@@ -13873,9 +13810,7 @@ The manual upload/download step is intentionally isolated so a future MinerU API
 # -----------------------------------------------------------------------------
 
 def ensure_project_structure(project: Path) -> None:
-    project.mkdir(parents=True, exist_ok=True)
-    for folder in PROJECT_FOLDERS:
-        (project / folder).mkdir(parents=True, exist_ok=True)
+    section1_ensure_project_structure(project, folders=PROJECT_FOLDERS)
 
 
 def ensure_minimal_manifest(
@@ -13888,20 +13823,20 @@ def ensure_minimal_manifest(
     original_pdf_name: str = "",
     overwrite: bool = False,
 ) -> dict[str, str]:
-    ensure_project_structure(project)
-    bid = sanitize_name(book_id or short_name or project.name).lower()
-    sid = sanitize_name(short_name or bid).lower()
-    pid = sanitize_name(project_id or bid).lower()
-    title = display_title or sid
-    return update_manifest_fields(project, {
-        "schema_version": "2",
-        "project_id": pid,
-        "book_id": bid,
-        "short_name": sid,
-        "display_title": title,
-        "source_pdf": source_pdf,
-        "original_pdf_name": original_pdf_name,
-    }, overwrite=overwrite)
+    return section1_ensure_minimal_manifest(
+        project,
+        book_id=book_id,
+        source_pdf=source_pdf,
+        project_id=project_id,
+        short_name=short_name,
+        display_title=display_title,
+        original_pdf_name=original_pdf_name,
+        overwrite=overwrite,
+        sanitize=sanitize_name,
+        folders=PROJECT_FOLDERS,
+        ensure_structure=ensure_project_structure,
+        update_manifest=update_manifest_fields,
+    )
 
 
 def maybe_copy_self_to_project(project: Path, overwrite: bool = False) -> None:
@@ -13920,19 +13855,13 @@ def copy_uploaded_or_local_pdf_to_project(project: Path, pdf: Path, overwrite: b
     The original filename is metadata; it must not become the working path.
     This prevents long-path failures from entering the project at stage 1.
     """
-    ensure_project_structure(project)
-    if not pdf.exists():
-        raise SystemExit(f"PDF not found: {pdf}")
-    target = project / "00_source_pdf" / "source.pdf"
-    try:
-        if pdf.resolve() == target.resolve():
-            return target
-    except Exception:
-        pass
-    if target.exists() and not overwrite:
-        return target
-    copy_file_safely(pdf, target, overwrite=True)
-    return target
+    return section1_copy_uploaded_or_local_pdf_to_project(
+        project,
+        pdf,
+        overwrite,
+        ensure_structure=ensure_project_structure,
+        copy_file=copy_file_safely,
+    )
 
 
 def command_register_project(args) -> None:

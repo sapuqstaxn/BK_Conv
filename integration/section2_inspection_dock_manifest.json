@@ -1,0 +1,53 @@
+{
+  "schema_version": "1",
+  "dock_id": "section2-source-structure-inspection-v0",
+  "status": "detached_additive_read_only",
+  "manager_installable": false,
+  "reserved_target_root": "book_pipeline_core/sections/section2_source_structure_inspection",
+  "port": "book_pipeline_core.sections.section2_source_structure_inspection.Section2SourceStructureInspectionPort",
+  "default_dock": "book_pipeline_core.sections.section2_source_structure_inspection.PureSection2SourceInspectionDock",
+  "incoming": [
+    {
+      "name": "source_ref",
+      "authority": "Section 1 source identity/path reference",
+      "mutated": false
+    },
+    {
+      "name": "page_count",
+      "authority": "Section 1/source adapter",
+      "mutated": false
+    },
+    {
+      "name": "outline_items",
+      "authority": "source/PDF adapter observation",
+      "mutated": false
+    },
+    {
+      "name": "page_texts",
+      "authority": "source/PDF text adapter observation",
+      "mutated": false
+    },
+    {
+      "name": "selected_ranges",
+      "authority": "user-selected pre-conversion ranges",
+      "mutated": false
+    }
+  ],
+  "outgoing": [
+    "S2.OUT.source_inspection_report",
+    "S2.OUT.outline_observations",
+    "S2.OUT.toc_page_candidates",
+    "S2.OUT.heading_observations",
+    "S2.OUT.selected_source_ranges",
+    "S2.OUT.inspection_warnings",
+    "S2.OUT.legacy_observation_projection"
+  ],
+  "explicitly_not_outgoing": [
+    "conversion evidence package",
+    "chapter plan",
+    "virtual structure",
+    "physical partition plan",
+    "chunk names",
+    "assembly guidance"
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "bridge_id": "section2-section3-bridge-reconciliation-v2",
+  "status": "active_reconciliation_for_final_integration",
+  "authority": "section2_side_record_only",
+  "legacy_contract": {
+    "path": "docs/history/SECTION2_SECTION3_SCOPE_CONTRACT_V1_LEGACY.md",
+    "sha256": "31d5dd3435d0d1ece74b245f2943de32d6f16bd58235ce3464145321fe9eafc5",
+    "status": "superseded_for_current_modularization"
+  },
+  "conceptual_ownership_change_from_legacy_contract": true,
+  "live_section2_dock_signature_changed": false,
+  "live_section3_dock_signature_changed": false,
+  "shared_runtime_schema_changed": false,
+  "section3_action_required_now": false,
+  "dock_signout_required_now": false,
+  "final_integration_reconciliation_required": true,
+  "section2_current_outputs": [
+    "S2.OUT.source_inspection_report",
+    "S2.OUT.outline_observations",
+    "S2.OUT.toc_page_candidates",
+    "S2.OUT.heading_observations",
+    "S2.OUT.selected_source_ranges",
+    "S2.OUT.inspection_warnings",
+    "S2.OUT.pdf_capability_assessment",
+    "S2.OUT.structure_recovery_route_report"
+  ],
+  "section2_explicitly_not_outputs": [
+    "conversion plan",
+    "upload manifest",
+    "upload queue PDFs",
+    "upload_index",
+    "chunk_id",
+    "canonical conversion stem",
+    "physical partition plan",
+    "conversion evidence package"
+  ],
+  "required_section2_to_section3_bridge": [],
+  "optional_section2_to_section3_clues": [
+    "source inspection report",
+    "outline observations",
+    "TOC-page candidates",
+    "selected source ranges",
+    "PDF capability assessment",
+    "recovery-route warnings"
+  ],
+  "legacy_compatibility_bridge": {
+    "artifact": "01_plan/chapter_plan.csv",
+    "status": "preserve_without_redesign",
+    "meaning": "optional legacy guidance/manual fallback; not canonical conversion identity"
+  },
+  "section3_owned_surfaces_for_final_integration": [
+    "conversion plan",
+    "physical upload partitions",
+    "conversion-local identity",
+    "upload_index",
+    "chunk_id and canonical stems",
+    "return discovery and coverage",
+    "normalized evidence packages"
+  ],
+  "future_retrospective_bridge": {
+    "status": "deferred",
+    "movement": "Section 3 conversion evidence to late-game virtual-structure refinement"
+  }
+}

@@ -1,0 +1,195 @@
+{
+  "schema_version": "2",
+  "slice_id": "section1_project_intake",
+  "status": "detached_parallel_slice",
+  "reserved_python_root": "book_pipeline_core.sections.section1_project_intake",
+  "public_port": "book_pipeline_core.sections.section1_project_intake.ports.Section1ProjectIntakePort",
+  "default_implementation": "book_pipeline_core.sections.section1_project_intake.dock.FileSystemSection1Dock",
+  "outgoing_docks": [
+    {
+      "id": "S1.OUT.project_identity",
+      "owner": "section1",
+      "consumers": [
+        "section2",
+        "section3",
+        "section5",
+        "library_extension"
+      ]
+    },
+    {
+      "id": "S1.OUT.project_root",
+      "owner": "section1",
+      "consumers": [
+        "section2",
+        "section3",
+        "section4",
+        "section5",
+        "section6"
+      ]
+    },
+    {
+      "id": "S1.OUT.source_pdf",
+      "owner": "section1",
+      "consumers": [
+        "section2",
+        "section3",
+        "section4"
+      ]
+    },
+    {
+      "id": "S1.OUT.book_manifest",
+      "owner": "section1_compatibility",
+      "consumers": [
+        "section2",
+        "section3",
+        "reports"
+      ]
+    },
+    {
+      "id": "S1.OUT.workspace_registry",
+      "owner": "section1_compatibility",
+      "consumers": [
+        "manager",
+        "ui",
+        "library_extension"
+      ]
+    },
+    {
+      "id": "S1.OUT.initial_layout",
+      "owner": "section1_application",
+      "consumers": [
+        "all_sections"
+      ]
+    },
+    {
+      "id": "S1.OUT.source_fingerprint",
+      "owner": "section1",
+      "consumers": [
+        "manager",
+        "conversion_gate",
+        "library_extension"
+      ],
+      "status": "implemented_detached_read_only",
+      "contract": "SourceFingerprint"
+    },
+    {
+      "id": "S1.OUT.exact_duplicate_report",
+      "owner": "section1",
+      "consumers": [
+        "manager",
+        "conversion_gate",
+        "library_extension"
+      ],
+      "status": "implemented_detached_read_only",
+      "contract": "ExactDuplicateReport"
+    },
+    {
+      "id": "S1.OUT.source_material_discovery",
+      "owner": "section1",
+      "consumers": [
+        "section2",
+        "manager",
+        "future_multi_file_coordinator"
+      ],
+      "status": "implemented_detached_read_only",
+      "contract": "SourceMaterialDiscoveryReport",
+      "note": "Observed source facts only; no shared artifact is written."
+    },
+    {
+      "id": "S1.OUT.source_order_preview",
+      "owner": "section1",
+      "consumers": [
+        "section2",
+        "section5",
+        "manager",
+        "future_multi_file_coordinator"
+      ],
+      "status": "implemented_detached_read_only",
+      "contract": "SourceOrderPreview",
+      "note": "Candidate order only; not authoritative assembly order."
+    }
+  ],
+  "incoming_docks": [
+    {
+      "id": "S1.IN.name_sanitizer",
+      "provider": "integration_shared",
+      "status": "active"
+    },
+    {
+      "id": "S1.IN.identity_policy",
+      "provider": "future_shared_policy",
+      "status": "reserved"
+    },
+    {
+      "id": "S1.IN.storage_layout_policy",
+      "provider": "future_section6_or_shared",
+      "status": "reserved"
+    },
+    {
+      "id": "S1.IN.clock",
+      "provider": "integration_shared",
+      "status": "reserved"
+    },
+    {
+      "id": "S1.IN.duplicate_decision_policy",
+      "provider": "future_manager_or_library_policy",
+      "status": "reserved",
+      "note": "Decides warn, reuse, or block after Section 1 reports matches."
+    },
+    {
+      "id": "S1.IN.page_counter",
+      "provider": "integration_adapter",
+      "status": "implemented_optional",
+      "note": "Injected reader; page count remains an in-memory observation."
+    },
+    {
+      "id": "S1.IN.source_order_policy",
+      "provider": "future_manager_section2_section5_coordination",
+      "status": "reserved",
+      "note": "Chooses approved order; Section 1 only previews candidates."
+    }
+  ],
+  "cross_section_ships": [
+    "command_quick_start_pdf",
+    "command_rescue_adopt_project",
+    "command_doctor"
+  ],
+  "shared_danger_zones": [
+    "project_id",
+    "book_id",
+    "source_pdf",
+    "book_manifest.yaml",
+    "projects.csv",
+    "PROJECT_FOLDERS",
+    "source_sha256",
+    "duplicate_decision_policy",
+    "source_material_manifest.csv",
+    "source_ref",
+    "page_count",
+    "authoritative_source_order"
+  ],
+  "completed_detached_objectives": [
+    "read_only_sha256_fingerprint",
+    "registered_workspace_exact_duplicate_report",
+    "read_only_multi_file_discovery",
+    "candidate_source_order_previews",
+    "additive_protocol_compatibility"
+  ],
+  "capsule_revision": "v2",
+  "protocol_compatibility": "integration/section1_protocol_compatibility.json",
+  "optional_ports": [
+    {
+      "public_port": "book_pipeline_core.sections.section1_project_intake.multi_file_ports.Section1MultiFileDiscoveryPort",
+      "default_implementation": "book_pipeline_core.sections.section1_project_intake.multi_file_dock.FileSystemSection1MultiFileDock",
+      "compatibility": "backward_compatible_additive",
+      "required_by_existing_consumers": false
+    }
+  ],
+  "protocol_status": {
+    "existing_port_changed": false,
+    "changed_existing_signatures": [],
+    "legacy_binding_map_changed": false,
+    "shared_artifact_schema_changed": false,
+    "dock_signout_required": false
+  }
+}

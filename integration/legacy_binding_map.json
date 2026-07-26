@@ -1,0 +1,27 @@
+{
+  "schema_version": "1",
+  "status": "reserved_not_applied",
+  "legacy_module": "book_pipeline",
+  "bindings": {
+    "workspace_projects_csv": "section1_project_intake.registry.workspace_projects_csv",
+    "read_project_registry": "section1_project_intake.registry.read_project_registry",
+    "write_project_registry": "section1_project_intake.registry.write_project_registry",
+    "next_project_id": "section1_project_intake.registry.next_project_id",
+    "upsert_project_registry": "section1_project_intake.registry.upsert_project_registry",
+    "project_registry_row": "section1_project_intake.registry.project_registry_row",
+    "default_manifest_data": "section1_project_intake.manifest.default_manifest_data",
+    "manifest_path": "section1_project_intake.manifest.manifest_path",
+    "parse_simple_manifest": "section1_project_intake.manifest.parse_simple_manifest",
+    "write_manifest_data": "section1_project_intake.manifest.write_manifest_data",
+    "update_manifest_fields": "section1_project_intake.manifest.update_manifest_fields",
+    "ensure_project_structure": "section1_project_intake.layout.ensure_project_structure",
+    "ensure_minimal_manifest": "section1_project_intake.service.ensure_minimal_manifest",
+    "copy_uploaded_or_local_pdf_to_project": "section1_project_intake.source_intake.copy_uploaded_or_local_pdf_to_project",
+    "get_source_pdf": "section1_project_intake.source_intake.get_source_pdf"
+  },
+  "excluded_orchestrators": [
+    "command_quick_start_pdf",
+    "command_rescue_adopt_project",
+    "command_doctor"
+  ]
+}

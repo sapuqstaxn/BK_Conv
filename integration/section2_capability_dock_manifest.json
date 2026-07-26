@@ -1,0 +1,64 @@
+{
+  "schema_version": "1",
+  "dock_id": "section2-pdf-capability-assessment-v1",
+  "status": "detached_additive_read_only",
+  "manager_installable": false,
+  "reserved_target_root": "book_pipeline_core/sections/section2_source_structure_inspection",
+  "port": "book_pipeline_core.sections.section2_source_structure_inspection.Section2PdfCapabilityAssessmentPort",
+  "default_dock": "book_pipeline_core.sections.section2_source_structure_inspection.PyMuPdfCapabilityAssessmentDock",
+  "dependency": {
+    "name": "PyMuPDF",
+    "import": "pymupdf or fitz",
+    "required_only_when": "real PDF capability dock is invoked"
+  },
+  "incoming": [
+    {
+      "name": "source_path",
+      "authority": "Section 1/source selection",
+      "mutated": false
+    },
+    {
+      "name": "password",
+      "authority": "approved local caller",
+      "mutated": false,
+      "persisted": false
+    },
+    {
+      "name": "front_matter_pages",
+      "authority": "runtime assessment option",
+      "mutated": false
+    },
+    {
+      "name": "toc_score_threshold",
+      "authority": "runtime assessment option",
+      "mutated": false
+    },
+    {
+      "name": "meaningful_character_threshold",
+      "authority": "runtime assessment option",
+      "mutated": false
+    },
+    {
+      "name": "render_probe_page",
+      "authority": "runtime assessment option",
+      "mutated": false
+    }
+  ],
+  "outgoing": [
+    "S2.OUT.pdf_capability_assessment",
+    "S2.OUT.structure_recovery_route_report",
+    "S2.OUT.capability_warnings",
+    "S2.OUT.in_memory_markdown_report",
+    "S2.OUT.in_memory_html_report"
+  ],
+  "explicitly_not_outgoing": [
+    "chapter plan",
+    "virtual structure",
+    "conversion evidence package",
+    "physical partition plan",
+    "chunk names",
+    "rendered preview files",
+    "OCR assistant transaction",
+    "assembly guidance"
+  ]
+}

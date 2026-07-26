@@ -1,0 +1,24 @@
+{
+  "schema_version": "1",
+  "slice_id": "section1_project_intake",
+  "capsule_revision": "v2",
+  "compatibility": "backward_compatible_additive",
+  "existing_port": "book_pipeline_core.sections.section1_project_intake.ports.Section1ProjectIntakePort",
+  "changed_existing_signatures": [],
+  "new_optional_port": "book_pipeline_core.sections.section1_project_intake.multi_file_ports.Section1MultiFileDiscoveryPort",
+  "new_default_implementation": "book_pipeline_core.sections.section1_project_intake.multi_file_dock.FileSystemSection1MultiFileDock",
+  "dock_signout_required": false,
+  "consumer_action": "none_until_opt_in",
+  "legacy_binding_map_changed": false,
+  "shared_artifact_schema_changed": false,
+  "notes": [
+    "The existing Section1ProjectIntakePort remains unchanged.",
+    "No source_material_manifest.csv is written or frozen.",
+    "CSV is accepted only as a read-only ordering ingress adapter."
+  ],
+  "preserved_v1_sha256": {
+    "book_pipeline_core/sections/section1_project_intake/ports.py": "2e2ea77dfd8f65757917850cc047f27bf44486da84bd9c58623597a5ba8e852b",
+    "book_pipeline_core/sections/section1_project_intake/dock.py": "a4754ade3fff2d14b2089e4974947a9a6d7ab2d38fdccf45873fa73c8181ec62",
+    "integration/legacy_binding_map.json": "b92a86656c933ac80a7b0773f0268b5f350ec3f62e65c5d4c020ff2a07d4d96b"
+  }
+}

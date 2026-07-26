@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "binding_id": "section2-source-inspection-legacy-binding-map-v1-1-candidate",
+  "status": "candidate_not_applied",
+  "bindings": [
+    {
+      "legacy": "score_toc_page",
+      "target": "section2_source_structure_inspection.score_toc_page",
+      "compatibility": "exact characterized pure mechanic"
+    },
+    {
+      "legacy": "outline_to_rows",
+      "target": "section2_source_structure_inspection.legacy_outline_to_rows",
+      "compatibility": "exact legacy row construction, including incomplete and malformed coordinate/title values; canonical normalization remains separate"
+    },
+    {
+      "legacy": "heuristic_chapter_candidates",
+      "target": "detect_heading_observations + heading_observations_to_rows",
+      "compatibility": "legacy valid-row shape preserved; PDF text reading remains adapter-owned"
+    },
+    {
+      "legacy": "command_inspect observation prefix",
+      "target": "PureSection2SourceInspectionDock + legacy projections",
+      "compatibility": "reserved for final integration; proposal/control tail remains outside"
+    }
+  ],
+  "unbound": [
+    "get_page_text",
+    "render_page_preview",
+    "make_chapter_review_html",
+    "command_inspect",
+    "all chapter-plan projection and control functions"
+  ]
+}

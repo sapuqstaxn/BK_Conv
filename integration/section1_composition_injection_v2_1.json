@@ -1,0 +1,40 @@
+{
+  "schema_version": "1",
+  "candidate_id": "section1-composition-injection-v2.1",
+  "base_capsule": "section1-project-intake-detached-v2",
+  "status": "bounded_candidate_not_installed",
+  "changed_helpers": {
+    "read_project_registry": [
+      "resolve_registry_path"
+    ],
+    "write_project_registry": [
+      "resolve_registry_path"
+    ],
+    "parse_simple_manifest": [
+      "resolve_manifest_path"
+    ],
+    "write_manifest_data": [
+      "resolve_manifest_path"
+    ],
+    "update_manifest_fields": [
+      "resolve_manifest_path",
+      "build_default_manifest",
+      "read_manifest",
+      "persist_manifest"
+    ],
+    "ensure_minimal_manifest": [
+      "ensure_structure",
+      "update_manifest"
+    ]
+  },
+  "unchanged": [
+    "Section1ProjectIntakePort",
+    "FileSystemSection1Dock",
+    "identity authority",
+    "manifest schema",
+    "registry schema",
+    "Section 2 boundary",
+    "Section 3 boundary"
+  ],
+  "application_rule": "Keep exact legacy wrappers in main and inject live collaborators into reusable Section 1 composition."
+}

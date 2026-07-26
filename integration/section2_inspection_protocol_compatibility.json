@@ -1,0 +1,20 @@
+{
+  "schema_version": "1",
+  "declaration_id": "section2-source-inspection-compatibility-v1-1-candidate",
+  "existing_section2_source_inspection_port_signature_changed": false,
+  "existing_pure_inspection_dock_behavior_changed": false,
+  "new_capability_port_is_additive": true,
+  "chapter_plan_schema_changed": false,
+  "legacy_observation_schema_changed": false,
+  "section1_protocol_changed": false,
+  "section3_protocol_changed": false,
+  "section5_protocol_changed": false,
+  "live_command_binding_changed": false,
+  "manager_dependency_changed": false,
+  "dock_signout_required": false,
+  "consumer_migration_required": false,
+  "note": "Adds an exported package-owned exact legacy outline_to_rows seam. The strict canonical observation normalizer and both public ports are unchanged.",
+  "legacy_outline_compatibility_seam_added": true,
+  "legacy_outline_to_rows_behavior_changed": false,
+  "canonical_outline_normalization_behavior_changed": false
+}

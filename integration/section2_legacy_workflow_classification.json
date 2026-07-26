@@ -1,0 +1,514 @@
+{
+  "schema_version": "1",
+  "registry_id": "section2-legacy-workflow-classification-v0",
+  "source_baseline": "3.4.8.9-architecture.18",
+  "source_sha256": "2d9cb934ce5d5a1ac5a458cd158c1383d2ff277dd5d22d882d2eda487ed1c547",
+  "classification_rule": "pre-conversion source observations are not post-Section-3 conversion evidence",
+  "functions": [
+    {
+      "name": "score_toc_page",
+      "line_start": 5057,
+      "line_end": 5070,
+      "direct_callers": [
+        "command_inspect",
+        "heuristic_chapter_candidates"
+      ],
+      "role_class": "pre_conversion_observation_pure",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "extract",
+      "suspicious": false,
+      "reason": "Pure TOC-likeness score over source page text."
+    },
+    {
+      "name": "get_page_text",
+      "line_start": 5073,
+      "line_end": 5082,
+      "direct_callers": [
+        "command_inspect",
+        "heuristic_chapter_candidates"
+      ],
+      "role_class": "pre_conversion_source_adapter",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "adapter_boundary",
+      "suspicious": false,
+      "reason": "Reads text from a source PDF page; no conversion output exists."
+    },
+    {
+      "name": "outline_to_rows",
+      "line_start": 5085,
+      "line_end": 5092,
+      "direct_callers": [
+        "command_inspect"
+      ],
+      "role_class": "pre_conversion_observation_pure",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "extract",
+      "suspicious": false,
+      "reason": "Normalizes embedded bookmark rows."
+    },
+    {
+      "name": "top_level_outline_to_chapter_plan",
+      "line_start": 5095,
+      "line_end": 5142,
+      "direct_callers": [
+        "command_inspect"
+      ],
+      "role_class": "legacy_proposal_projection",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "retain_in_legacy_characterization",
+      "suspicious": true,
+      "reason": "Turns observations into physical ranges and execution fields."
+    },
+    {
+      "name": "infer_unit_id",
+      "line_start": 5145,
+      "line_end": 5159,
+      "direct_callers": [
+        "candidates_to_chapter_plan",
+        "outline_rows_to_chapter_plan",
+        "top_level_outline_to_chapter_plan"
+      ],
+      "role_class": "legacy_proposal_identity_heuristic",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "retain_in_legacy_characterization",
+      "suspicious": true,
+      "reason": "Creates legacy unit identifiers consumed across sections."
+    },
+    {
+      "name": "heuristic_chapter_candidates",
+      "line_start": 5162,
+      "line_end": 5190,
+      "direct_callers": [
+        "command_inspect"
+      ],
+      "role_class": "pre_conversion_observation_generator",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "extract_core_with_text_adapter",
+      "suspicious": false,
+      "reason": "Detects heading-like source text; observations only."
+    },
+    {
+      "name": "candidates_to_chapter_plan",
+      "line_start": 5193,
+      "line_end": 5244,
+      "direct_callers": [
+        "command_inspect"
+      ],
+      "role_class": "legacy_proposal_projection",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "retain_in_legacy_characterization",
+      "suspicious": true,
+      "reason": "Promotes heading observations into legacy physical ranges."
+    },
+    {
+      "name": "render_page_preview",
+      "line_start": 5247,
+      "line_end": 5253,
+      "direct_callers": [
+        "command_inspect"
+      ],
+      "role_class": "pre_conversion_review_adapter",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "adapter_boundary",
+      "suspicious": false,
+      "reason": "Renders source-page review images."
+    },
+    {
+      "name": "make_chapter_review_html",
+      "line_start": 5256,
+      "line_end": 5310,
+      "direct_callers": [
+        "command_inspect"
+      ],
+      "role_class": "mixed_review_and_control_surface",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "do_not_extract_wholesale",
+      "suspicious": true,
+      "reason": "Review HTML declares chapter_plan.csv to be the control object."
+    },
+    {
+      "name": "command_inspect",
+      "line_start": 5313,
+      "line_end": 5398,
+      "direct_callers": [
+        "command_quick_start_pdf",
+        "ensure_chapter_inspection_artifacts"
+      ],
+      "role_class": "mixed_orchestrator",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "do_not_extract_wholesale",
+      "suspicious": true,
+      "reason": "Writes observations, proposals, and the live shared control artifact."
+    },
+    {
+      "name": "read_pdf_page_count_from_info",
+      "line_start": 15286,
+      "line_end": 15301,
+      "direct_callers": [
+        "command_chapter_plan_from_outline",
+        "command_chapter_plan_smart",
+        "command_chapter_plan_source"
+      ],
+      "role_class": "mixed_source_fact_adapter",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "shared_adapter_boundary",
+      "suspicious": true,
+      "reason": "Reads a redundant report or reopens the Section 1 source PDF."
+    },
+    {
+      "name": "parse_index_ranges",
+      "line_start": 15304,
+      "line_end": 15329,
+      "direct_callers": [
+        "command_chapter_plan_from_outline",
+        "parse_level_ranges"
+      ],
+      "role_class": "selection_utility",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "extract_only_if_needed",
+      "suspicious": false,
+      "reason": "Parses user-selected indices; no workflow authority by itself."
+    },
+    {
+      "name": "outline_rows_to_chapter_plan",
+      "line_start": 15332,
+      "line_end": 15393,
+      "direct_callers": [
+        "build_chapter_plan_from_source",
+        "command_chapter_plan_from_outline"
+      ],
+      "role_class": "legacy_proposal_projection",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "retain_in_legacy_characterization",
+      "suspicious": true,
+      "reason": "Projects selected observations into ranges and execution fields."
+    },
+    {
+      "name": "normalize_outline_like_rows",
+      "line_start": 15396,
+      "line_end": 15432,
+      "direct_callers": [
+        "read_embedded_outline_rows"
+      ],
+      "role_class": "pre_conversion_observation_normalizer",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "extract_without_authority",
+      "suspicious": false,
+      "reason": "Normalizes source clues."
+    },
+    {
+      "name": "read_embedded_outline_rows",
+      "line_start": 15435,
+      "line_end": 15436,
+      "direct_callers": [
+        "build_chapter_plan_from_source"
+      ],
+      "role_class": "pre_conversion_observation_reader",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "adapter_boundary",
+      "suspicious": false,
+      "reason": "Reads legacy outline observation CSV."
+    },
+    {
+      "name": "read_detected_heading_rows",
+      "line_start": 15439,
+      "line_end": 15460,
+      "direct_callers": [
+        "build_chapter_plan_from_source"
+      ],
+      "role_class": "mixed_observation_reader_and_filter",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "extract_reader_without_filter",
+      "suspicious": true,
+      "reason": "Drops low_toc_page rows, which is a proposal-stage policy."
+    },
+    {
+      "name": "parse_level_ranges",
+      "line_start": 15463,
+      "line_end": 15465,
+      "direct_callers": [
+        "build_chapter_plan_from_source"
+      ],
+      "role_class": "selection_utility",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "extract_only_if_needed",
+      "suspicious": false,
+      "reason": "Parses selected outline levels."
+    },
+    {
+      "name": "filter_rows_by_levels",
+      "line_start": 15468,
+      "line_end": 15478,
+      "direct_callers": [
+        "build_chapter_plan_from_source"
+      ],
+      "role_class": "proposal_selection_policy",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "defer",
+      "suspicious": true,
+      "reason": "Filters observations according to a plan-building selection."
+    },
+    {
+      "name": "dedupe_outline_like_rows",
+      "line_start": 15481,
+      "line_end": 15522,
+      "direct_callers": [
+        "build_chapter_plan_from_source"
+      ],
+      "role_class": "proposal_conflict_policy",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "retain_in_legacy_characterization",
+      "suspicious": true,
+      "reason": "Deletes colliding observations according to hidden source priority."
+    },
+    {
+      "name": "chapter_plan_is_placeholder",
+      "line_start": 15526,
+      "line_end": 15541,
+      "direct_callers": [
+        "build_chapter_plan_from_source"
+      ],
+      "role_class": "legacy_control_authority_heuristic",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "retain_in_legacy_characterization",
+      "suspicious": true,
+      "reason": "Infers approval/authority from live file contents."
+    },
+    {
+      "name": "chapter_inspection_artifacts_missing",
+      "line_start": 15544,
+      "line_end": 15549,
+      "direct_callers": [
+        "ensure_chapter_inspection_artifacts"
+      ],
+      "role_class": "workflow_cache_check",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "defer",
+      "suspicious": true,
+      "reason": "Treats three legacy files as a required inspection cache."
+    },
+    {
+      "name": "ensure_chapter_inspection_artifacts",
+      "line_start": 15552,
+      "line_end": 15574,
+      "direct_callers": [
+        "command_chapter_plan_source"
+      ],
+      "role_class": "mutating_workflow_orchestrator",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "do_not_extract",
+      "suspicious": true,
+      "reason": "Invokes command_inspect and creates project artifacts."
+    },
+    {
+      "name": "build_chapter_plan_from_source",
+      "line_start": 15577,
+      "line_end": 15665,
+      "direct_callers": [
+        "command_chapter_plan_smart",
+        "command_chapter_plan_source"
+      ],
+      "role_class": "legacy_proposal_and_control_selector",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "retain_in_legacy_characterization",
+      "suspicious": true,
+      "reason": "Chooses authority and emits legacy plan rows."
+    },
+    {
+      "name": "command_chapter_plan_source",
+      "line_start": 15668,
+      "line_end": 15736,
+      "direct_callers": [],
+      "role_class": "mutating_control_orchestrator",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "do_not_extract",
+      "suspicious": true,
+      "reason": "May inspect, merge, and overwrite live chapter_plan.csv."
+    },
+    {
+      "name": "command_chapter_plan_from_outline",
+      "line_start": 15739,
+      "line_end": 15775,
+      "direct_callers": [],
+      "role_class": "mutating_control_orchestrator",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "do_not_extract",
+      "suspicious": true,
+      "reason": "Writes live chapter_plan.csv."
+    },
+    {
+      "name": "read_outline_rows",
+      "line_start": 15844,
+      "line_end": 15860,
+      "direct_callers": [],
+      "role_class": "stranded_legacy_reader",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "characterize_then_deprecate",
+      "suspicious": true,
+      "reason": "No direct caller found in the inspected snapshot."
+    },
+    {
+      "name": "outline_units_from_levels",
+      "line_start": 15863,
+      "line_end": 15898,
+      "direct_callers": [],
+      "role_class": "stranded_legacy_projection",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "characterize_then_deprecate",
+      "suspicious": true,
+      "reason": "No direct caller found; applies a different collision policy."
+    },
+    {
+      "name": "unit_pages",
+      "line_start": 15901,
+      "line_end": 15905,
+      "direct_callers": [
+        "merge_small_units"
+      ],
+      "role_class": "physical_partition_pressure_utility",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "section3_compatibility_only",
+      "suspicious": true,
+      "reason": "Measures physical page span for conversion-pressure merging."
+    },
+    {
+      "name": "merge_two_units",
+      "line_start": 15908,
+      "line_end": 15915,
+      "direct_callers": [
+        "merge_small_units"
+      ],
+      "role_class": "physical_partition_pressure_mutation",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "section3_compatibility_only",
+      "suspicious": true,
+      "reason": "Merges physical ranges while retaining left identity."
+    },
+    {
+      "name": "merge_small_units",
+      "line_start": 15918,
+      "line_end": 15940,
+      "direct_callers": [
+        "command_chapter_plan_smart",
+        "command_chapter_plan_source"
+      ],
+      "role_class": "physical_partition_pressure_policy",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "section3_compatibility_only",
+      "suspicious": true,
+      "reason": "Optimizes unit sizes for conversion rather than source observation."
+    },
+    {
+      "name": "command_chapter_plan_smart",
+      "line_start": 15943,
+      "line_end": 15987,
+      "direct_callers": [],
+      "role_class": "deprecated_mutating_control_orchestrator",
+      "workflow_stage": "pre_conversion",
+      "extraction_action": "do_not_extract",
+      "suspicious": true,
+      "reason": "Writes live plan after physical page-pressure merging."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "01_plan/pdf_info.txt",
+      "producer": "command_inspect",
+      "role_class": "pre_conversion_source_fact_cache",
+      "suspicious": false,
+      "reason": "Records source path, physical page count, and outline count; not conversion evidence."
+    },
+    {
+      "path": "01_plan/pdf_outline.csv",
+      "producer": "command_inspect",
+      "role_class": "pre_conversion_source_observation",
+      "suspicious": false,
+      "reason": "Embedded bookmark observations."
+    },
+    {
+      "path": "01_plan/possible_toc_pages.csv",
+      "producer": "command_inspect",
+      "role_class": "pre_conversion_source_observation",
+      "suspicious": false,
+      "reason": "TOC-likeness observations."
+    },
+    {
+      "path": "01_plan/toc_pages_text.md",
+      "producer": "command_inspect",
+      "role_class": "pre_conversion_review_extract",
+      "suspicious": false,
+      "reason": "Human/assistant-readable source text extracted from candidate pages."
+    },
+    {
+      "path": "01_plan/chapter_candidates.csv",
+      "producer": "command_inspect",
+      "role_class": "pre_conversion_source_observation",
+      "suspicious": false,
+      "reason": "Heading-like source observations."
+    },
+    {
+      "path": "05_review/page_previews/*.png",
+      "producer": "command_inspect",
+      "role_class": "pre_conversion_review_artifact",
+      "suspicious": false,
+      "reason": "Rendered source-page previews."
+    },
+    {
+      "path": "05_review/chapter_review.html",
+      "producer": "command_inspect",
+      "role_class": "mixed_review_and_control_surface",
+      "suspicious": true,
+      "reason": "Combines observations and proposals and names chapter_plan.csv as control."
+    },
+    {
+      "path": "01_plan/chapter_plan_suggested.csv",
+      "producer": "command_inspect",
+      "role_class": "legacy_proposal",
+      "suspicious": true,
+      "reason": "Proposal expressed in the mixed Section 2/3 execution schema."
+    },
+    {
+      "path": "01_plan/chapter_plan.csv",
+      "producer": "multiple_commands_and_user",
+      "role_class": "shared_control_artifact",
+      "suspicious": true,
+      "reason": "Consumed by Sections 3 and 5 and treated as approval/execution input."
+    },
+    {
+      "path": "01_plan/chapter_source_preview.csv",
+      "producer": "command_chapter_plan_source",
+      "role_class": "proposal_selection_preview",
+      "suspicious": true,
+      "reason": "Preview of selected proposal source, not source evidence."
+    },
+    {
+      "path": "01_plan/chapter_plan_from_source.csv",
+      "producer": "command_chapter_plan_source",
+      "role_class": "legacy_proposal",
+      "suspicious": true,
+      "reason": "Derived plan in the mixed execution schema."
+    },
+    {
+      "path": "01_plan/chapter_plan_from_outline_selected.csv",
+      "producer": "command_chapter_plan_from_outline",
+      "role_class": "legacy_proposal_mirror",
+      "suspicious": true,
+      "reason": "Selected outline projected into the mixed execution schema."
+    },
+    {
+      "path": "01_plan/chapter_plan_page_merge_report.csv",
+      "producer": "command_chapter_plan_source_or_smart",
+      "role_class": "physical_partition_pressure_report",
+      "suspicious": true,
+      "reason": "Reports page-size merging driven by conversion pressure."
+    }
+  ],
+  "post_conversion_evidence_owned_by_section2": [],
+  "workflow_verification_required": [
+    "chapter_plan.csv authority",
+    "unit_id cross-section meaning",
+    "semantic boundaries versus physical partitions",
+    "retrospective use of Section 3 evidence",
+    "future inter-assistant OCR transport"
+  ]
+}
