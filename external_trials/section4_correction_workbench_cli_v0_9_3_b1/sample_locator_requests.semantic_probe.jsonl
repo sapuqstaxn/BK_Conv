@@ -1,0 +1,6 @@
+{"request_id": "sample-title", "query": "Replace this with a known title text", "page_hint": 1, "note": "Template row for title/heading semantic probe."}
+{"request_id": "sample-body", "query": "Replace this with a known body sentence", "page_hint": 1, "note": "Template row for body text semantic probe."}
+{"request_id": "sample-equation", "query": "Replace this with displayed equation text or nearby label", "page_hint": 1, "note": "Template row for interline equation probe."}
+{"request_id": "sample-inline-math", "query": "Replace this with a sentence containing inline math", "page_hint": 1, "note": "Template row for inline math probe."}
+{"request_id": "sample-table", "query": "Replace this with table caption/body text", "page_hint": 1, "note": "Template row for table probe."}
+{"request_id": "sample-visual", "query": "Replace this with chart/image caption text", "page_hint": 1, "note": "Template row for chart/image probe."}
