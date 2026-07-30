@@ -38,6 +38,17 @@ from .coverage_state import (
 )
 from .recovery_policy import RecoveryDecision, classify_recovery_class
 from .models import ConversionObjectIdentity, FileNomenclature, NomenclatureCheck, PageRange, ProjectIdentity
+from .downstream_artifact_dock import (
+    C4_TEXT_ONLY_V0,
+    DockBlocker,
+    DockProjectionPolicy,
+    DockProjectionResult,
+    DockWarning,
+    EvidenceJsonObservation,
+    Section3IdentityAuthority,
+    Section3MaterialObservation,
+    project_downstream_artifact_dock,
+)
 from .naming import (
     build_identity_aliases,
     check_expected_project,
@@ -442,6 +453,15 @@ __all__ = [
     "NomenclatureCheck",
     "PageRange",
     "ProjectIdentity",
+    "C4_TEXT_ONLY_V0",
+    "DockBlocker",
+    "DockProjectionPolicy",
+    "DockProjectionResult",
+    "DockWarning",
+    "EvidenceJsonObservation",
+    "Section3IdentityAuthority",
+    "Section3MaterialObservation",
+    "project_downstream_artifact_dock",
     "build_identity_aliases",
     "check_expected_project",
     "format_canonical_conversion_stem",
